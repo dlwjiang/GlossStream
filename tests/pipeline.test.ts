@@ -577,6 +577,60 @@ describe("Prompt helpers & cloud JSON trigger parser", () => {
     expect(qs[1].instructions).toContain("second-language learner");
     expect(qs[1].instructions).toContain("Include pinyin for Chinese idioms");
     expect(qs[1].levels?.[1].description).toContain("B1/B2");
+
+    // Empty Custom mode must safely fall back to Technical & Ideas so Decisions never gets a blank rubric
+    const emptyCustom = { modeId: "custom" as const, customPrompt: "   " };
+    const resolvedEmpty = resolveMetaPrompt(emptyCustom);
+    expect(resolvedEmpty.preset.id).toBe("technical");
+    expect(resolvedEmpty.fellBackFromEmptyCustom).toBe(true);
+
+    const financeUtt =
+      "这笔利率互换存在明显的 basis risk 和久期错配，做市商在 yield curve 倒挂时迅速拉宽了 bid-ask spread。";
+    const finCands = proposeDecisionCandidates(financeUtt, 44, emptyCustom);
+    const finPhrases = finCands.map((c) => c.phrase);
+    expect(finPhrases).toContain("basis risk");
+    expect(finPhrases).toContain("yield curve");
+    expect(finPhrases).toContain("bid-ask spread");
+    expect(finPhrases).toContain("利率互换");
+    expect(finPhrases).toContain("久期错配");
+    expect(finPhrases).toContain("做市商");
+    for (const c of finCands) {
+      expect(financeUtt.slice(c.start, c.end)).toBe(c.phrase);
+    }
+
+    const emptyCustomBody = buildOpenAIDecisionsBody({
+      text: financeUtt,
+      candidates: finCands,
+      model: "gpt-6-luna",
+      metaPrompt: emptyCustom,
+    });
+    const emptyQs = emptyCustomBody.questions as Array<{
+      name: string;
+      instructions: string;
+      levels?: Array<{ label: string; description: string }>;
+    }>;
+    expect(emptyQs[1].instructions).toContain("standalone domain concept");
+    expect(emptyQs[1].instructions).not.toContain("Following the user guidance");
+
+    // Short style-only Custom prompt stays in Custom mode while preserving concrete concept/term anchors
+    const shortCustom = { modeId: "custom" as const, customPrompt: "explain simply for a general crowd" };
+    const resolvedShort = resolveMetaPrompt(shortCustom);
+    expect(resolvedShort.preset.id).toBe("custom");
+    expect(resolvedShort.fellBackFromEmptyCustom).toBe(false);
+    const shortBody = buildOpenAIDecisionsBody({
+      text: financeUtt,
+      candidates: finCands,
+      model: "gpt-6-luna",
+      metaPrompt: shortCustom,
+    });
+    const shortQs = shortBody.questions as Array<{
+      name: string;
+      instructions: string;
+      levels?: Array<{ label: string; description: string }>;
+    }>;
+    expect(shortQs[1].instructions).toContain("technical/domain term");
+    expect(shortQs[1].instructions).toContain("explain simply for a general crowd");
+    expect(shortQs[1].levels?.[2].description).toContain("Core technical/domain term");
   });
 
   it("proposes mixed CJK+Latin ASR hybrids, passes prior context to Decisions/Glosser, and preserves broad recall", () => {

@@ -141,6 +141,7 @@ export function HeaderBar({
 
   const activeMode = getMetaPromptPreset(metaPrompt.modeId);
   const hasCustomPrompt = metaPrompt.customPrompt.trim().length > 0;
+  const isCustomEmpty = metaPrompt.modeId === "custom" && !hasCustomPrompt;
   const activeSensitivity = sensitivityFromThreshold(threshold);
 
   return (
@@ -187,6 +188,16 @@ export function HeaderBar({
           >
             <Sparkles className="h-3.5 w-3.5 opacity-80" />
             <span>{activeMode.shortLabel}</span>
+            {isCustomEmpty && (
+              <span
+                className={`text-[10px] font-medium ${
+                  metaPromptOpen ? "text-amber-300" : "text-amber-600"
+                }`}
+                title="Custom prompt is empty — using Technical & Ideas defaults"
+              >
+                (default)
+              </span>
+            )}
             {hasCustomPrompt && (
               <span
                 className={`inline-block h-1.5 w-1.5 rounded-full ${

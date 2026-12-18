@@ -353,7 +353,7 @@ export function buildOpenAIDecisionsBody(params: {
   recentContext?: string[];
 }): Record<string, unknown> {
   const { preset, customPrompt } = resolveMetaPrompt(params.metaPrompt);
-  const customSuffix = customPrompt ? ` User focus: ${customPrompt.slice(0, 260)}` : "";
+  const customSuffix = customPrompt ? ` User guidance: ${customPrompt.slice(0, 260)}` : "";
   const levels = preset.decisionLevels.map((lv) => ({
     label: lv.label,
     description: lv.description,

@@ -196,27 +196,31 @@ export const META_PROMPT_PRESETS: readonly MetaPromptPreset[] = [
     shortLabel: "Custom",
     tagline: "Your own extraction & glossing instructions",
     extractionDirective:
-      "Follow the user's Custom Meta-Prompt strictly when deciding which words, phrases, or expressions to extract.",
+      "Follow the user's Custom Meta-Prompt closely when deciding which concepts, domain/technical terms, or expressions to extract. If the custom prompt mainly specifies tone or audience style without narrowing topics, still extract genuine domain/technical concepts and non-basic terms worth explaining.",
     explanationDirective:
-      "Follow the user's Custom Meta-Prompt strictly for tone, focus, and explanation style while staying concise (one crisp sentence per language).",
+      "Follow the user's Custom Meta-Prompt closely for tone, focus, and explanation style while staying concise (one crisp sentence per language).",
     decisionInstruction:
-      'Following the user guidance, rate whether "{phrase}" in this utterance should be extracted and explained.',
+      'Rate whether "{phrase}" in this utterance is a meaningful concept, technical/domain term, or expression worth glossing under the user guidance.',
     decisionLevels: [
       {
         label: "none",
-        description: "Does not match the user's target criteria, is basic filler, or is a partial fragment",
+        description:
+          "Everyday conversational word, filler, partial fragment of a multi-word term here, or explicitly excluded by the user's guidance",
       },
       {
         label: "L1",
-        description: "Light / broad match to the user's criteria (worth glossing for beginners)",
+        description:
+          "Broadly useful concept, domain term, or expression fitting the user's guidance (worth glossing for general listeners)",
       },
       {
         label: "L2",
-        description: "Strong core match to the user's criteria",
+        description:
+          "Core technical/domain term, idiom, or key concept matching the user's guidance",
       },
       {
         label: "L3",
-        description: "High-priority, nuanced, or advanced match to the user's criteria",
+        description:
+          "High-priority, specialist, nuanced, or advanced term matching the user's guidance",
       },
     ],
     placeholder:

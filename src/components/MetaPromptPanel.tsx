@@ -151,6 +151,12 @@ export function MetaPromptPanel({
           placeholder={activePreset.placeholder}
           className="mt-1.5 w-full resize-none rounded-lg border border-[#e2dfd8] bg-white px-3 py-2 text-xs leading-relaxed text-zinc-800 placeholder:text-zinc-400 focus:border-zinc-600 focus:outline-none"
         />
+        {metaPrompt.modeId === "custom" && !metaPrompt.customPrompt.trim() && (
+          <p className="mt-1.5 text-[11px] text-amber-700">
+            Custom prompt is empty — using <span className="font-semibold">Technical &amp; Ideas</span>{" "}
+            defaults until you enter guidance above.
+          </p>
+        )}
       </div>
 
       {/* Footer Actions */}

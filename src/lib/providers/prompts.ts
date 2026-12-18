@@ -13,14 +13,26 @@ import {
 export interface ResolvedMetaPrompt {
   preset: MetaPromptPreset;
   customPrompt: string;
+  /** True when modeId === "custom" had an empty customPrompt and safely fell back to Technical & Ideas */
+  fellBackFromEmptyCustom: boolean;
 }
 
 export function resolveMetaPrompt(meta?: MetaPromptConfig): ResolvedMetaPrompt {
   const cfg = meta ?? DEFAULT_META_PROMPT;
+  const customPrompt = (cfg.customPrompt ?? "").trim();
+  // Never send a vacuous "Following the user guidance..." rubric when Custom mode has no prompt text
+  if (cfg.modeId === "custom" && !customPrompt) {
+    return {
+      preset: getMetaPromptPreset("technical"),
+      customPrompt: "",
+      fellBackFromEmptyCustom: true,
+    };
+  }
   const preset = getMetaPromptPreset(cfg.modeId);
   return {
     preset,
-    customPrompt: (cfg.customPrompt ?? "").trim(),
+    customPrompt,
+    fellBackFromEmptyCustom: false,
   };
 }
 

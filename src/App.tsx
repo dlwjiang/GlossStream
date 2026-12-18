@@ -1127,6 +1127,29 @@ export function App() {
   }, []);
 
   const knownSet = useMemo(() => new Set(knownTerms), [knownTerms]);
+  const filteredByDepthCount = useMemo(() => {
+    const visibleKeys = new Set<string>();
+    const hiddenKeys = new Set<string>();
+    for (const g of glosses) {
+      if (knownSet.has(g.key)) continue;
+      if (g.depth >= threshold) visibleKeys.add(g.key);
+      else hiddenKeys.add(g.key);
+    }
+    for (const utt of utterances) {
+      if (utt.isPartial) continue;
+      for (const sp of utt.spans) {
+        const key = normalizePhraseKey(sp.phrase);
+        if (!key || knownSet.has(key)) continue;
+        if (sp.depth >= threshold) visibleKeys.add(key);
+        else hiddenKeys.add(key);
+      }
+    }
+    let count = 0;
+    for (const k of hiddenKeys) {
+      if (!visibleKeys.has(k)) count += 1;
+    }
+    return count;
+  }, [glosses, utterances, threshold, knownSet]);
   const phraseColorMap = useMemo(() => {
     const map = new Map<string, number>(phraseColorIndexRef.current);
     let nextIdx = map.size;
@@ -1303,6 +1326,7 @@ export function App() {
             glosses={glosses}
             threshold={threshold}
             knownTerms={knownTerms}
+            filteredSpanCount={filteredByDepthCount}
             phraseColorMap={phraseColorMap}
             focusedPhraseKey={focusedPhraseKey}
             activePhraseKey={activePhraseKey}

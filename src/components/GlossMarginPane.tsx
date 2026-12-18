@@ -13,6 +13,7 @@ interface GlossMarginPaneProps {
   glosses: GlossEntry[];
   threshold: number;
   knownTerms: string[];
+  filteredSpanCount?: number;
   phraseColorMap: Map<string, number>;
   focusedPhraseKey: string | null;
   activePhraseKey: string | null;
@@ -33,6 +34,7 @@ export function GlossMarginPane({
   glosses,
   threshold,
   knownTerms,
+  filteredSpanCount,
   phraseColorMap,
   focusedPhraseKey,
   activePhraseKey,
@@ -46,13 +48,23 @@ export function GlossMarginPane({
   const [layoutMode, setLayoutMode] = useState<"stage" | "two-col">("stage");
   const cardRefs = useRef<Map<string, HTMLElement>>(new Map());
   const activePreset = getMetaPromptPreset(metaPrompt.modeId);
+  const hasCustomText = metaPrompt.customPrompt.trim().length > 0;
+  const isCustomEmpty = metaPrompt.modeId === "custom" && !hasCustomText;
+  const modeBadgeLabel =
+    metaPrompt.modeId === "custom"
+      ? hasCustomText
+        ? "Custom"
+        : "Technical · Custom empty"
+      : hasCustomText
+        ? `${activePreset.shortLabel} + Custom`
+        : activePreset.shortLabel;
 
   const visibleGlosses = glosses.filter(
     (g) => g.depth >= threshold && !knownTerms.includes(g.key),
   );
-  const hiddenByDepthCount = glosses.filter(
-    (g) => g.depth < threshold && !knownTerms.includes(g.key),
-  ).length;
+  const hiddenByDepthCount =
+    filteredSpanCount ??
+    glosses.filter((g) => g.depth < threshold && !knownTerms.includes(g.key)).length;
 
   // Smoothly bring a clicked transcript phrase's gloss card into view
   useEffect(() => {
@@ -73,9 +85,14 @@ export function GlossMarginPane({
           <span className="text-xs font-bold uppercase tracking-wider text-zinc-700">
             Live Glosses
           </span>
-          <span className="hidden rounded-full border border-[#ddd9ce] bg-white px-2.5 py-0.5 text-[11px] font-medium text-zinc-700 sm:inline">
-            {activePreset.shortLabel}
-            {metaPrompt.customPrompt.trim() ? " + Custom" : ""}
+          <span
+            className={`hidden rounded-full border px-2.5 py-0.5 text-[11px] font-medium sm:inline ${
+              isCustomEmpty
+                ? "border-amber-200 bg-amber-50/80 text-amber-800"
+                : "border-[#ddd9ce] bg-white text-zinc-700"
+            }`}
+          >
+            {modeBadgeLabel}
           </span>
           <span className="font-mono-tabular text-xs text-zinc-500">
             {visibleGlosses.length} shown
