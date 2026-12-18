@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ArrowRight } from "lucide-react";
+import { getGlossColor } from "../lib/glossColors";
 import { filterSpansForThreshold } from "../lib/glosstrigger";
 import { normalizePhraseKey, type Domain, type ScoredSpan, type Utterance } from "../types";
 
@@ -7,6 +8,7 @@ interface TranscriptPaneProps {
   utterances: Utterance[];
   threshold: number;
   knownKeys: Set<string>;
+  phraseColorMap: Map<string, number>;
   focusedPhraseKey: string | null;
   onSelectPhrase: (phraseKey: string) => void;
   onSubmitText: (text: string) => void;
@@ -54,6 +56,7 @@ function joinSeparator(prevText: string, nextText: string): string {
 function renderHighlightedText(
   text: string,
   spans: ScoredSpan[],
+  phraseColorMap: Map<string, number>,
   focusedPhraseKey: string | null,
   onSelectPhrase: (key: string) => void,
 ) {
@@ -69,17 +72,19 @@ function renderHighlightedText(
     }
     const key = normalizePhraseKey(sp.phrase);
     const isFocused = focusedPhraseKey === key;
+    const color = getGlossColor(phraseColorMap.get(key) ?? i);
     nodes.push(
       <button
         key={`s_${i}_${sp.start}`}
         type="button"
         onClick={() => onSelectPhrase(key)}
         title={`${sp.phrase} · depth ${sp.depth.toFixed(2)} · conf ${sp.conf.toFixed(2)}`}
-        className={`inline rounded-[3px] px-1 py-0 text-left font-medium transition ${
-          isFocused
-            ? "bg-amber-200 text-zinc-950 ring-1 ring-amber-500/80"
-            : "bg-amber-100/90 text-zinc-900 border-b border-amber-400/80 hover:bg-amber-200/80"
-        }`}
+        style={{
+          backgroundColor: isFocused ? color.bgFocus : color.bg,
+          borderBottom: isFocused ? `1px solid ${color.ring}` : `1px solid ${color.border}`,
+          boxShadow: isFocused ? `0 0 0 1px ${color.ring}` : undefined,
+        }}
+        className="inline rounded-[3px] px-1 py-0 text-left font-medium text-zinc-900 transition hover:brightness-95"
       >
         {text.slice(sp.start, sp.end)}
       </button>,
@@ -97,6 +102,7 @@ export function TranscriptPane({
   utterances,
   threshold,
   knownKeys,
+  phraseColorMap,
   focusedPhraseKey,
   onSelectPhrase,
   onSubmitText,
@@ -198,7 +204,13 @@ export function TranscriptPane({
                     className={utt.isPartial ? "text-zinc-500" : undefined}
                   >
                     {sep}
-                    {renderHighlightedText(utt.text, visibleSpans, focusedPhraseKey, onSelectPhrase)}
+                    {renderHighlightedText(
+                      utt.text,
+                      visibleSpans,
+                      phraseColorMap,
+                      focusedPhraseKey,
+                      onSelectPhrase,
+                    )}
                     {utt.isPartial && (
                       <span className="ml-0.5 inline-block h-3 w-0.5 align-middle bg-zinc-400 animate-pulse" />
                     )}

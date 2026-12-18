@@ -1,30 +1,25 @@
 import { useState } from "react";
 import { Check, ChevronDown, ChevronRight, RotateCcw } from "lucide-react";
+import { getGlossColor } from "../lib/glossColors";
 import { parseBilingualGloss } from "../lib/providers/prompts";
-import type { Domain, GlossEntry } from "../types";
+import type { GlossEntry } from "../types";
 
 interface GlossMarginPaneProps {
   glosses: GlossEntry[];
   threshold: number;
   knownTerms: string[];
+  phraseColorMap: Map<string, number>;
   focusedPhraseKey: string | null;
   onMarkKnown: (phrase: string) => void;
   onRestoreKnown: (termKey: string) => void;
   onSelectPhrase: (phraseKey: string) => void;
 }
 
-const DOMAIN_DOT: Record<Domain, string> = {
-  tech: "bg-sky-600",
-  finance: "bg-emerald-600",
-  science: "bg-violet-600",
-  business: "bg-amber-600",
-  everyday: "bg-zinc-400",
-};
-
 export function GlossMarginPane({
   glosses,
   threshold,
   knownTerms,
+  phraseColorMap,
   focusedPhraseKey,
   onMarkKnown,
   onRestoreKnown,
@@ -69,8 +64,9 @@ export function GlossMarginPane({
             </p>
           </div>
         ) : (
-          visibleGlosses.map((entry) => {
+          visibleGlosses.map((entry, idx) => {
             const isFocused = focusedPhraseKey === entry.key;
+            const color = getGlossColor(phraseColorMap.get(entry.key) ?? idx);
             const parsed = parseBilingualGloss(entry.gloss);
             const showBilingual = parsed.isBilingual;
             const streamingCaret = (
@@ -81,20 +77,30 @@ export function GlossMarginPane({
               <div
                 key={entry.id}
                 onClick={() => onSelectPhrase(entry.key)}
+                style={isFocused ? { borderColor: color.ring } : undefined}
                 className={`cursor-pointer rounded-lg border p-3.5 transition ${
                   isFocused
-                    ? "border-zinc-400 bg-[#faf8f3]"
+                    ? "bg-[#faf8f3]"
                     : "border-[#ece9e2] bg-[#fcfbf9] hover:border-zinc-300 hover:bg-white"
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className={`inline-block h-1.5 w-1.5 rounded-full ${DOMAIN_DOT[entry.domain]}`} />
-                    <h3 className="text-sm font-semibold tracking-tight text-zinc-900">
+                    <span
+                      className="inline-block h-2 w-2 rounded-full shrink-0"
+                      style={{ backgroundColor: color.dot }}
+                    />
+                    <h3
+                      className="rounded-[4px] px-1.5 py-0.5 text-sm font-semibold tracking-tight text-zinc-900"
+                      style={{
+                        backgroundColor: isFocused ? color.bgFocus : color.bg,
+                        borderBottom: `1px solid ${color.border}`,
+                      }}
+                    >
                       {entry.phrase}
                     </h3>
                     <span className="font-mono-tabular text-[10px] text-zinc-400">
-                      d={entry.depth.toFixed(2)} · {entry.level}
+                      {entry.domain} · d={entry.depth.toFixed(2)} · {entry.level}
                     </span>
                   </div>
 

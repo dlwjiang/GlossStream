@@ -729,6 +729,26 @@ export function App() {
   }, []);
 
   const knownSet = useMemo(() => new Set(knownTerms), [knownTerms]);
+  const phraseColorMap = useMemo(() => {
+    const map = new Map<string, number>();
+    let nextIdx = 0;
+    for (const utt of utterances) {
+      for (const sp of utt.spans) {
+        const key = normalizePhraseKey(sp.phrase);
+        if (key && !map.has(key)) {
+          map.set(key, nextIdx++);
+        }
+      }
+    }
+    // Include any remaining gloss entries (oldest-first so sequence stays chronological)
+    for (let i = glosses.length - 1; i >= 0; i--) {
+      const key = glosses[i].key;
+      if (key && !map.has(key)) {
+        map.set(key, nextIdx++);
+      }
+    }
+    return map;
+  }, [utterances, glosses]);
   const stats = useMemo(
     () => aggregateTelemetry(telemetry, sessionStartedRef.current),
     [telemetry],
@@ -813,6 +833,7 @@ export function App() {
               utterances={utterances}
               threshold={threshold}
               knownKeys={knownSet}
+              phraseColorMap={phraseColorMap}
               focusedPhraseKey={focusedPhraseKey}
               onSelectPhrase={setFocusedPhraseKey}
               onSubmitText={(txt) => void processUtterance(`txt_${Date.now()}`, txt, false)}
@@ -823,6 +844,7 @@ export function App() {
               glosses={glosses}
               threshold={threshold}
               knownTerms={knownTerms}
+              phraseColorMap={phraseColorMap}
               focusedPhraseKey={focusedPhraseKey}
               onMarkKnown={handleMarkKnown}
               onRestoreKnown={handleRestoreKnown}
