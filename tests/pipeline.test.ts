@@ -28,6 +28,7 @@ import {
   buildSinglePassUserPrompt,
   consumeStreamingJsonObjects,
   detectEffectiveLang,
+  foldTraditionalToSimplified,
   parseBilingualGloss,
   parseCloudTriggerJson,
   parseSinglePassObject,
@@ -305,6 +306,46 @@ describe("Prompt helpers & cloud JSON trigger parser", () => {
     });
     expect(migratedSinglePass.triggerProvider).toBe("openai-responses");
     expect(migratedSinglePass.triggerModel).toBe("gpt-5.4-nano");
+  });
+
+  it("matches Traditional/Simplified variants 1-to-1 and preserves ASR homophone canonical corrections", () => {
+    const tradSample = "another concept called 標準差 and the观众危机分, which is a field in math.";
+    expect(foldTraditionalToSimplified(tradSample).length).toBe(tradSample.length);
+    expect(foldTraditionalToSimplified("標準差與微積分")).toBe("标准差与微积分");
+
+    const occupied: [number, number][] = [];
+    // Model returns Simplified "标准差" even though ASR wrote Traditional "標準差"
+    const sd = parseSinglePassObject(
+      {
+        phrase: "标准差",
+        depth: 0.52,
+        en: "Measures how spread out values are around the mean.",
+        zh: "衡量数据相对平均值的离散程度。",
+      },
+      tradSample,
+      occupied,
+      "AUTO",
+    );
+    expect(sd.item?.span.phrase).toBe("標準差");
+    expect(tradSample.slice(sd.item!.span.start, sd.item!.span.end)).toBe("標準差");
+    expect(sd.item?.canonicalPhrase).toBeUndefined();
+
+    // ASR homophone "危机分" -> canonical "微积分 (Calculus)"
+    const calc = parseSinglePassObject(
+      {
+        phrase: "危机分",
+        canonical: "微积分 (Calculus)",
+        depth: 0.48,
+        en: "Branch of mathematics studying continuous change via derivatives and integrals.",
+        zh: "通过导数与积分研究函数连续变化的数学分支。",
+      },
+      tradSample,
+      occupied,
+      "AUTO",
+    );
+    expect(calc.item?.span.phrase).toBe("危机分");
+    expect(tradSample.slice(calc.item!.span.start, calc.item!.span.end)).toBe("危机分");
+    expect(calc.item?.canonicalPhrase).toBe("微积分 (Calculus)");
   });
 });
 

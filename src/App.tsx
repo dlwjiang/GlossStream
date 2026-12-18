@@ -457,7 +457,13 @@ export function App() {
             meta: { ttftMs: number; elapsedMs: number },
           ) => {
             const key = normalizePhraseKey(item.span.phrase);
-            if (knownSetRef.current.has(key)) {
+            const canonicalKey = item.canonicalPhrase
+              ? normalizePhraseKey(item.canonicalPhrase)
+              : null;
+            if (
+              knownSetRef.current.has(key) ||
+              (canonicalKey !== null && knownSetRef.current.has(canonicalKey))
+            ) {
               recordTelemetry({
                 kind: "gloss",
                 provider: glosserProvider,
@@ -487,14 +493,21 @@ export function App() {
               }),
             );
 
-            if (glossedKeysRef.current.has(key)) return;
+            if (
+              glossedKeysRef.current.has(key) ||
+              (canonicalKey !== null && glossedKeysRef.current.has(canonicalKey))
+            ) {
+              return;
+            }
             glossedKeysRef.current.add(key);
+            if (canonicalKey) glossedKeysRef.current.add(canonicalKey);
 
             const entryId = `gl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
             const entry: GlossEntry = {
               id: entryId,
               key,
               phrase: item.span.phrase,
+              canonicalPhrase: item.canonicalPhrase,
               context: cleaned,
               utteranceId,
               domain: currentDomain,

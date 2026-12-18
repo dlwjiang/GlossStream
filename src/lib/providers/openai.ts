@@ -136,7 +136,7 @@ export async function transcribeOpenAI(params: {
   form.append("model", restModel);
   form.append(
     "prompt",
-    "Bilingual Mandarin Chinese and English technical talk with code-switching (e.g. KV cache, INT4, FlashAttention, yield curve, EBITDA, CRISPR).",
+    "简体中文与英文混合的技术与学术演讲，包含数学、统计、AI、金融与科学术语，例如：标准差、微积分、回归分析、KV cache、quantization、yield curve、EBITDA、CRISPR。",
   );
 
   const res = await fetch(`${base}/audio/transcriptions`, {

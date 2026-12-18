@@ -170,7 +170,7 @@ export class OpenAIRealtimeTranscriber {
                 transcription: {
                   model: options.model || "gpt-live-transcribe",
                   prompt:
-                    "Bilingual Mandarin Chinese and English technical talk with code-switching (e.g. KV cache, INT4, FlashAttention, yield curve, EBITDA, CRISPR).",
+                    "简体中文与英文混合的技术与学术演讲，包含数学、统计、AI、金融与科学术语，例如：标准差、微积分、回归分析、KV cache、quantization、yield curve、EBITDA、CRISPR。",
                 },
                 turn_detection: null,
               },
@@ -277,7 +277,9 @@ export class OpenAIRealtimeTranscriber {
             this.silenceMs = 0;
           }
           appendPcm(pcm24k);
-          if (performance.now() - this.speechStartMs >= 3800) {
+          const elapsedSpeechMs = performance.now() - this.speechStartMs;
+          // Prefer committing on a natural dip/pause rather than chopping mid-syllable at 3.8s
+          if (elapsedSpeechMs >= 7000 || (elapsedSpeechMs >= 4800 && rms < 0.018)) {
             commitTurn();
           }
         } else if (this.hasSpeech) {

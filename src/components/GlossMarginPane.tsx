@@ -99,6 +99,14 @@ export function GlossMarginPane({
                     >
                       {entry.phrase}
                     </h3>
+                    {entry.canonicalPhrase && (
+                      <span
+                        title={`ASR heard "${entry.phrase}" — interpreted as ${entry.canonicalPhrase}`}
+                        className="text-xs font-semibold text-zinc-700"
+                      >
+                        → {entry.canonicalPhrase}
+                      </span>
+                    )}
                     <span className="font-mono-tabular text-[10px] text-zinc-400">
                       {entry.domain} · d={entry.depth.toFixed(2)} · {entry.level}
                     </span>

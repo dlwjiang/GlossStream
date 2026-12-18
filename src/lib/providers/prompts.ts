@@ -139,25 +139,15 @@ export function parseCloudTriggerJson(
     const depth = Number(item?.depth ?? 0.65);
     if (!Number.isFinite(depth) || depth < 0.2 || depth > 1.0) continue;
 
-    // Locate first non-overlapping exact/case-insensitive match in utterance
-    const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const re = new RegExp(escaped, "gi");
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(utterance)) !== null) {
-      const start = m.index;
-      const end = start + m[0].length;
-      const overlaps = occupied.some(([os, oe]) => !(end <= os || start >= oe));
-      if (!overlaps) {
-        occupied.push([start, end]);
-        spans.push({
-          start,
-          end,
-          phrase: utterance.slice(start, end),
-          depth: Number(depth.toFixed(4)),
-          conf: 0.9,
-        });
-        break;
-      }
+    const loc = locateVerbatimSpan(utterance, phrase, occupied);
+    if (loc) {
+      spans.push({
+        start: loc.start,
+        end: loc.end,
+        phrase: loc.matched,
+        depth: Number(depth.toFixed(4)),
+        conf: 0.9,
+      });
     }
   }
   spans.sort((a, b) => a.start - b.start);
@@ -168,23 +158,27 @@ export function parseCloudTriggerJson(
 // SINGLE-PASS STREAMING EXTRACT + BILINGUAL GLOSS (NDJSON over Responses / Gemini)
 // =============================================================================
 export const SINGLE_PASS_SYSTEM_PROMPT = `You are GlossStream, a real-time bilingual (English + Simplified Chinese) live talk companion.
-Given a spoken utterance (often noisy live ASR with EN/ZH code-switching, missing spaces like "of标准差", or random capitalization like "Various effects"), do BOTH in one pass:
-1) Identify ONLY genuine domain, technical, mathematical, statistical, scientific, financial, or business terms/concepts/acronyms that appear VERBATIM in the utterance.
-2) For each identified term, provide a calibrated difficulty depth in [0.35, 0.95] and concise non-circular explanations grounded in the speaker's exact context.
+Given a spoken utterance from live speech-to-text (often noisy EN/ZH code-switching with missing spaces like "of标准差", Traditional/Simplified mixes like "標準差", random capitalization like "Various effects", or ASR homophones like "危机分" for "微积分"), do BOTH in one pass:
+1) Identify ONLY genuine domain, technical, mathematical, statistical, scientific, financial, or business terms/concepts/acronyms anchored to a VERBATIM substring in the utterance.
+2) For each term, provide a calibrated difficulty depth in [0.35, 0.95] and concise non-circular explanations grounded in the speaker's exact context.
 
-Strict extraction rules:
-- Handle messy ASR smartly: catch real concepts glued to adjacent words (e.g. "标准差" inside "of标准差", "median", "mean", "dispersion", "KV cache", "yield curve", "EBITDA").
+Strict extraction & ASR-repair rules:
+- Preserve exact script in "phrase": copy the EXACT verbatim substring from Utterance (including Traditional characters like "標準差" if the utterance wrote "標準差", or glued terms like "标准差" inside "of标准差").
+- Handle ASR homophones & mishears smartly using surrounding context:
+  - If an obvious ASR homophone clearly stands for a real technical term in context (e.g. "危机分, which is a field in math" -> clearly "微积分 / Calculus"), set "phrase" to the verbatim ASR substring ("危机分"), set "canonical" to the intended term ("微积分 (Calculus)"), and explain the INTENDED term ("微积分"), NOT the literal typo.
+  - If ASR produced pure garbled noise or an unrecoverable mangled repeat of a term already explained (e.g. "手不用准擦了", "手标损差", or garbled "Energy deviation" when "standard deviation" was just explained), SKIP it completely — never invent explanations for gibberish.
 - NEVER extract ordinary everyday phrases, filler, or ASR capitalization artifacts (e.g. "Various effects", "different words", "conversation", "automatic transcription", cafe "yield", snack "cache", garden "hedge").
-- NEVER extract terms listed in "Skip" (already explained or known by the listener).
+- NEVER extract terms listed in "Skip" (already explained or known by the listener, including their direct EN/ZH translation equivalents if already explained).
 - Calibrate depth honestly so an Audience Depth slider works well:
   - 0.35–0.47 (L1 foundational): e.g. mean, median, statistics, inflation, API
-  - 0.48–0.65 (L2 practitioner/core): e.g. 标准差, dispersion, yield curve, backpressure, distributed lock, EBITDA
+  - 0.48–0.65 (L2 practitioner/core): e.g. 标准差, 標準差, 微积分, dispersion, yield curve, backpressure, distributed lock, EBITDA
   - 0.66–0.95 (L3 specialist): e.g. PagedAttention, speculative decoding, basis risk, allosteric site, convexity
 - Explanation style: strictly ONE crisp sentence per language (<= 20 English words; <= 36 Chinese characters), zero preamble ("In this context...", "这里指..."), no markdown.
 
 Output format — STRICT NDJSON (one compact JSON object per line, NO markdown fences, NO extra prose):
 Line 1 (always): {"domain":"tech|finance|science|business|everyday"}
 Lines 2+ (0 to 5 terms, in order of appearance): {"phrase":"exact verbatim substring","depth":0.62,"en":"one crisp English sentence","zh":"一句简明中文解释"}
+Optional field: include "canonical":"intended term" ONLY when "phrase" is an ASR homophone/typo; omit "canonical" when "phrase" is spelled accurately.
 If the utterance has NO genuine terms to explain, output ONLY Line 1 and stop immediately.`;
 
 export function buildSinglePassUserPrompt(params: {
@@ -215,6 +209,7 @@ export function buildSinglePassUserPrompt(params: {
 
 export interface SinglePassGlossItem {
   span: ScoredSpan;
+  canonicalPhrase?: string;
   en: string;
   zh: string;
   formattedGloss: string;
@@ -230,6 +225,75 @@ export function formatSinglePassGloss(en: string, zh: string, lang: LangPref): s
   return z ? `ZH: ${z}` : "";
 }
 
+/**
+ * 1-to-1 Traditional -> Simplified character folding for common technical/academic/finance CJK chars.
+ * Preserves exact string length so regex match offsets map 1:1 back onto the original utterance.
+ */
+const TRAD_TO_SIMP_MAP: Record<string, string> = {
+  標: "标", 準: "准", 積: "积", 迴: "回", 歸: "归", 機: "机", 變: "变", 異: "异",
+  數: "数", 統: "统", 計: "计", 學: "学", 離: "离", 誤: "误", 導: "导", 極: "极",
+  級: "级", 張: "张", 徵: "征", 優: "优", 損: "损", 權: "权", 網: "网", 絡: "络",
+  記: "记", 憶: "忆", 體: "体", 資: "资", 訊: "讯", 頻: "频", 預: "预", 測: "测",
+  訓: "训", 練: "练", 參: "参", 構: "构", 係: "系", 協: "协", 議: "议", 驗: "验",
+  證: "证", 獨: "独", 設: "设", 檢: "检", 區: "区", 間: "间", 顯: "显", 樣: "样",
+  總: "总", 詞: "词", 編: "编", 碼: "码", 壓: "压", 縮: "缩", 傳: "传", 輸: "输",
+  邊: "边", 際: "际", 槓: "杠", 桿: "杆", 動: "动", 對: "对", 沖: "冲", 債: "债",
+  違: "违", 約: "约", 貼: "贴", 現: "现", 複: "复", 脹: "胀", 細: "细", 轉: "转",
+  錄: "录", 譯: "译", 謝: "谢", 鎖: "锁", 併: "并", 發: "发", 遲: "迟", 緩: "缓",
+  實: "实", 時: "时", 點: "点", 線: "线", 維: "维", 層: "层", 節: "节", 圖: "图",
+  樹: "树", 鍵: "键", 庫: "库", 處: "处", 內: "内", 進: "进", 調: "调", 無: "无",
+  與: "与", 為: "为", 這: "这", 個: "个", 們: "们", 來: "来", 說: "说", 話: "话",
+  語: "语", 觀: "观", 眾: "众", 當: "当", 經: "经", 濟: "济", 場: "场", 價: "价",
+  產: "产", 業: "业", 險: "险", 額: "额", 稅: "税", 匯: "汇", 幣: "币", 銀: "银",
+  質: "质", 電: "电", 熱: "热", 強: "强", 彈: "弹", 輻: "辐", 藥: "药", 療: "疗",
+  診: "诊", 斷: "断", 腦: "脑", 關: "关", 聯: "联", 隨: "随", 決: "决", 類: "类",
+  別: "别", 識: "识", 義: "义", 專: "专", 術: "术", 範: "范", 圍: "围", 應: "应",
+  達: "达", 運: "运", 則: "则", 組: "组", 織: "织", 環: "环", 條: "条", 選: "选",
+  擇: "择", 評: "评", 擬: "拟", 佈: "布", 態: "态", 穩: "稳", 遞: "递", 疊: "叠",
+  儲: "储", 載: "载", 負: "负", 帶: "带", 寬: "宽", 響: "响", 報: "报", 錯: "错",
+  觸: "触", 執: "执", 驅: "驱", 軟: "软", 盤: "盘", 陣: "阵", 棧: "栈", 隊: "队",
+  鏈: "链", 雜: "杂", 湊: "凑", 徑: "径", 連: "连", 閉: "闭", 開: "开", 單: "单",
+  雙: "双", 虛: "虚", 圓: "圆", 錐: "锥", 拋: "抛", 橢: "椭", 稱: "称", 齊: "齐",
+  續: "续", 斂: "敛", 窮: "穷", 漸: "渐", 殘: "残", 貝: "贝", 葉: "叶", 馬: "马",
+  爾: "尔", 歐: "欧", 費: "费", 諾: "诺", 靈: "灵", 馮: "冯", 盧: "卢", 凱: "凯",
+  薩: "萨", 邁: "迈", 愛: "爱", 諤: "谔", 裡: "里", 裏: "里", 臺: "台", 灣: "湾",
+  國: "国", 華: "华", 東: "东", 亞: "亚", 塊: "块", 礦: "矿", 鑰: "钥", 簽: "签",
+  書: "书", 認: "认", 訪: "访", 問: "问", 製: "制", 災: "灾", 備: "备", 訂: "订",
+  閱: "阅", 閘: "闸", 鏡: "镜", 叢: "丛", 擴: "扩", 監: "监", 誌: "志", 追: "追",
+  蹤: "踪", 丟: "丢", 擁: "拥", 冪: "幂", 務: "务", 樂: "乐", 讀: "读", 寫: "写",
+  從: "从", 舉: "举", 終: "终", 化: "化",
+};
+
+export function foldTraditionalToSimplified(text: string): string {
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    out += TRAD_TO_SIMP_MAP[ch] ?? ch;
+  }
+  return out;
+}
+
+function findNonOverlappingMatch(
+  haystack: string,
+  needle: string,
+  occupied: [number, number][],
+): { start: number; end: number } | null {
+  const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // Allow flexible whitespace in case ASR spacing differed slightly
+  const flexPattern = escaped.replace(/\s+/g, "\\s+");
+  const re = new RegExp(flexPattern, "gi");
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(haystack)) !== null) {
+    const start = m.index;
+    const end = start + m[0].length;
+    const overlaps = occupied.some(([os, oe]) => !(end <= os || start >= oe));
+    if (!overlaps) {
+      return { start, end };
+    }
+  }
+  return null;
+}
+
 export function locateVerbatimSpan(
   utterance: string,
   phrase: string,
@@ -238,21 +302,20 @@ export function locateVerbatimSpan(
   const cleanPhrase = phrase.trim();
   if (cleanPhrase.length < 2) return null;
 
-  const escaped = cleanPhrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  // Allow flexible whitespace in case ASR spacing differed slightly
-  const flexPattern = escaped.replace(/\s+/g, "\\s+");
-  const re = new RegExp(flexPattern, "gi");
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(utterance)) !== null) {
-    const start = m.index;
-    const end = start + m[0].length;
-    const overlaps = occupied.some(([os, oe]) => !(end <= os || start >= oe));
-    if (!overlaps) {
-      occupied.push([start, end]);
-      return { start, end, matched: utterance.slice(start, end) };
+  // 1) Exact / case-insensitive match first
+  let hit = findNonOverlappingMatch(utterance, cleanPhrase, occupied);
+  // 2) Fallback: Traditional <-> Simplified tolerant 1-to-1 match (e.g. 標準差 vs 标准差)
+  if (!hit) {
+    const foldedUtt = foldTraditionalToSimplified(utterance);
+    const foldedPhrase = foldTraditionalToSimplified(cleanPhrase);
+    if (foldedUtt !== utterance || foldedPhrase !== cleanPhrase) {
+      hit = findNonOverlappingMatch(foldedUtt, foldedPhrase, occupied);
     }
   }
-  return null;
+  if (!hit) return null;
+
+  occupied.push([hit.start, hit.end]);
+  return { start: hit.start, end: hit.end, matched: utterance.slice(hit.start, hit.end) };
 }
 
 /**
@@ -283,6 +346,14 @@ export function parseSinglePassObject(
       const formattedGloss =
         formatSinglePassGloss(en, zh, lang) || fallbackGloss;
 
+      const rawCanonical = typeof obj.canonical === "string" ? obj.canonical.trim() : "";
+      const canonicalPhrase =
+        rawCanonical &&
+        foldTraditionalToSimplified(rawCanonical).toLowerCase() !==
+          foldTraditionalToSimplified(loc.matched).toLowerCase()
+          ? rawCanonical
+          : undefined;
+
       if (formattedGloss) {
         out.item = {
           span: {
@@ -292,6 +363,7 @@ export function parseSinglePassObject(
             depth,
             conf: 0.94,
           },
+          canonicalPhrase,
           en,
           zh,
           formattedGloss,

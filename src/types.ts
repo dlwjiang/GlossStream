@@ -68,6 +68,8 @@ export interface GlossEntry {
   id: string;
   key: string;
   phrase: string;
+  /** Optional corrected canonical term when `phrase` came from an ASR homophone/typo (e.g. 危机分 → 微积分). */
+  canonicalPhrase?: string;
   context: string;
   utteranceId: string;
   domain: Domain;
