@@ -165,25 +165,32 @@ export function extractTermsMock(text: string): TriggerResult {
 
 export async function streamGlossMock(params: StreamGlossParams): Promise<StreamGlossResult> {
   const t0 = performance.now();
-  const effLang = detectEffectiveLang(params.lang, params.context);
   const key = params.phrase.trim().toLowerCase();
   const hit = DEMO_GLOSSES[key];
-  const levelTag =
-    params.level === "L1" ? (effLang === "ZH" ? "（通俗）" : "") : params.level === "L3" ? "" : "";
-  const full =
-    (hit ? (effLang === "ZH" ? hit.zh : hit.en) : null) ??
-    (effLang === "ZH"
-      ? `${params.phrase} 是 ${params.domain} 语境下的关键专业概念，用于刻画当前讨论的核心机制与性能权衡。`
-      : `${params.phrase} is a specialized ${params.domain} concept describing the core mechanism and tradeoff discussed here.`);
-  const finalStr = `${full}${levelTag}`;
+  const zhText =
+    hit?.zh ??
+    `${params.phrase} 是 ${params.domain} 语境下的关键专业概念，用于刻画当前讨论的核心机制与性能权衡。`;
+  const enText =
+    hit?.en ??
+    `${params.phrase} is a specialized ${params.domain} concept describing the core mechanism and tradeoff discussed here.`;
+
+  let finalStr: string;
+  let step: number;
+  if (params.lang === "AUTO") {
+    finalStr = `EN: ${enText}\nZH: ${zhText}`;
+    step = 6;
+  } else {
+    const effLang = detectEffectiveLang(params.lang, params.context);
+    finalStr = effLang === "ZH" ? zhText : enText;
+    step = effLang === "ZH" ? 3 : 6;
+  }
 
   // Stream in tiny chunks to exercise real SSE UI responsiveness
-  const step = effLang === "ZH" ? 3 : 6;
   let built = "";
   let ttftMs = 0;
   for (let i = 0; i < finalStr.length; i += step) {
     if (params.signal?.aborted) break;
-    await new Promise((r) => setTimeout(r, 14));
+    await new Promise((r) => setTimeout(r, 12));
     const delta = finalStr.slice(i, i + step);
     if (!ttftMs) ttftMs = Number((performance.now() - t0).toFixed(1));
     built += delta;

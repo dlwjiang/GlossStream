@@ -808,7 +808,7 @@ export function App() {
         <TelemetryBar stats={stats} />
 
         <main className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          <div className="lg:col-span-7">
+          <div className="lg:col-span-4">
             <TranscriptPane
               utterances={utterances}
               threshold={threshold}
@@ -818,7 +818,7 @@ export function App() {
               onSubmitText={(txt) => void processUtterance(`txt_${Date.now()}`, txt, false)}
             />
           </div>
-          <div className="lg:col-span-5">
+          <div className="lg:col-span-8">
             <GlossMarginPane
               glosses={glosses}
               threshold={threshold}

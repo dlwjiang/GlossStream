@@ -215,7 +215,7 @@ export async function streamGlossOpenAI(params: StreamGlossParams): Promise<Stre
   const body = buildOpenAIChatBody({
     model: params.model,
     stream: true,
-    maxOutputTokens: 140,
+    maxOutputTokens: 220,
     temperature: 0.2,
     messages: [
       { role: "system", content: GLOSSER_SYSTEM_PROMPT },

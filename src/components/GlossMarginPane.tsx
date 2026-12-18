@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Check, ChevronDown, ChevronRight, RotateCcw } from "lucide-react";
+import { parseBilingualGloss } from "../lib/providers/prompts";
 import type { Domain, GlossEntry } from "../types";
 
 interface GlossMarginPaneProps {
@@ -41,10 +42,13 @@ export function GlossMarginPane({
   return (
     <aside className="flex flex-col rounded-xl border border-[#e7e5e0] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-[#f0eee9] px-4 py-2.5">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-          Margin Glosses
-        </span>
+      <div className="flex items-center justify-between border-b border-[#f0eee9] px-4 py-2">
+        <div className="flex items-center gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+            Bilingual Glosses
+          </span>
+          <span className="font-mono-tabular text-[10px] text-zinc-400">EN · 中文</span>
+        </div>
         <span className="font-mono-tabular text-[11px] text-zinc-400">
           {visibleGlosses.length} shown
           {hiddenByDepthCount > 0 ? ` · ${hiddenByDepthCount} filtered` : ""}
@@ -52,26 +56,32 @@ export function GlossMarginPane({
       </div>
 
       {/* Cards list */}
-      <div className="min-h-[360px] max-h-[60vh] overflow-y-auto p-3.5 space-y-2.5">
+      <div className="min-h-[360px] max-h-[64vh] overflow-y-auto p-3.5 space-y-2.5">
         {visibleGlosses.length === 0 ? (
           <div className="flex min-h-[300px] flex-col items-center justify-center text-center px-5 py-10">
             <p className="text-sm font-medium text-zinc-700">
-              One-sentence contextual glosses appear here in real time.
+              Bilingual contextual glosses (EN + 中文) stream here in real time.
             </p>
-            <p className="mt-2 max-w-xs text-xs leading-relaxed text-zinc-500">
+            <p className="mt-2 max-w-sm text-xs leading-relaxed text-zinc-500">
               Slide <span className="font-medium text-zinc-700">Audience Depth</span> anytime for
               &lt;1 ms re-filtering, or click <span className="font-medium text-zinc-700">I know this</span>{" "}
-              to suppress terms you never want explained again.
+              to suppress terms you already know.
             </p>
           </div>
         ) : (
           visibleGlosses.map((entry) => {
             const isFocused = focusedPhraseKey === entry.key;
+            const parsed = parseBilingualGloss(entry.gloss);
+            const showBilingual = parsed.isBilingual;
+            const streamingCaret = (
+              <span className="ml-0.5 inline-block h-3.5 w-1 align-middle bg-zinc-500 animate-pulse" />
+            );
+
             return (
               <div
                 key={entry.id}
                 onClick={() => onSelectPhrase(entry.key)}
-                className={`cursor-pointer rounded-lg border p-3 transition ${
+                className={`cursor-pointer rounded-lg border p-3.5 transition ${
                   isFocused
                     ? "border-zinc-400 bg-[#faf8f3]"
                     : "border-[#ece9e2] bg-[#fcfbf9] hover:border-zinc-300 hover:bg-white"
@@ -102,22 +112,55 @@ export function GlossMarginPane({
                   </button>
                 </div>
 
-                <p className="mt-1.5 text-[13px] leading-relaxed text-zinc-700">
+                {/* Gloss Body: Bilingual (EN + 中文) or single-language */}
+                <div className="mt-2">
                   {entry.status === "error" ? (
-                    <span className="text-rose-600">{entry.errorMessage ?? "Gloss request failed."}</span>
-                  ) : entry.gloss ? (
-                    <>
-                      {entry.gloss}
-                      {entry.status === "streaming" && (
-                        <span className="ml-0.5 inline-block h-3.5 w-1 align-middle bg-zinc-500 animate-pulse" />
+                    <p className="text-[13px] leading-relaxed text-rose-600">
+                      {entry.errorMessage ?? "Gloss request failed."}
+                    </p>
+                  ) : !entry.gloss ? (
+                    <p className="text-[13px] text-zinc-400">Streaming bilingual explanation...</p>
+                  ) : showBilingual ? (
+                    <div className="space-y-1.5">
+                      {(parsed.en || entry.status === "streaming") && (
+                        <div className="flex items-baseline gap-2">
+                          <span className="w-6 shrink-0 font-mono-tabular text-[10px] font-medium uppercase tracking-wider text-zinc-400">
+                            EN
+                          </span>
+                          <p className="flex-1 text-[13px] leading-relaxed text-zinc-800">
+                            {parsed.en}
+                            {entry.status === "streaming" && !parsed.zh && streamingCaret}
+                          </p>
+                        </div>
                       )}
-                    </>
+                      {parsed.zh ? (
+                        <div className="flex items-baseline gap-2 border-t border-[#f2f0eb] pt-1.5">
+                          <span className="w-6 shrink-0 font-mono-tabular text-[10px] font-medium text-zinc-400">
+                            中文
+                          </span>
+                          <p className="flex-1 text-[13px] leading-relaxed text-zinc-700">
+                            {parsed.zh}
+                            {entry.status === "streaming" && streamingCaret}
+                          </p>
+                        </div>
+                      ) : entry.status === "streaming" ? (
+                        <div className="flex items-baseline gap-2 border-t border-[#f2f0eb] pt-1.5">
+                          <span className="w-6 shrink-0 font-mono-tabular text-[10px] font-medium text-zinc-400">
+                            中文
+                          </span>
+                          <p className="flex-1 text-[12px] text-zinc-400">...</p>
+                        </div>
+                      ) : null}
+                    </div>
                   ) : (
-                    <span className="text-zinc-400">Streaming explanation...</span>
+                    <p className="text-[13px] leading-relaxed text-zinc-700">
+                      {entry.gloss}
+                      {entry.status === "streaming" && streamingCaret}
+                    </p>
                   )}
-                </p>
+                </div>
 
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[#f0eee9] pt-1.5 font-mono-tabular text-[10px] text-zinc-400">
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#f0eee9] pt-1.5 font-mono-tabular text-[10px] text-zinc-400">
                   <span>
                     {entry.provider} · {entry.model}
                   </span>

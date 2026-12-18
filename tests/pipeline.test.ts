@@ -18,7 +18,12 @@ import {
   parseOpenAIRealtimeEvent,
   resolveOpenAIRealtimeTarget,
 } from "../src/lib/providers/openaiRealtime";
-import { detectEffectiveLang, parseCloudTriggerJson } from "../src/lib/providers/prompts";
+import {
+  buildGlossUserPrompt,
+  detectEffectiveLang,
+  parseBilingualGloss,
+  parseCloudTriggerJson,
+} from "../src/lib/providers/prompts";
 import { tokenizeStreamingSteps } from "../src/lib/providers/simulator";
 import { levelFromThreshold, normalizePhraseKey } from "../src/types";
 
@@ -143,6 +148,40 @@ describe("Prompt helpers & cloud JSON trigger parser", () => {
     expect(detectEffectiveLang("EN", "纯中文技术句子")).toBe("EN");
     expect(detectEffectiveLang("AUTO", "我们把 KV cache 做了一个 INT4 quantization。")).toBe("ZH");
     expect(detectEffectiveLang("AUTO", "We use speculative decoding to cut tail latency.")).toBe("EN");
+
+    const bilingualPrompt = buildGlossUserPrompt({
+      phrase: "KV cache",
+      context: "我们把 KV cache 做了一个 INT4 quantization。",
+      domain: "tech",
+      level: "L1",
+      lang: "AUTO",
+    });
+    expect(bilingualPrompt).toContain("EN:");
+    expect(bilingualPrompt).toContain("ZH:");
+
+    expect(
+      parseBilingualGloss(
+        "EN: Cached attention key/value tensors from prior tokens.\nZH: 推理时缓存历史词元的键值向量以加速解码。",
+      ),
+    ).toEqual({
+      en: "Cached attention key/value tensors from prior tokens.",
+      zh: "推理时缓存历史词元的键值向量以加速解码。",
+      isBilingual: true,
+    });
+
+    // Partial streaming state (EN streaming before ZH arrives)
+    expect(parseBilingualGloss("EN: Cached attention key/value")).toEqual({
+      en: "Cached attention key/value",
+      zh: "",
+      isBilingual: true,
+    });
+
+    // Monolingual fallback
+    expect(parseBilingualGloss("Plain single-language explanation.")).toEqual({
+      en: "",
+      zh: "",
+      isBilingual: false,
+    });
   });
 
   it("extracts verbatim non-overlapping spans from fenced JSON", () => {

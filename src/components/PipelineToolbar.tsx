@@ -364,7 +364,7 @@ export function PipelineToolbar({
                     : "text-zinc-500 hover:text-zinc-800"
                 }`}
               >
-                {opt === "AUTO" ? "Auto" : opt === "ZH" ? "中文" : "EN"}
+                {opt === "AUTO" ? "EN / 中文" : opt === "ZH" ? "中文" : "EN"}
               </button>
             ))}
           </div>

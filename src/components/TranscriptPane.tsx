@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ArrowRight } from "lucide-react";
 import { filterSpansForThreshold } from "../lib/glosstrigger";
 import { normalizePhraseKey, type Domain, type ScoredSpan, type Utterance } from "../types";
@@ -22,22 +22,34 @@ const DOMAIN_DOT: Record<Domain, string> = {
 
 const QUICK_TEST_SENTENCES: { label: string; text: string }[] = [
   {
-    label: "AI Infra (KV cache / INT4)",
+    label: "AI Infra",
     text: "我们把 KV cache 做了一个 INT4 quantization，配合 speculative decoding 把 TTFT 压到了 100 毫秒以内。",
   },
   {
-    label: "Polysemy (Café Yield Trap)",
+    label: "Polysemy Trap",
     text: "这个 distributed lock 在高并发下导致了明显的 tail latency，不过楼下咖啡厅今天的 yield 倒是很稳定，排队很快。",
   },
   {
-    label: "Finance (Yield curve / Basis risk)",
+    label: "Finance",
     text: "这笔利率互换存在明显的 basis risk 和久期错配，做市商在 yield curve 倒挂时迅速拉宽了 bid-ask spread。",
   },
   {
-    label: "BioTech (CRISPR / Allosteric)",
+    label: "BioTech",
     text: "我们用 CRISPR-Cas9 敲除了目标基因，这个小分子精准结合在蛋白的 allosteric site。",
   },
 ];
+
+function joinSeparator(prevText: string, nextText: string): string {
+  const trimmedPrev = prevText.trimEnd();
+  const trimmedNext = nextText.trimStart();
+  if (!trimmedPrev || !trimmedNext) return "";
+  const lastChar = trimmedPrev[trimmedPrev.length - 1];
+  const firstChar = trimmedNext[0];
+  // Avoid redundant space between two CJK characters/punctuation
+  const isCjk = (ch: string) => /[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/.test(ch);
+  if (isCjk(lastChar) && isCjk(firstChar)) return "";
+  return " ";
+}
 
 function renderHighlightedText(
   text: string,
@@ -63,16 +75,13 @@ function renderHighlightedText(
         type="button"
         onClick={() => onSelectPhrase(key)}
         title={`${sp.phrase} · depth ${sp.depth.toFixed(2)} · conf ${sp.conf.toFixed(2)}`}
-        className={`inline rounded px-1 py-0.5 text-left transition ${
+        className={`inline rounded-[3px] px-1 py-0 text-left font-medium transition ${
           isFocused
-            ? "bg-amber-200/90 text-zinc-950 ring-1 ring-amber-500/70"
-            : "bg-amber-100/80 text-zinc-900 border-b border-amber-400/70 hover:bg-amber-200/70"
+            ? "bg-amber-200 text-zinc-950 ring-1 ring-amber-500/80"
+            : "bg-amber-100/90 text-zinc-900 border-b border-amber-400/80 hover:bg-amber-200/80"
         }`}
       >
-        <span>{text.slice(sp.start, sp.end)}</span>
-        <sup className="ml-0.5 font-mono-tabular text-[9px] text-amber-800/80">
-          {sp.depth.toFixed(2)}
-        </sup>
+        {text.slice(sp.start, sp.end)}
       </button>,
     );
     cursor = sp.end;
@@ -93,6 +102,36 @@ export function TranscriptPane({
   onSubmitText,
 }: TranscriptPaneProps) {
   const [draft, setDraft] = useState("");
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  const latestUtt = utterances.length > 0 ? utterances[utterances.length - 1] : null;
+  const hasLivePartial = utterances.some((u) => u.isPartial);
+
+  // Group continuous utterances into clean paragraphs (new paragraph after >15s pause)
+  const paragraphs = useMemo(() => {
+    const groups: Utterance[][] = [];
+    for (const utt of utterances) {
+      const currentGroup = groups[groups.length - 1];
+      if (!currentGroup) {
+        groups.push([utt]);
+        continue;
+      }
+      const prev = currentGroup[currentGroup.length - 1];
+      const gapMs = utt.createdAt - prev.createdAt;
+      if (gapMs > 15_000) {
+        groups.push([utt]);
+      } else {
+        currentGroup.push(utt);
+      }
+    }
+    return groups;
+  }, [utterances]);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [utterances]);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -104,100 +143,105 @@ export function TranscriptPane({
 
   return (
     <section className="flex flex-col rounded-xl border border-[#e7e5e0] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
-      {/* Manual utterance input + quick test pills */}
-      <div className="border-b border-[#f0eee9] p-3.5">
-        <form onSubmit={handleSubmit} className="flex gap-2">
+      {/* Pane Header */}
+      <div className="flex items-center justify-between gap-2 border-b border-[#f0eee9] px-3.5 py-2">
+        <div className="flex items-center gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+            Transcript
+          </span>
+          {latestUtt && (
+            <span className="inline-flex items-center gap-1 font-mono-tabular text-[10px] text-zinc-400">
+              <span className={`inline-block h-1.5 w-1.5 rounded-full ${DOMAIN_DOT[latestUtt.domain]}`} />
+              <span className="uppercase">{latestUtt.domain}</span>
+            </span>
+          )}
+          {hasLivePartial && (
+            <span className="inline-flex items-center gap-1 font-mono-tabular text-[10px] text-amber-700">
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
+              <span>live</span>
+            </span>
+          )}
+        </div>
+        <span className="font-mono-tabular text-[10px] text-zinc-400">
+          {latestUtt?.triggerLatencyMs !== undefined
+            ? `${latestUtt.triggerProvider === "glosstrigger-v2" ? "local" : latestUtt.triggerProvider} · ${latestUtt.triggerLatencyMs} ms`
+            : `${utterances.length} segs`}
+        </span>
+      </div>
+
+      {/* Continuous Paragraph Transcript */}
+      <div
+        ref={scrollRef}
+        className="min-h-[300px] max-h-[52vh] overflow-y-auto px-3.5 py-3 space-y-2.5"
+      >
+        {utterances.length === 0 ? (
+          <div className="flex min-h-[260px] flex-col items-center justify-center text-center px-3 py-6">
+            <p className="text-xs font-medium text-zinc-700">
+              Start your mic, simulate a talk, or try a test below.
+            </p>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-400">
+              Live speech flows here as a compact paragraph with detected key phrases highlighted.
+            </p>
+          </div>
+        ) : (
+          paragraphs.map((group, pIdx) => (
+            <p
+              key={group[0].id ?? pIdx}
+              className="text-[12.5px] leading-[1.7] text-zinc-600 break-words"
+            >
+              {group.map((utt, uIdx) => {
+                const visibleSpans = filterSpansForThreshold(utt.spans, threshold, knownKeys);
+                const sep = uIdx > 0 ? joinSeparator(group[uIdx - 1].text, utt.text) : "";
+                return (
+                  <span
+                    key={utt.id}
+                    className={utt.isPartial ? "text-zinc-500" : undefined}
+                  >
+                    {sep}
+                    {renderHighlightedText(utt.text, visibleSpans, focusedPhraseKey, onSelectPhrase)}
+                    {utt.isPartial && (
+                      <span className="ml-0.5 inline-block h-3 w-0.5 align-middle bg-zinc-400 animate-pulse" />
+                    )}
+                  </span>
+                );
+              })}
+            </p>
+          ))
+        )}
+      </div>
+
+      {/* Compact Manual Input + Quick Tests */}
+      <div className="border-t border-[#f0eee9] bg-[#fcfbf9] p-2.5 rounded-b-xl">
+        <form onSubmit={handleSubmit} className="flex gap-1.5">
           <input
             type="text"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder="Or type / paste any EN/ZH code-switched talk sentence and press Enter..."
-            className="flex-1 rounded-lg border border-[#e2dfd8] bg-[#fcfbf9] px-3 py-2 text-sm text-zinc-800 placeholder:text-zinc-400 focus:border-zinc-500 focus:bg-white focus:outline-none"
+            placeholder="Type / paste EN/ZH sentence..."
+            className="min-w-0 flex-1 rounded-md border border-[#e2dfd8] bg-white px-2.5 py-1.5 text-xs text-zinc-800 placeholder:text-zinc-400 focus:border-zinc-500 focus:outline-none"
           />
           <button
             type="submit"
             disabled={!draft.trim()}
-            className="inline-flex items-center gap-1 rounded-lg bg-zinc-900 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-zinc-800 disabled:opacity-40"
+            aria-label="Analyze sentence"
+            className="inline-flex shrink-0 items-center gap-1 rounded-md bg-zinc-900 px-2.5 py-1.5 text-[11px] font-medium text-white transition hover:bg-zinc-800 disabled:opacity-40"
           >
-            <span>Analyze</span>
             <ArrowRight className="h-3.5 w-3.5" />
           </button>
         </form>
 
-        <div className="mt-2.5 flex flex-wrap gap-1.5">
+        <div className="mt-2 flex flex-wrap gap-1">
           {QUICK_TEST_SENTENCES.map((item) => (
             <button
               key={item.label}
               type="button"
               onClick={() => onSubmitText(item.text)}
-              className="rounded-full border border-[#e7e5e0] bg-[#faf9f6] px-2.5 py-1 text-[11px] text-zinc-600 transition hover:border-zinc-300 hover:bg-zinc-100 hover:text-zinc-900"
+              className="rounded-full border border-[#e7e5e0] bg-white px-2 py-0.5 text-[10px] text-zinc-600 transition hover:border-zinc-300 hover:bg-zinc-100 hover:text-zinc-900"
             >
               {item.label}
             </button>
           ))}
         </div>
-      </div>
-
-      {/* Pane Header */}
-      <div className="flex items-center justify-between border-b border-[#f0eee9] px-4 py-2.5">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-          Live Transcript
-        </span>
-        <span className="font-mono-tabular text-[11px] text-zinc-400">
-          {utterances.length} {utterances.length === 1 ? "utterance" : "utterances"}
-        </span>
-      </div>
-
-      {/* Transcript Stream */}
-      <div className="min-h-[360px] max-h-[60vh] overflow-y-auto divide-y divide-[#f2f0eb] px-4">
-        {utterances.length === 0 ? (
-          <div className="flex min-h-[320px] flex-col items-center justify-center text-center px-6 py-10">
-            <p className="text-sm font-medium text-zinc-700">
-              Press <span className="font-semibold text-zinc-900">Simulate Talk</span>, click a quick test above, or start your microphone.
-            </p>
-            <p className="mt-2 max-w-md text-xs leading-relaxed text-zinc-500">
-              Try <span className="font-medium text-zinc-700">Polysemy (Café Yield Trap)</span> to watch{" "}
-              <code className="rounded bg-zinc-100 px-1 py-0.5 text-[11px]">GlossTrigger-v2</code> highlight{" "}
-              <em>distributed lock</em> &amp; <em>tail latency</em> while suppressing the café <em>yield</em> trap at $0.
-            </p>
-          </div>
-        ) : (
-          utterances.map((utt) => {
-            const visibleSpans = filterSpansForThreshold(utt.spans, threshold, knownKeys);
-            return (
-              <article key={utt.id} className="py-3.5">
-                <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-zinc-400">
-                  <div className="flex items-center gap-2 font-mono-tabular">
-                    <span className={`inline-block h-1.5 w-1.5 rounded-full ${DOMAIN_DOT[utt.domain]}`} />
-                    <span className="uppercase tracking-wider text-zinc-500">{utt.domain}</span>
-                    {utt.isPartial && (
-                      <span className="inline-flex items-center gap-1 text-amber-700">
-                        <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
-                        <span>live</span>
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2 font-mono-tabular">
-                    {utt.triggerLatencyMs !== undefined && (
-                      <span>
-                        {utt.triggerProvider === "glosstrigger-v2" ? "local" : utt.triggerProvider} ·{" "}
-                        {utt.triggerLatencyMs} ms
-                      </span>
-                    )}
-                    <span>{visibleSpans.length} active</span>
-                  </div>
-                </div>
-
-                <p className="text-[15px] leading-7 text-zinc-800">
-                  {renderHighlightedText(utt.text, visibleSpans, focusedPhraseKey, onSelectPhrase)}
-                  {utt.isPartial && (
-                    <span className="ml-1 inline-block h-4 w-0.5 align-middle bg-zinc-400 animate-pulse" />
-                  )}
-                </p>
-              </article>
-            );
-          })
-        )}
       </div>
     </section>
   );

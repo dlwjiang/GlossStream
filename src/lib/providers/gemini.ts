@@ -224,7 +224,7 @@ export async function streamGlossGemini(params: StreamGlossParams): Promise<Stre
       ],
       generationConfig: buildGeminiGenerationConfig(params.model, {
         temperature: 0.2,
-        maxOutputTokens: 120,
+        maxOutputTokens: 220,
       }),
     }),
   });

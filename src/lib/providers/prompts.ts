@@ -11,10 +11,61 @@ export function detectEffectiveLang(pref: LangPref, context: string): "ZH" | "EN
   return cjk > latin ? "ZH" : "EN";
 }
 
-export const GLOSSER_SYSTEM_PROMPT = `You are GlossStream, a real-time bilingual technical talk companion.
-Explain the target phrase in ONE crisp, non-circular sentence grounded in the speaker's exact context.
+export interface ParsedBilingualGloss {
+  en: string;
+  zh: string;
+  isBilingual: boolean;
+}
+
+/**
+ * Parses streaming or completed gloss output formatted as:
+ *   EN: <one English sentence>
+ *   ZH: <one Chinese sentence>
+ * Gracefully handles partial streaming chunks and monolingual fallbacks.
+ */
+export function parseBilingualGloss(raw: string): ParsedBilingualGloss {
+  const text = raw.trim();
+  if (!text) return { en: "", zh: "", isBilingual: false };
+
+  let en = "";
+  let zh = "";
+  let current: "en" | "zh" | null = null;
+  let matchedTag = false;
+
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const enMatch = line.match(/^(?:EN|English)\s*[:：]\s*(.*)$/i);
+    if (enMatch) {
+      matchedTag = true;
+      current = "en";
+      en = en ? `${en} ${enMatch[1].trim()}` : enMatch[1].trim();
+      continue;
+    }
+    const zhMatch = line.match(/^(?:ZH|CN|中文)\s*[:：]\s*(.*)$/i);
+    if (zhMatch) {
+      matchedTag = true;
+      current = "zh";
+      zh = zh ? `${zh}${zhMatch[1].trim()}` : zhMatch[1].trim();
+      continue;
+    }
+    if (current === "en") {
+      en = en ? `${en} ${line}` : line;
+    } else if (current === "zh") {
+      zh = zh ? `${zh}${line}` : line;
+    }
+  }
+
+  if (matchedTag) {
+    return { en, zh, isBilingual: true };
+  }
+  return { en: "", zh: "", isBilingual: false };
+}
+
+export const GLOSSER_SYSTEM_PROMPT = `You are GlossStream, a real-time bilingual (English + Chinese) technical talk companion.
+Explain the target phrase concisely and non-circularly grounded in the speaker's exact context.
 Rules:
-- Strictly ONE sentence (<= 24 English words or <= 42 Chinese characters).
+- Strictly ONE crisp sentence per language (<= 22 English words; <= 38 Chinese characters).
 - No preamble ("In this context...", "这里指...", "简单来说..."), no markdown, no bullet points, no quotes around the whole sentence.
 - Calibrate depth to the requested audience level:
   - L1 (General): plain-language intuition & everyday analogy, avoid stacking other jargon.
@@ -28,6 +79,16 @@ export function buildGlossUserPrompt(params: {
   level: AudienceLevel;
   lang: LangPref;
 }): string {
+  if (params.lang === "AUTO") {
+    return `Utterance: ${params.context}
+Domain: ${params.domain}
+Target phrase: ${params.phrase}
+Audience level: ${params.level}
+Output BOTH English and Simplified Chinese on exactly two lines (keep standard English acronyms in Chinese when natural):
+EN: <one crisp English sentence>
+ZH: <一句自然简明的中文解释>`;
+  }
+
   const effLang = detectEffectiveLang(params.lang, params.context);
   const langInstruction =
     effLang === "ZH"
