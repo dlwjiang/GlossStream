@@ -1,13 +1,13 @@
-import type { AudienceLevel, Domain, LangPref, TriggerResult } from "../../types";
+import type { AudienceLevel, Domain, LangPref, MetaPromptConfig, TriggerResult } from "../../types";
 import {
+  buildGlosserSystemPrompt,
   buildGlossUserPrompt,
+  buildSinglePassSystemPrompt,
   buildSinglePassUserPrompt,
+  buildTriggerSystemPrompt,
   consumeStreamingJsonObjects,
-  GLOSSER_SYSTEM_PROMPT,
   parseCloudTriggerJson,
   parseSinglePassObject,
-  SINGLE_PASS_SYSTEM_PROMPT,
-  TRIGGER_SYSTEM_PROMPT,
   type SinglePassGlossItem,
 } from "./prompts";
 
@@ -17,6 +17,7 @@ export interface StreamGlossParams {
   domain: Domain;
   level: AudienceLevel;
   lang: LangPref;
+  metaPrompt?: MetaPromptConfig;
   model: string;
   apiKey: string;
   baseUrl?: string;
@@ -161,6 +162,7 @@ export async function extractTermsOpenAI(params: {
   model: string;
   apiKey: string;
   baseUrl?: string;
+  metaPrompt?: MetaPromptConfig;
   signal?: AbortSignal;
 }): Promise<TriggerResult> {
   const t0 = performance.now();
@@ -176,7 +178,7 @@ export async function extractTermsOpenAI(params: {
     maxOutputTokens: 260,
     temperature: 0,
     messages: [
-      { role: "system", content: TRIGGER_SYSTEM_PROMPT },
+      { role: "system", content: buildTriggerSystemPrompt(params.metaPrompt) },
       { role: "user", content: params.text },
     ],
   });
@@ -223,7 +225,7 @@ export async function streamGlossOpenAI(params: StreamGlossParams): Promise<Stre
     maxOutputTokens: 220,
     temperature: 0.2,
     messages: [
-      { role: "system", content: GLOSSER_SYSTEM_PROMPT },
+      { role: "system", content: buildGlosserSystemPrompt(params.metaPrompt) },
       {
         role: "user",
         content: buildGlossUserPrompt({
@@ -295,6 +297,7 @@ export interface SinglePassParams {
   skipTerms?: string[];
   level: AudienceLevel;
   lang: LangPref;
+  metaPrompt?: MetaPromptConfig;
   model: string;
   apiKey: string;
   baseUrl?: string;
@@ -414,7 +417,7 @@ export async function streamSinglePassOpenAIResponses(
     });
     const body = buildOpenAIResponsesBody({
       model: params.model,
-      instructions: SINGLE_PASS_SYSTEM_PROMPT,
+      instructions: buildSinglePassSystemPrompt(params.metaPrompt),
       input,
       maxOutputTokens: 420,
       previousResponseId: prevId,

@@ -1,16 +1,25 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { ArrowRight } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { ArrowDown, ArrowRight } from "lucide-react";
 import { getGlossColor } from "../lib/glossColors";
 import { filterSpansForThreshold } from "../lib/glosstrigger";
-import { normalizePhraseKey, type Domain, type ScoredSpan, type Utterance } from "../types";
+import {
+  getMetaPromptPreset,
+  normalizePhraseKey,
+  type Domain,
+  type MetaPromptConfig,
+  type ScoredSpan,
+  type Utterance,
+} from "../types";
 
 interface TranscriptPaneProps {
   utterances: Utterance[];
   threshold: number;
   knownKeys: Set<string>;
   phraseColorMap: Map<string, number>;
-  focusedPhraseKey: string | null;
+  activePhraseKey: string | null;
+  metaPrompt: MetaPromptConfig;
   onSelectPhrase: (phraseKey: string) => void;
+  onHoverPhrase: (phraseKey: string | null) => void;
   onSubmitText: (text: string) => void;
 }
 
@@ -28,16 +37,16 @@ const QUICK_TEST_SENTENCES: { label: string; text: string }[] = [
     text: "我们把 KV cache 做了一个 INT4 quantization，配合 speculative decoding 把 TTFT 压到了 100 毫秒以内。",
   },
   {
-    label: "Polysemy Trap",
-    text: "这个 distributed lock 在高并发下导致了明显的 tail latency，不过楼下咖啡厅今天的 yield 倒是很稳定，排队很快。",
+    label: "L2 Idioms",
+    text: "Don't take this opportunity for granted — if we cut corners now, we'll end up 画蛇添足 and have to start from scratch.",
   },
   {
     label: "Finance",
     text: "这笔利率互换存在明显的 basis risk 和久期错配，做市商在 yield curve 倒挂时迅速拉宽了 bid-ask spread。",
   },
   {
-    label: "BioTech",
-    text: "我们用 CRISPR-Cas9 敲除了目标基因，这个小分子精准结合在蛋白的 allosteric site。",
+    label: "Polysemy",
+    text: "这个 distributed lock 在高并发下导致了明显的 tail latency，不过楼下咖啡厅今天的 yield 倒是很稳定，排队很快。",
   },
 ];
 
@@ -47,7 +56,6 @@ function joinSeparator(prevText: string, nextText: string): string {
   if (!trimmedPrev || !trimmedNext) return "";
   const lastChar = trimmedPrev[trimmedPrev.length - 1];
   const firstChar = trimmedNext[0];
-  // Avoid redundant space between two CJK characters/punctuation
   const isCjk = (ch: string) => /[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/.test(ch);
   if (isCjk(lastChar) && isCjk(firstChar)) return "";
   return " ";
@@ -57,8 +65,9 @@ function renderHighlightedText(
   text: string,
   spans: ScoredSpan[],
   phraseColorMap: Map<string, number>,
-  focusedPhraseKey: string | null,
+  activePhraseKey: string | null,
   onSelectPhrase: (key: string) => void,
+  onHoverPhrase: (key: string | null) => void,
 ) {
   if (!spans.length) return <span>{text}</span>;
 
@@ -71,22 +80,32 @@ function renderHighlightedText(
       nodes.push(<span key={`t_${i}`}>{text.slice(cursor, sp.start)}</span>);
     }
     const key = normalizePhraseKey(sp.phrase);
-    const isFocused = focusedPhraseKey === key;
-    const color = getGlossColor(phraseColorMap.get(key) ?? i);
+    const colorIdx = phraseColorMap.get(key) ?? i;
+    const seqNum = colorIdx + 1;
+    const isActive = activePhraseKey === key;
+    const color = getGlossColor(colorIdx);
     nodes.push(
       <button
         key={`s_${i}_${sp.start}`}
         type="button"
         onClick={() => onSelectPhrase(key)}
-        title={`${sp.phrase} · depth ${sp.depth.toFixed(2)} · conf ${sp.conf.toFixed(2)}`}
+        onMouseEnter={() => onHoverPhrase(key)}
+        onMouseLeave={() => onHoverPhrase(null)}
+        title={`#${seqNum} ${sp.phrase} · depth ${sp.depth.toFixed(2)} · conf ${sp.conf.toFixed(2)}`}
         style={{
-          backgroundColor: isFocused ? color.bgFocus : color.bg,
-          borderBottom: isFocused ? `1px solid ${color.ring}` : `1px solid ${color.border}`,
-          boxShadow: isFocused ? `0 0 0 1px ${color.ring}` : undefined,
+          backgroundColor: isActive ? color.bgFocus : color.bg,
+          borderBottom: `1.5px solid ${isActive ? color.ring : color.border}`,
+          boxShadow: isActive ? `0 0 0 1.5px ${color.ring}` : undefined,
         }}
-        className="inline rounded-[3px] px-1 py-0 text-left font-medium text-zinc-900 transition hover:brightness-95"
+        className="mx-[1px] inline-flex items-baseline gap-1 rounded-[4px] px-1.5 py-[1px] text-left font-medium text-zinc-950 transition hover:brightness-95"
       >
-        {text.slice(sp.start, sp.end)}
+        <span
+          className="font-mono-tabular text-[10px] font-semibold leading-none select-none"
+          style={{ color: color.dot }}
+        >
+          {seqNum}
+        </span>
+        <span>{text.slice(sp.start, sp.end)}</span>
       </button>,
     );
     cursor = sp.end;
@@ -103,13 +122,17 @@ export function TranscriptPane({
   threshold,
   knownKeys,
   phraseColorMap,
-  focusedPhraseKey,
+  activePhraseKey,
+  metaPrompt,
   onSelectPhrase,
+  onHoverPhrase,
   onSubmitText,
 }: TranscriptPaneProps) {
   const [draft, setDraft] = useState("");
+  const [isAutoScrollLocked, setIsAutoScrollLocked] = useState(true);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
+  const activePreset = getMetaPromptPreset(metaPrompt.modeId);
   const latestUtt = utterances.length > 0 ? utterances[utterances.length - 1] : null;
   const hasLivePartial = utterances.some((u) => u.isPartial);
 
@@ -133,11 +156,26 @@ export function TranscriptPane({
     return groups;
   }, [utterances]);
 
+  const handleScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setIsAutoScrollLocked(distanceFromBottom < 48);
+  }, []);
+
+  const jumpToLive = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    setIsAutoScrollLocked(true);
+  }, []);
+
   useEffect(() => {
+    if (!isAutoScrollLocked) return;
     const el = scrollRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
-  }, [utterances]);
+  }, [utterances, isAutoScrollLocked]);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -145,15 +183,29 @@ export function TranscriptPane({
     if (!cleaned) return;
     onSubmitText(cleaned);
     setDraft("");
+    setIsAutoScrollLocked(true);
   };
 
+  // Put active mode's sample first if it isn't already represented
+  const quickPills = useMemo(() => {
+    const pills: { label: string; text: string }[] = [
+      { label: `${activePreset.shortLabel} Sample`, text: activePreset.sampleUtterance },
+    ];
+    for (const item of QUICK_TEST_SENTENCES) {
+      if (item.text !== activePreset.sampleUtterance) {
+        pills.push(item);
+      }
+    }
+    return pills.slice(0, 4);
+  }, [activePreset]);
+
   return (
-    <section className="flex flex-col rounded-xl border border-[#e7e5e0] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
-      {/* Pane Header */}
-      <div className="flex items-center justify-between gap-2 border-b border-[#f0eee9] px-3.5 py-2">
+    <section className="relative flex h-full min-h-0 flex-col bg-white lg:border-r lg:border-[#e7e5e0]">
+      {/* Slim Pane Header */}
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#f0eee9] px-4 py-2">
         <div className="flex items-center gap-2">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-            Transcript
+            Live Transcript
           </span>
           {latestUtt && (
             <span className="inline-flex items-center gap-1 font-mono-tabular text-[10px] text-zinc-400">
@@ -164,7 +216,7 @@ export function TranscriptPane({
           {hasLivePartial && (
             <span className="inline-flex items-center gap-1 font-mono-tabular text-[10px] text-amber-700">
               <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
-              <span>live</span>
+              <span>listening</span>
             </span>
           )}
         </div>
@@ -176,7 +228,7 @@ export function TranscriptPane({
                   : latestUtt.triggerProvider === "openai-decisions"
                     ? "decisions"
                     : latestUtt.triggerProvider === "openai-responses"
-                      ? "responses 1-pass"
+                      ? "responses"
                       : latestUtt.triggerProvider === "gemini-singlepass"
                         ? "gemini 1-pass"
                         : latestUtt.triggerProvider
@@ -185,25 +237,26 @@ export function TranscriptPane({
         </span>
       </div>
 
-      {/* Continuous Paragraph Transcript */}
+      {/* Continuous Paragraph Transcript — fills 100% available height */}
       <div
         ref={scrollRef}
-        className="min-h-[300px] max-h-[52vh] overflow-y-auto px-3.5 py-3 space-y-2.5"
+        onScroll={handleScroll}
+        className="editorial-scroll relative flex-1 min-h-0 overflow-y-auto px-4 py-4 pb-8 space-y-3.5"
       >
         {utterances.length === 0 ? (
-          <div className="flex min-h-[260px] flex-col items-center justify-center text-center px-3 py-6">
-            <p className="text-xs font-medium text-zinc-700">
-              Start your mic, simulate a talk, or try a test below.
+          <div className="flex h-full min-h-[240px] flex-col items-center justify-center text-center px-4">
+            <p className="text-sm font-medium text-zinc-700">
+              Press <span className="font-semibold text-zinc-950">Start Mic</span> or test a sample below.
             </p>
-            <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-400">
-              Live speech flows here as a compact paragraph with detected key phrases highlighted.
+            <p className="mt-1.5 max-w-xs text-xs leading-relaxed text-zinc-400">
+              Spoken EN/ZH code-switching flows here with numbered, color-matched phrases linked directly to their bilingual glosses.
             </p>
           </div>
         ) : (
           paragraphs.map((group, pIdx) => (
             <p
               key={group[0].id ?? pIdx}
-              className="text-[12.5px] leading-[1.7] text-zinc-600 break-words"
+              className="text-[14px] leading-[1.85] text-zinc-700 break-words"
             >
               {group.map((utt, uIdx) => {
                 const visibleSpans = filterSpansForThreshold(utt.spans, threshold, knownKeys);
@@ -218,11 +271,12 @@ export function TranscriptPane({
                       utt.text,
                       visibleSpans,
                       phraseColorMap,
-                      focusedPhraseKey,
+                      activePhraseKey,
                       onSelectPhrase,
+                      onHoverPhrase,
                     )}
                     {utt.isPartial && (
-                      <span className="ml-0.5 inline-block h-3 w-0.5 align-middle bg-zinc-400 animate-pulse" />
+                      <span className="ml-0.5 inline-block h-3.5 w-0.5 align-middle bg-zinc-400 animate-pulse" />
                     )}
                   </span>
                 );
@@ -232,33 +286,45 @@ export function TranscriptPane({
         )}
       </div>
 
-      {/* Compact Manual Input + Quick Tests */}
-      <div className="border-t border-[#f0eee9] bg-[#fcfbf9] p-2.5 rounded-b-xl">
+      {/* Jump-to-live floating pill when user scrolled up */}
+      {!isAutoScrollLocked && utterances.length > 0 && (
+        <button
+          type="button"
+          onClick={jumpToLive}
+          className="absolute bottom-[92px] right-4 z-10 inline-flex items-center gap-1 rounded-full bg-zinc-900/90 px-3 py-1 text-[11px] font-medium text-white shadow-md backdrop-blur-xs transition hover:bg-zinc-900"
+        >
+          <ArrowDown className="h-3 w-3" />
+          <span>Jump to live</span>
+        </button>
+      )}
+
+      {/* Slim Docked Input + Mode-Aware Quick Tests */}
+      <div className="shrink-0 border-t border-[#f0eee9] bg-[#fcfbf9] px-3 py-2.5">
         <form onSubmit={handleSubmit} className="flex gap-1.5">
           <input
             type="text"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder="Type / paste EN/ZH sentence..."
+            placeholder="Type or paste an EN / 中文 sentence..."
             className="min-w-0 flex-1 rounded-md border border-[#e2dfd8] bg-white px-2.5 py-1.5 text-xs text-zinc-800 placeholder:text-zinc-400 focus:border-zinc-500 focus:outline-none"
           />
           <button
             type="submit"
             disabled={!draft.trim()}
             aria-label="Analyze sentence"
-            className="inline-flex shrink-0 items-center gap-1 rounded-md bg-zinc-900 px-2.5 py-1.5 text-[11px] font-medium text-white transition hover:bg-zinc-800 disabled:opacity-40"
+            className="inline-flex shrink-0 items-center justify-center rounded-md bg-zinc-900 px-2.5 py-1.5 text-white transition hover:bg-zinc-800 disabled:opacity-35"
           >
             <ArrowRight className="h-3.5 w-3.5" />
           </button>
         </form>
 
         <div className="mt-2 flex flex-wrap gap-1">
-          {QUICK_TEST_SENTENCES.map((item) => (
+          {quickPills.map((item) => (
             <button
               key={item.label}
               type="button"
               onClick={() => onSubmitText(item.text)}
-              className="rounded-full border border-[#e7e5e0] bg-white px-2 py-0.5 text-[10px] text-zinc-600 transition hover:border-zinc-300 hover:bg-zinc-100 hover:text-zinc-900"
+              className="rounded-full border border-[#e7e5e0] bg-white px-2 py-0.5 text-[10px] font-medium text-zinc-600 transition hover:border-zinc-400 hover:bg-zinc-100 hover:text-zinc-900"
             >
               {item.label}
             </button>

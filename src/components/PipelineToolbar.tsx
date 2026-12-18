@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { Cpu, Mic, MicOff, Play, Square, Trash2, Upload } from "lucide-react";
+import { Cpu, Play, Square, Upload, X } from "lucide-react";
 import {
   ASR_MODELS,
   COMBO_PRESETS,
@@ -9,7 +9,6 @@ import {
   TRIGGER_MODELS,
   type AsrProvider,
   type GlosserProvider,
-  type LangPref,
   type ModelLoadProgress,
   type PipelineConfig,
   type TriggerProvider,
@@ -21,20 +20,15 @@ interface PipelineToolbarProps {
   onConfigChange: (next: PipelineConfig) => void;
   threshold: number;
   onThresholdChange: (next: number) => void;
-  lang: LangPref;
-  onLangChange: (next: LangPref) => void;
   selectedTalkId: string;
   onSelectTalkId: (id: string) => void;
   isSimulating: boolean;
   onToggleSimulate: () => void;
-  isMicActive: boolean;
-  micLevel: number;
-  onToggleMic: () => void;
   onAudioFile: (file: File) => void;
-  onClear: () => void;
   modelProgress: ModelLoadProgress;
   onLoadLocalModel: () => void;
   refilterMs: number;
+  onClose: () => void;
 }
 
 export function PipelineToolbar({
@@ -42,20 +36,15 @@ export function PipelineToolbar({
   onConfigChange,
   threshold,
   onThresholdChange,
-  lang,
-  onLangChange,
   selectedTalkId,
   onSelectTalkId,
   isSimulating,
   onToggleSimulate,
-  isMicActive,
-  micLevel,
-  onToggleMic,
   onAudioFile,
-  onClear,
   modelProgress,
   onLoadLocalModel,
   refilterMs,
+  onClose,
 }: PipelineToolbarProps) {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const level = levelFromThreshold(threshold);
@@ -140,188 +129,55 @@ export function PipelineToolbar({
   };
 
   return (
-    <section className="rounded-xl border border-[#e7e5e0] bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
-      {/* Row 1: One-Click Combo Presets */}
-      <div className="flex flex-wrap items-center gap-2 pb-3 border-b border-[#f0eee9]">
-        <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-400 mr-1">
-          Presets
-        </span>
-        {COMBO_PRESETS.map((preset) => {
-          const isActive = preset.id === activePresetId;
-          return (
-            <button
-              key={preset.id}
-              type="button"
-              title={preset.tagline}
-              onClick={() => onConfigChange({ ...preset.config })}
-              className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                isActive
-                  ? "bg-zinc-900 text-white"
-                  : "border border-[#e7e5e0] bg-[#faf9f6] text-zinc-700 hover:border-zinc-300 hover:bg-zinc-100"
-              }`}
-            >
-              {preset.name}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Row 2: Per-Module Provider & Model Toggles */}
-      <div className="grid grid-cols-1 gap-3 py-3 border-b border-[#f0eee9] md:grid-cols-3">
-        {/* Stage 1: ASR */}
-        <div className="rounded-lg border border-[#efede8] bg-[#fcfbf9] p-2.5">
-          <div className="flex items-center justify-between mb-1.5">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-              1 · Speech / Input
-            </span>
-            <span className="font-mono-tabular text-[10px] text-zinc-400">ASR</span>
-          </div>
-          <div className="flex gap-1.5">
-            <select
-              aria-label="ASR Provider"
-              value={config.asrProvider}
-              onChange={(e) => setAsrProvider(e.target.value as AsrProvider)}
-              className="w-[42%] rounded-md border border-[#e2dfd8] bg-white px-2 py-1.5 text-xs font-medium text-zinc-800 focus:border-zinc-500 focus:outline-none"
-            >
-              <option value="simulator">Simulator</option>
-              <option value="webspeech">Web Speech</option>
-              <option value="openai">OpenAI</option>
-              <option value="gemini">Gemini</option>
-            </select>
-            <select
-              aria-label="ASR Model"
-              value={config.asrModel}
-              onChange={(e) => onConfigChange({ ...config, asrModel: e.target.value })}
-              className="w-[58%] rounded-md border border-[#e2dfd8] bg-white px-2 py-1.5 text-xs text-zinc-700 focus:border-zinc-500 focus:outline-none"
-            >
-              {ASR_MODELS[config.asrProvider].map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {/* Stage 2: Trigger (or Unified 1-Pass) */}
-        <div className="rounded-lg border border-[#efede8] bg-[#fcfbf9] p-2.5">
-          <div className="flex items-center justify-between mb-1.5">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-              {singlePassActive ? "2 · 1-Pass Extract + Gloss" : "2 · Phrase Trigger & Depth"}
-            </span>
-            <span className="font-mono-tabular text-[10px] text-emerald-700">
-              {config.triggerProvider === "openai-decisions"
-                ? "Type 1 · 0 Out Tok"
-                : config.triggerProvider === "openai-responses"
-                  ? "Stateful Responses API"
-                  : config.triggerProvider === "gemini-singlepass"
-                    ? "1-Pass SSE Stream"
-                    : config.triggerProvider === "glosstrigger-v2"
-                      ? "$0 Local ONNX"
-                      : "Cloud A/B"}
-            </span>
-          </div>
-          <div className="flex gap-1.5">
-            <select
-              aria-label="Trigger Provider"
-              value={config.triggerProvider}
-              onChange={(e) => setTriggerProvider(e.target.value as TriggerProvider)}
-              className="w-[45%] rounded-md border border-[#e2dfd8] bg-white px-2 py-1.5 text-xs font-medium text-zinc-800 focus:border-zinc-500 focus:outline-none"
-            >
-              <option value="openai-decisions">OpenAI Decisions (Type 1)</option>
-              <option value="openai-responses">OpenAI Responses (1-Pass)</option>
-              <option value="gemini-singlepass">Gemini (1-Pass)</option>
-              <option value="glosstrigger-v2">GlossTrigger-v2</option>
-              <option value="openai">OpenAI (Chat Trigger)</option>
-              <option value="gemini">Gemini (Chat Trigger)</option>
-              <option value="mock">Offline Demo</option>
-            </select>
-            <select
-              aria-label="Trigger Model"
-              value={config.triggerModel}
-              onChange={(e) => setTriggerModel(e.target.value)}
-              className="w-[55%] rounded-md border border-[#e2dfd8] bg-white px-2 py-1.5 text-xs text-zinc-700 focus:border-zinc-500 focus:outline-none"
-            >
-              {TRIGGER_MODELS[config.triggerProvider].map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {/* Stage 3: Glosser */}
-        <div
-          className={`rounded-lg border border-[#efede8] bg-[#fcfbf9] p-2.5 transition ${
-            singlePassActive ? "opacity-55" : ""
-          }`}
-        >
-          <div className="flex items-center justify-between mb-1.5">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-              3 · 1-Sentence Glosser
-            </span>
-            <span className="font-mono-tabular text-[10px] text-zinc-400">
-              {singlePassActive ? "Unified in Stage 2" : "SSE Stream"}
-            </span>
-          </div>
-          {singlePassActive ? (
-            <div className="flex items-center h-[30px] rounded-md border border-dashed border-[#e2dfd8] bg-white/70 px-2.5 text-[11px] text-zinc-500">
-              Handled in 1 streaming pass by Stage 2
-            </div>
-          ) : (
-            <div className="flex gap-1.5">
-              <select
-                aria-label="Glosser Provider"
-                value={config.glosserProvider}
-                onChange={(e) => setGlosserProvider(e.target.value as GlosserProvider)}
-                className="w-[42%] rounded-md border border-[#e2dfd8] bg-white px-2 py-1.5 text-xs font-medium text-zinc-800 focus:border-zinc-500 focus:outline-none"
+    <section className="shrink-0 border-b border-[#e5e2db] bg-[#fcfbf9] px-3 py-3 sm:px-4 shadow-[0_6px_20px_rgba(0,0,0,0.05)]">
+      {/* Row 1: One-Click Presets + Simulator + Audio Upload */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#efede8]">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 mr-1">
+            Presets
+          </span>
+          {COMBO_PRESETS.map((preset) => {
+            const isActive = preset.id === activePresetId;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                title={preset.tagline}
+                onClick={() => onConfigChange({ ...preset.config })}
+                className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                  isActive
+                    ? "bg-zinc-900 text-white"
+                    : "border border-[#e2dfd8] bg-white text-zinc-700 hover:border-zinc-400 hover:bg-zinc-50"
+                }`}
               >
-                <option value="gemini">Gemini</option>
-                <option value="openai">OpenAI</option>
-                <option value="mock">Offline Demo</option>
-              </select>
-              <select
-                aria-label="Glosser Model"
-                value={config.glosserModel}
-                onChange={(e) => onConfigChange({ ...config, glosserModel: e.target.value })}
-                className="w-[58%] rounded-md border border-[#e2dfd8] bg-white px-2 py-1.5 text-xs text-zinc-700 focus:border-zinc-500 focus:outline-none"
-              >
-                {GLOSSER_MODELS[config.glosserProvider].map((m) => (
-                  <option key={m.value} value={m.value}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
+                {preset.name}
+              </button>
+            );
+          })}
         </div>
-      </div>
 
-      {/* Row 3: Live Controls + <1ms Audience Depth Slider + Language Toggle */}
-      <div className="flex flex-wrap items-center justify-between gap-4 pt-3">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           {config.triggerProvider === "glosstrigger-v2" && modelProgress.status !== "ready" && (
             <button
               type="button"
               disabled={modelProgress.status === "loading"}
               onClick={onLoadLocalModel}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-zinc-800 disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded-md bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-zinc-800 disabled:opacity-50"
             >
-              <Cpu className="h-3.5 w-3.5" />
+              <Cpu className="h-3 w-3" />
               <span>
-                {modelProgress.status === "loading" ? "Loading GlossTrigger-v2..." : "Load Local ONNX"}
+                {modelProgress.status === "loading" ? "Loading ONNX..." : "Load Local ONNX"}
               </span>
             </button>
           )}
 
           {/* Simulated Live Talk picker + button */}
-          <div className="inline-flex items-center rounded-lg border border-[#e2dfd8] bg-[#faf9f6] p-0.5">
+          <div className="inline-flex items-center rounded-md border border-[#e2dfd8] bg-white p-0.5">
             <select
               aria-label="Simulated Talk"
               value={selectedTalkId}
               onChange={(e) => onSelectTalkId(e.target.value)}
-              className="bg-transparent px-2 py-1 text-xs text-zinc-700 focus:outline-none"
+              className="bg-transparent px-1.5 py-0.5 text-[11px] text-zinc-700 focus:outline-none"
             >
               {SIMULATED_TALKS.map((t) => (
                 <option key={t.id} value={t.id}>
@@ -332,42 +188,23 @@ export function PipelineToolbar({
             <button
               type="button"
               onClick={onToggleSimulate}
-              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition ${
+              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium transition ${
                 isSimulating
                   ? "bg-rose-600 text-white hover:bg-rose-700"
                   : "bg-zinc-900 text-white hover:bg-zinc-800"
               }`}
             >
-              {isSimulating ? <Square className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-              <span>{isSimulating ? "Stop" : "Simulate Talk"}</span>
+              {isSimulating ? <Square className="h-2.5 w-2.5" /> : <Play className="h-2.5 w-2.5" />}
+              <span>{isSimulating ? "Stop" : "Simulate"}</span>
             </button>
           </div>
 
           <button
             type="button"
-            onClick={onToggleMic}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
-              isMicActive
-                ? "border-rose-300 bg-rose-50 text-rose-700"
-                : "border-[#e2dfd8] bg-white text-zinc-800 hover:bg-zinc-50"
-            }`}
-          >
-            {isMicActive ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
-            <span>{isMicActive ? "Stop Mic" : "Start Mic"}</span>
-            {isMicActive && (
-              <span
-                className="inline-block h-2 w-2 rounded-full bg-rose-500 transition-transform"
-                style={{ transform: `scale(${1 + Math.min(1, micLevel * 14)})` }}
-              />
-            )}
-          </button>
-
-          <button
-            type="button"
             onClick={() => fileRef.current?.click()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#e2dfd8] bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-50"
+            className="inline-flex items-center gap-1 rounded-md border border-[#e2dfd8] bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-700 transition hover:border-zinc-400 hover:bg-zinc-50"
           >
-            <Upload className="h-3.5 w-3.5" />
+            <Upload className="h-3 w-3" />
             <span>Drop Audio</span>
           </button>
           <input
@@ -384,58 +221,162 @@ export function PipelineToolbar({
 
           <button
             type="button"
-            onClick={onClear}
-            className="inline-flex items-center gap-1 rounded-lg border border-[#e2dfd8] bg-white px-2.5 py-1.5 text-xs text-zinc-600 transition hover:bg-zinc-50"
-            title="Clear transcript & margin"
+            onClick={onClose}
+            aria-label="Collapse Pipeline panel"
+            className="rounded-md p-1 text-zinc-400 transition hover:bg-zinc-200/70 hover:text-zinc-800"
           >
-            <Trash2 className="h-3.5 w-3.5" />
-            <span>Clear</span>
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
+      </div>
 
-        {/* Audience Depth Slider (<1ms live re-filter) + Language Toggle */}
-        <div className="flex flex-wrap items-center gap-4">
-          <div className="flex flex-col min-w-[230px]">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="font-medium text-zinc-700">Audience Depth</span>
-              <span className="font-mono-tabular text-zinc-500">
-                {levelLabel} · d ≥ {threshold.toFixed(2)} · {refilterMs.toFixed(1)} ms
-              </span>
-            </div>
-            <input
-              type="range"
-              aria-label="Audience Depth Threshold"
-              min={0.3}
-              max={0.85}
-              step={0.02}
-              value={threshold}
-              onChange={(e) => onThresholdChange(parseFloat(e.target.value))}
-              className="mt-1 h-1.5 w-full cursor-pointer accent-zinc-900"
-            />
-            <div className="flex justify-between text-[10px] text-zinc-400">
-              <span>L1 General</span>
-              <span>L2 Builder</span>
-              <span>L3 Specialist</span>
-            </div>
+      {/* Row 2: Per-Module Provider & Model Toggles */}
+      <div className="grid grid-cols-1 gap-2.5 pt-2.5 md:grid-cols-3">
+        {/* Stage 1: ASR */}
+        <div className="rounded-lg border border-[#e7e5e0] bg-white p-2">
+          <div className="flex items-center justify-between mb-1">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+              1 · Speech / Input
+            </span>
+            <span className="font-mono-tabular text-[10px] text-zinc-400">ASR</span>
           </div>
-
-          <div className="inline-flex rounded-lg border border-[#e2dfd8] bg-[#faf9f6] p-0.5 text-xs">
-            {(["AUTO", "ZH", "EN"] as const).map((opt) => (
-              <button
-                key={opt}
-                type="button"
-                onClick={() => onLangChange(opt)}
-                className={`rounded-md px-2.5 py-1 font-medium transition ${
-                  lang === opt
-                    ? "bg-white text-zinc-900 shadow-xs"
-                    : "text-zinc-500 hover:text-zinc-800"
-                }`}
-              >
-                {opt === "AUTO" ? "EN / 中文" : opt === "ZH" ? "中文" : "EN"}
-              </button>
-            ))}
+          <div className="flex gap-1.5">
+            <select
+              aria-label="ASR Provider"
+              value={config.asrProvider}
+              onChange={(e) => setAsrProvider(e.target.value as AsrProvider)}
+              className="w-[42%] rounded-md border border-[#e2dfd8] bg-[#faf9f6] px-2 py-1 text-xs font-medium text-zinc-800 focus:border-zinc-500 focus:outline-none"
+            >
+              <option value="simulator">Simulator</option>
+              <option value="webspeech">Web Speech</option>
+              <option value="openai">OpenAI</option>
+              <option value="gemini">Gemini</option>
+            </select>
+            <select
+              aria-label="ASR Model"
+              value={config.asrModel}
+              onChange={(e) => onConfigChange({ ...config, asrModel: e.target.value })}
+              className="w-[58%] rounded-md border border-[#e2dfd8] bg-[#faf9f6] px-2 py-1 text-xs text-zinc-700 focus:border-zinc-500 focus:outline-none"
+            >
+              {ASR_MODELS[config.asrProvider].map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
           </div>
         </div>
+
+        {/* Stage 2: Trigger (or Unified 1-Pass) */}
+        <div className="rounded-lg border border-[#e7e5e0] bg-white p-2">
+          <div className="flex items-center justify-between mb-1">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+              {singlePassActive ? "2 · 1-Pass Extract + Gloss" : "2 · Phrase Trigger & Depth"}
+            </span>
+            <span className="font-mono-tabular text-[10px] text-emerald-700">
+              {config.triggerProvider === "openai-decisions"
+                ? "Type 1 · 0 Out Tok"
+                : config.triggerProvider === "openai-responses"
+                  ? "Stateful Responses"
+                  : config.triggerProvider === "gemini-singlepass"
+                    ? "1-Pass SSE"
+                    : config.triggerProvider === "glosstrigger-v2"
+                      ? "$0 Local ONNX"
+                      : "Cloud A/B"}
+            </span>
+          </div>
+          <div className="flex gap-1.5">
+            <select
+              aria-label="Trigger Provider"
+              value={config.triggerProvider}
+              onChange={(e) => setTriggerProvider(e.target.value as TriggerProvider)}
+              className="w-[46%] rounded-md border border-[#e2dfd8] bg-[#faf9f6] px-2 py-1 text-xs font-medium text-zinc-800 focus:border-zinc-500 focus:outline-none"
+            >
+              <option value="openai-decisions">OpenAI Decisions (Type 1)</option>
+              <option value="openai-responses">OpenAI Responses (1-Pass)</option>
+              <option value="gemini-singlepass">Gemini (1-Pass)</option>
+              <option value="glosstrigger-v2">GlossTrigger-v2</option>
+              <option value="openai">OpenAI (Chat Trigger)</option>
+              <option value="gemini">Gemini (Chat Trigger)</option>
+              <option value="mock">Offline Demo</option>
+            </select>
+            <select
+              aria-label="Trigger Model"
+              value={config.triggerModel}
+              onChange={(e) => setTriggerModel(e.target.value)}
+              className="w-[54%] rounded-md border border-[#e2dfd8] bg-[#faf9f6] px-2 py-1 text-xs text-zinc-700 focus:border-zinc-500 focus:outline-none"
+            >
+              {TRIGGER_MODELS[config.triggerProvider].map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* Stage 3: Glosser */}
+        <div
+          className={`rounded-lg border border-[#e7e5e0] bg-white p-2 transition ${
+            singlePassActive ? "opacity-55" : ""
+          }`}
+        >
+          <div className="flex items-center justify-between mb-1">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+              3 · Bilingual Glosser
+            </span>
+            <span className="font-mono-tabular text-[10px] text-zinc-400">
+              {singlePassActive ? "Unified in Stage 2" : "SSE Stream"}
+            </span>
+          </div>
+          {singlePassActive ? (
+            <div className="flex items-center h-[28px] rounded-md border border-dashed border-[#e2dfd8] bg-[#faf9f6] px-2 text-[11px] text-zinc-500">
+              Handled in 1 streaming pass by Stage 2
+            </div>
+          ) : (
+            <div className="flex gap-1.5">
+              <select
+                aria-label="Glosser Provider"
+                value={config.glosserProvider}
+                onChange={(e) => setGlosserProvider(e.target.value as GlosserProvider)}
+                className="w-[42%] rounded-md border border-[#e2dfd8] bg-[#faf9f6] px-2 py-1 text-xs font-medium text-zinc-800 focus:border-zinc-500 focus:outline-none"
+              >
+                <option value="openai">OpenAI</option>
+                <option value="gemini">Gemini</option>
+                <option value="mock">Offline Demo</option>
+              </select>
+              <select
+                aria-label="Glosser Model"
+                value={config.glosserModel}
+                onChange={(e) => onConfigChange({ ...config, glosserModel: e.target.value })}
+                className="w-[58%] rounded-md border border-[#e2dfd8] bg-[#faf9f6] px-2 py-1 text-xs text-zinc-700 focus:border-zinc-500 focus:outline-none"
+              >
+                {GLOSSER_MODELS[config.glosserProvider].map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Mobile-only Audience Depth slider fallback */}
+      <div className="mt-2.5 flex items-center justify-between gap-3 border-t border-[#efede8] pt-2 md:hidden">
+        <span className="text-[11px] font-medium text-zinc-700">
+          {levelLabel} · d ≥ {threshold.toFixed(2)} ({refilterMs.toFixed(1)} ms)
+        </span>
+        <input
+          type="range"
+          aria-label="Audience Depth Threshold Mobile"
+          min={0.3}
+          max={0.85}
+          step={0.02}
+          value={threshold}
+          onChange={(e) => onThresholdChange(parseFloat(e.target.value))}
+          className="h-1.5 w-36 cursor-pointer accent-zinc-900"
+        />
       </div>
     </section>
   );

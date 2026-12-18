@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiKeyModal } from "./components/ApiKeyModal";
 import { GlossMarginPane } from "./components/GlossMarginPane";
 import { HeaderBar } from "./components/HeaderBar";
+import { MetaPromptPanel } from "./components/MetaPromptPanel";
 import { PipelineToolbar } from "./components/PipelineToolbar";
 import { TelemetryBar } from "./components/TelemetryBar";
 import { TranscriptPane } from "./components/TranscriptPane";
@@ -34,10 +35,12 @@ import {
   DEFAULT_API_KEYS,
   loadApiKeys,
   loadKnownTerms,
+  loadMetaPrompt,
   loadPipelineConfig,
   loadPrefs,
   saveApiKeys,
   saveKnownTerms,
+  saveMetaPrompt,
   savePipelineConfig,
   savePrefs,
 } from "./lib/storage";
@@ -49,6 +52,7 @@ import {
   type ApiKeys,
   type GlossEntry,
   type LangPref,
+  type MetaPromptConfig,
   type ModelLoadProgress,
   type PipelineConfig,
   type ScoredSpan,
@@ -65,12 +69,15 @@ export function App() {
     gemini: false,
   });
   const [knownTerms, setKnownTerms] = useState<string[]>(() => loadKnownTerms());
+  const [metaPrompt, setMetaPrompt] = useState<MetaPromptConfig>(() => loadMetaPrompt());
   const initialPrefs = useMemo(() => loadPrefs(), []);
   const [threshold, setThreshold] = useState<number>(initialPrefs.threshold);
   const [lang, setLang] = useState<LangPref>(initialPrefs.lang);
   const [refilterMs, setRefilterMs] = useState<number>(0);
 
   const [keysOpen, setKeysOpen] = useState(false);
+  const [pipelineOpen, setPipelineOpen] = useState(false);
+  const [metaPromptOpen, setMetaPromptOpen] = useState(false);
   const [selectedTalkId, setSelectedTalkId] = useState<string>(SIMULATED_TALKS[0].id);
   const [isSimulating, setIsSimulating] = useState(false);
   const [isMicActive, setIsMicActive] = useState(false);
@@ -81,6 +88,7 @@ export function App() {
   const [utterances, setUtterances] = useState<Utterance[]>([]);
   const [glosses, setGlosses] = useState<GlossEntry[]>([]);
   const [focusedPhraseKey, setFocusedPhraseKey] = useState<string | null>(null);
+  const [hoveredPhraseKey, setHoveredPhraseKey] = useState<string | null>(null);
   const [telemetry, setTelemetry] = useState<TelemetryEvent[]>([]);
   const sessionStartedRef = useRef<number>(Date.now());
 
@@ -108,6 +116,7 @@ export function App() {
   const keysRef = useRef(effectiveKeys);
   const thresholdRef = useRef(threshold);
   const langRef = useRef(lang);
+  const metaPromptRef = useRef(metaPrompt);
   const knownSetRef = useRef<Set<string>>(new Set(knownTerms));
   const glossedKeysRef = useRef<Set<string>>(new Set());
   const activeAbortRef = useRef<Set<AbortController>>(new Set());
@@ -127,10 +136,15 @@ export function App() {
     savePipelineConfig(config);
   }, [config]);
 
-  // Reset stateful OpenAI Responses chain when switching trigger provider or model
+  // Reset stateful OpenAI Responses chain when switching trigger provider, model, or meta-prompt
   useEffect(() => {
     openaiResponseIdRef.current = null;
-  }, [config.triggerProvider, config.triggerModel]);
+  }, [config.triggerProvider, config.triggerModel, metaPrompt.modeId, metaPrompt.customPrompt]);
+
+  useEffect(() => {
+    metaPromptRef.current = metaPrompt;
+    saveMetaPrompt(metaPrompt);
+  }, [metaPrompt]);
 
   useEffect(() => {
     keysRef.current = effectiveKeys;
@@ -254,6 +268,7 @@ export function App() {
             model: cfg.triggerModel,
             apiKey: k.openaiApiKey,
             baseUrl: k.openaiBaseUrl,
+            metaPrompt: metaPromptRef.current,
             signal: ac.signal,
           });
         }
@@ -263,6 +278,7 @@ export function App() {
             model: cfg.triggerModel,
             apiKey: k.openaiApiKey,
             baseUrl: k.openaiBaseUrl,
+            metaPrompt: metaPromptRef.current,
             signal: ac.signal,
           });
         }
@@ -271,6 +287,7 @@ export function App() {
           model: cfg.triggerModel,
           apiKey: k.geminiApiKey,
           baseUrl: k.geminiBaseUrl,
+          metaPrompt: metaPromptRef.current,
           signal: ac.signal,
         });
       } finally {
@@ -350,6 +367,7 @@ export function App() {
           domain,
           level,
           lang: currentLang,
+          metaPrompt: metaPromptRef.current,
           model: cfg.glosserModel,
           apiKey,
           baseUrl,
@@ -548,6 +566,7 @@ export function App() {
                     skipTerms,
                     level,
                     lang: currentLang,
+                    metaPrompt: metaPromptRef.current,
                     model: cfg.triggerModel,
                     apiKey: k.openaiApiKey,
                     baseUrl: k.openaiBaseUrl,
@@ -562,6 +581,7 @@ export function App() {
                     skipTerms,
                     level,
                     lang: currentLang,
+                    metaPrompt: metaPromptRef.current,
                     model: cfg.triggerModel,
                     apiKey: k.geminiApiKey,
                     baseUrl: k.geminiBaseUrl,
@@ -933,6 +953,7 @@ export function App() {
     setUtterances([]);
     setGlosses([]);
     setFocusedPhraseKey(null);
+    setHoveredPhraseKey(null);
     glossedKeysRef.current.clear();
     openaiResponseIdRef.current = null;
     recentUtterancesRef.current = [];
@@ -987,105 +1008,143 @@ export function App() {
     [telemetry],
   );
 
-  return (
-    <div className="min-h-screen bg-[#f7f6f2] text-zinc-900">
-      <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 space-y-4">
-        <HeaderBar
-          config={config}
-          keys={effectiveKeys}
-          modelProgress={modelProgress}
-          onOpenKeys={() => setKeysOpen(true)}
-        />
+  const activePhraseKey = hoveredPhraseKey ?? focusedPhraseKey;
 
+  return (
+    <div className="relative flex min-h-dvh w-screen flex-col bg-[#f7f6f2] text-zinc-900 lg:h-dvh lg:overflow-hidden">
+      {/* Slim Top Command Bar (~48px) */}
+      <HeaderBar
+        config={config}
+        keys={effectiveKeys}
+        modelProgress={modelProgress}
+        metaPrompt={metaPrompt}
+        metaPromptOpen={metaPromptOpen}
+        onToggleMetaPrompt={() => {
+          setMetaPromptOpen((v) => !v);
+          setPipelineOpen(false);
+        }}
+        pipelineOpen={pipelineOpen}
+        onTogglePipeline={() => {
+          setPipelineOpen((v) => !v);
+          setMetaPromptOpen(false);
+        }}
+        threshold={threshold}
+        onThresholdChange={handleThresholdChange}
+        lang={lang}
+        onLangChange={setLang}
+        isMicActive={isMicActive}
+        micLevel={micLevel}
+        onToggleMic={() => void handleToggleMic()}
+        onClear={handleClear}
+        onOpenKeys={() => setKeysOpen(true)}
+      />
+
+      {/* Floating Meta-Prompt Mode & Custom Prompt Popover */}
+      <MetaPromptPanel
+        isOpen={metaPromptOpen}
+        metaPrompt={metaPrompt}
+        onChange={setMetaPrompt}
+        onTestSample={(sample) => void processUtterance(`sample_${Date.now()}`, sample, false)}
+        onClose={() => setMetaPromptOpen(false)}
+      />
+
+      {/* Collapsible Pipeline / Presets / Simulator / Audio Drawer (0px during live listening) */}
+      {pipelineOpen && (
         <PipelineToolbar
           config={config}
           onConfigChange={setConfig}
           threshold={threshold}
           onThresholdChange={handleThresholdChange}
-          lang={lang}
-          onLangChange={setLang}
           selectedTalkId={selectedTalkId}
           onSelectTalkId={setSelectedTalkId}
           isSimulating={isSimulating}
           onToggleSimulate={handleToggleSimulate}
-          isMicActive={isMicActive}
-          micLevel={micLevel}
-          onToggleMic={() => void handleToggleMic()}
           onAudioFile={(f) => void handleAudioFile(f)}
-          onClear={handleClear}
           modelProgress={modelProgress}
           onLoadLocalModel={() => void loadLocalModel()}
           refilterMs={refilterMs}
+          onClose={() => setPipelineOpen(false)}
         />
+      )}
 
-        {modelProgress.status === "loading" && modelProgress.totalBytes ? (
-          <div className="rounded-xl border border-[#e7e5e0] bg-white px-4 py-2.5 text-xs text-zinc-600">
-            <div className="flex items-center justify-between font-mono-tabular">
-              <span>
-                {modelProgress.stage === "cache"
-                  ? "Loading GlossTrigger-v2 from IndexedDB cache..."
-                  : "Downloading GlossTrigger-v2 INT8 ONNX from Hugging Face..."}
-              </span>
-              <span>
-                {((modelProgress.loadedBytes ?? 0) / 1048576).toFixed(1)} /{" "}
-                {(modelProgress.totalBytes / 1048576).toFixed(1)} MB
-              </span>
-            </div>
-            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-zinc-100">
-              <div
-                className="h-full rounded-full bg-zinc-900 transition-all"
-                style={{
-                  width: `${Math.min(
-                    100,
-                    Math.round(((modelProgress.loadedBytes ?? 0) / modelProgress.totalBytes) * 100),
-                  )}%`,
-                }}
-              />
-            </div>
+      {/* Slim transient banners (only shown when actively loading ONNX or on error) */}
+      {modelProgress.status === "loading" && modelProgress.totalBytes ? (
+        <div className="shrink-0 border-b border-[#e7e5e0] bg-white px-4 py-1.5 text-[11px] text-zinc-600">
+          <div className="flex items-center justify-between font-mono-tabular">
+            <span>
+              {modelProgress.stage === "cache"
+                ? "Loading GlossTrigger-v2 from IndexedDB cache..."
+                : "Downloading GlossTrigger-v2 INT8 ONNX from Hugging Face..."}
+            </span>
+            <span>
+              {((modelProgress.loadedBytes ?? 0) / 1048576).toFixed(1)} /{" "}
+              {(modelProgress.totalBytes / 1048576).toFixed(1)} MB
+            </span>
           </div>
-        ) : null}
-
-        {bannerError && (
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800">
-            <span>{bannerError}</span>
-            <button
-              type="button"
-              onClick={() => setBannerError(null)}
-              className="shrink-0 font-medium text-rose-700 hover:underline"
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
-
-        <TelemetryBar stats={stats} />
-
-        <main className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          <div className="lg:col-span-4">
-            <TranscriptPane
-              utterances={utterances}
-              threshold={threshold}
-              knownKeys={knownSet}
-              phraseColorMap={phraseColorMap}
-              focusedPhraseKey={focusedPhraseKey}
-              onSelectPhrase={setFocusedPhraseKey}
-              onSubmitText={(txt) => void processUtterance(`txt_${Date.now()}`, txt, false)}
+          <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-zinc-100">
+            <div
+              className="h-full rounded-full bg-zinc-900 transition-all"
+              style={{
+                width: `${Math.min(
+                  100,
+                  Math.round(((modelProgress.loadedBytes ?? 0) / modelProgress.totalBytes) * 100),
+                )}%`,
+              }}
             />
           </div>
-          <div className="lg:col-span-8">
-            <GlossMarginPane
-              glosses={glosses}
-              threshold={threshold}
-              knownTerms={knownTerms}
-              phraseColorMap={phraseColorMap}
-              focusedPhraseKey={focusedPhraseKey}
-              onMarkKnown={handleMarkKnown}
-              onRestoreKnown={handleRestoreKnown}
-              onSelectPhrase={setFocusedPhraseKey}
-            />
-          </div>
-        </main>
-      </div>
+        </div>
+      ) : null}
+
+      {bannerError && (
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-rose-200 bg-rose-50 px-4 py-1.5 text-xs text-rose-800">
+          <span>{bannerError}</span>
+          <button
+            type="button"
+            onClick={() => setBannerError(null)}
+            className="shrink-0 font-medium text-rose-700 hover:underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* Full-Viewport Split Live Stage (~90% of 100vh, 100vw edge-to-edge) */}
+      <main className="grid flex-1 min-h-0 grid-cols-1 lg:grid-cols-12">
+        <div className="min-h-[42vh] lg:col-span-4 lg:h-full lg:min-h-0">
+          <TranscriptPane
+            utterances={utterances}
+            threshold={threshold}
+            knownKeys={knownSet}
+            phraseColorMap={phraseColorMap}
+            activePhraseKey={activePhraseKey}
+            metaPrompt={metaPrompt}
+            onSelectPhrase={setFocusedPhraseKey}
+            onHoverPhrase={setHoveredPhraseKey}
+            onSubmitText={(txt) => void processUtterance(`txt_${Date.now()}`, txt, false)}
+          />
+        </div>
+        <div className="min-h-[50vh] lg:col-span-8 lg:h-full lg:min-h-0">
+          <GlossMarginPane
+            glosses={glosses}
+            threshold={threshold}
+            knownTerms={knownTerms}
+            phraseColorMap={phraseColorMap}
+            focusedPhraseKey={focusedPhraseKey}
+            activePhraseKey={activePhraseKey}
+            metaPrompt={metaPrompt}
+            onMarkKnown={handleMarkKnown}
+            onSelectPhrase={setFocusedPhraseKey}
+            onHoverPhrase={setHoveredPhraseKey}
+          />
+        </div>
+      </main>
+
+      {/* Slim Bottom Telemetry & Known-Terms Strip (~30px) */}
+      <TelemetryBar
+        stats={stats}
+        knownTerms={knownTerms}
+        onRestoreKnown={handleRestoreKnown}
+      />
 
       <ApiKeyModal
         key={keysOpen ? "open" : "closed"}

@@ -1,13 +1,13 @@
-import type { Domain, TriggerResult } from "../../types";
+import type { Domain, MetaPromptConfig, TriggerResult } from "../../types";
 import {
+  buildGlosserSystemPrompt,
   buildGlossUserPrompt,
+  buildSinglePassSystemPrompt,
   buildSinglePassUserPrompt,
+  buildTriggerSystemPrompt,
   consumeStreamingJsonObjects,
-  GLOSSER_SYSTEM_PROMPT,
   parseCloudTriggerJson,
   parseSinglePassObject,
-  SINGLE_PASS_SYSTEM_PROMPT,
-  TRIGGER_SYSTEM_PROMPT,
   type SinglePassGlossItem,
 } from "./prompts";
 import type { SinglePassParams, SinglePassResult, StreamGlossParams, StreamGlossResult } from "./openai";
@@ -150,6 +150,7 @@ export async function extractTermsGemini(params: {
   model: string;
   apiKey: string;
   baseUrl?: string;
+  metaPrompt?: MetaPromptConfig;
   signal?: AbortSignal;
 }): Promise<TriggerResult> {
   const t0 = performance.now();
@@ -161,7 +162,7 @@ export async function extractTermsGemini(params: {
     headers: { "Content-Type": "application/json" },
     signal: params.signal,
     body: JSON.stringify({
-      systemInstruction: { parts: [{ text: TRIGGER_SYSTEM_PROMPT }] },
+      systemInstruction: { parts: [{ text: buildTriggerSystemPrompt(params.metaPrompt) }] },
       contents: [{ role: "user", parts: [{ text: params.text }] }],
       generationConfig: buildGeminiGenerationConfig(params.model, {
         temperature: 0,
@@ -210,7 +211,7 @@ export async function streamGlossGemini(params: StreamGlossParams): Promise<Stre
     headers: { "Content-Type": "application/json" },
     signal: params.signal,
     body: JSON.stringify({
-      systemInstruction: { parts: [{ text: GLOSSER_SYSTEM_PROMPT }] },
+      systemInstruction: { parts: [{ text: buildGlosserSystemPrompt(params.metaPrompt) }] },
       contents: [
         {
           role: "user",
@@ -300,7 +301,7 @@ export async function streamSinglePassGemini(
     headers: { "Content-Type": "application/json" },
     signal: params.signal,
     body: JSON.stringify({
-      systemInstruction: { parts: [{ text: SINGLE_PASS_SYSTEM_PROMPT }] },
+      systemInstruction: { parts: [{ text: buildSinglePassSystemPrompt(params.metaPrompt) }] },
       contents: [{ role: "user", parts: [{ text: userPrompt }] }],
       generationConfig: buildGeminiGenerationConfig(params.model, {
         temperature: 0.1,

@@ -1,8 +1,8 @@
-import { useState } from "react";
-import { Check, ChevronDown, ChevronRight, RotateCcw } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Check, Columns2, Rows3 } from "lucide-react";
 import { getGlossColor } from "../lib/glossColors";
 import { parseBilingualGloss } from "../lib/providers/prompts";
-import type { GlossEntry } from "../types";
+import { getMetaPromptPreset, type GlossEntry, type MetaPromptConfig } from "../types";
 
 interface GlossMarginPaneProps {
   glosses: GlossEntry[];
@@ -10,9 +10,11 @@ interface GlossMarginPaneProps {
   knownTerms: string[];
   phraseColorMap: Map<string, number>;
   focusedPhraseKey: string | null;
+  activePhraseKey: string | null;
+  metaPrompt: MetaPromptConfig;
   onMarkKnown: (phrase: string) => void;
-  onRestoreKnown: (termKey: string) => void;
   onSelectPhrase: (phraseKey: string) => void;
+  onHoverPhrase: (phraseKey: string | null) => void;
 }
 
 export function GlossMarginPane({
@@ -21,11 +23,15 @@ export function GlossMarginPane({
   knownTerms,
   phraseColorMap,
   focusedPhraseKey,
+  activePhraseKey,
+  metaPrompt,
   onMarkKnown,
-  onRestoreKnown,
   onSelectPhrase,
+  onHoverPhrase,
 }: GlossMarginPaneProps) {
-  const [knownOpen, setKnownOpen] = useState(false);
+  const [layoutMode, setLayoutMode] = useState<"grid" | "stream">("grid");
+  const cardRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const activePreset = getMetaPromptPreset(metaPrompt.modeId);
 
   const visibleGlosses = glosses.filter(
     (g) => g.depth >= threshold && !knownTerms.includes(g.key),
@@ -34,194 +40,250 @@ export function GlossMarginPane({
     (g) => g.depth < threshold && !knownTerms.includes(g.key),
   ).length;
 
+  // Smoothly bring a clicked transcript phrase's gloss card into view
+  useEffect(() => {
+    if (!focusedPhraseKey) return;
+    const node = cardRefs.current.get(focusedPhraseKey);
+    if (node && typeof node.scrollIntoView === "function") {
+      node.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [focusedPhraseKey]);
+
   return (
-    <aside className="flex flex-col rounded-xl border border-[#e7e5e0] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
-      {/* Header */}
-      <div className="flex items-center justify-between border-b border-[#f0eee9] px-4 py-2">
+    <aside className="flex h-full min-h-0 flex-col bg-[#f7f6f2]">
+      {/* Slim Header */}
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#e7e5e0] bg-[#faf9f6] px-4 py-2">
         <div className="flex items-center gap-2">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
             Bilingual Glosses
           </span>
           <span className="font-mono-tabular text-[10px] text-zinc-400">EN · 中文</span>
+          <span className="hidden rounded-full border border-[#e5e2db] bg-white px-2 py-0.5 text-[10px] font-medium text-zinc-600 sm:inline">
+            {activePreset.shortLabel}
+            {metaPrompt.customPrompt.trim() ? " + Custom" : ""}
+          </span>
         </div>
-        <span className="font-mono-tabular text-[11px] text-zinc-400">
-          {visibleGlosses.length} shown
-          {hiddenByDepthCount > 0 ? ` · ${hiddenByDepthCount} filtered` : ""}
-        </span>
+
+        <div className="flex items-center gap-3">
+          <span className="font-mono-tabular text-[11px] text-zinc-500">
+            {visibleGlosses.length} shown
+            {hiddenByDepthCount > 0 ? ` · ${hiddenByDepthCount} filtered` : ""}
+          </span>
+
+          {/* Grid vs Stream density toggle */}
+          <div
+            className="hidden xl:inline-flex items-center rounded-md border border-[#e2dfd8] bg-white p-0.5"
+            title="Switch between 2-column ambient grid and 1-column reading stream"
+          >
+            <button
+              type="button"
+              onClick={() => setLayoutMode("grid")}
+              aria-label="2-column grid layout"
+              className={`rounded p-1 transition ${
+                layoutMode === "grid"
+                  ? "bg-zinc-900 text-white"
+                  : "text-zinc-400 hover:text-zinc-700"
+              }`}
+            >
+              <Columns2 className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setLayoutMode("stream")}
+              aria-label="Single-column stream layout"
+              className={`rounded p-1 transition ${
+                layoutMode === "stream"
+                  ? "bg-zinc-900 text-white"
+                  : "text-zinc-400 hover:text-zinc-700"
+              }`}
+            >
+              <Rows3 className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
       </div>
 
-      {/* Cards list */}
-      <div className="min-h-[360px] max-h-[64vh] overflow-y-auto p-3.5 space-y-2.5">
+      {/* Full-Height Ambient Card Board */}
+      <div className="editorial-scroll flex-1 min-h-0 overflow-y-auto p-3 sm:p-4">
         {visibleGlosses.length === 0 ? (
-          <div className="flex min-h-[300px] flex-col items-center justify-center text-center px-5 py-10">
+          <div className="flex h-full min-h-[260px] flex-col items-center justify-center text-center px-6">
             <p className="text-sm font-medium text-zinc-700">
-              Bilingual contextual glosses (EN + 中文) stream here in real time.
+              Bilingual glosses (EN + 中文) appear here in real time.
             </p>
-            <p className="mt-2 max-w-sm text-xs leading-relaxed text-zinc-500">
-              Slide <span className="font-medium text-zinc-700">Audience Depth</span> anytime for
-              &lt;1 ms re-filtering, or click <span className="font-medium text-zinc-700">I know this</span>{" "}
-              to suppress terms you already know.
+            <p className="mt-1.5 max-w-md text-xs leading-relaxed text-zinc-500">
+              Newest terms anchor at the top-left with numbered, color-matched badges for instant
+              peripheral matching. Tune what gets caught anytime via{" "}
+              <span className="font-medium text-zinc-700">{activePreset.shortLabel}</span> in the
+              top bar.
             </p>
           </div>
         ) : (
-          visibleGlosses.map((entry, idx) => {
-            const isFocused = focusedPhraseKey === entry.key;
-            const color = getGlossColor(phraseColorMap.get(entry.key) ?? idx);
-            const parsed = parseBilingualGloss(entry.gloss);
-            const showBilingual = parsed.isBilingual;
-            const streamingCaret = (
-              <span className="ml-0.5 inline-block h-3.5 w-1 align-middle bg-zinc-500 animate-pulse" />
-            );
+          <div
+            className={
+              layoutMode === "grid"
+                ? "grid grid-cols-1 gap-2.5 xl:grid-cols-2 2xl:grid-cols-3 content-start"
+                : "mx-auto flex max-w-3xl flex-col gap-2.5"
+            }
+          >
+            {visibleGlosses.map((entry, idx) => {
+              const colorIdx = phraseColorMap.get(entry.key) ?? idx;
+              const seqNum = colorIdx + 1;
+              const color = getGlossColor(colorIdx);
+              const isActive = activePhraseKey === entry.key;
+              const isLatest = idx === 0;
+              const parsed = parseBilingualGloss(entry.gloss);
+              const showBilingual = parsed.isBilingual;
+              const streamingCaret = (
+                <span className="ml-0.5 inline-block h-3.5 w-1 align-middle bg-zinc-500 animate-pulse" />
+              );
 
-            return (
-              <div
-                key={entry.id}
-                onClick={() => onSelectPhrase(entry.key)}
-                style={isFocused ? { borderColor: color.ring } : undefined}
-                className={`cursor-pointer rounded-lg border p-3.5 transition ${
-                  isFocused
-                    ? "bg-[#faf8f3]"
-                    : "border-[#ece9e2] bg-[#fcfbf9] hover:border-zinc-300 hover:bg-white"
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span
-                      className="inline-block h-2 w-2 rounded-full shrink-0"
-                      style={{ backgroundColor: color.dot }}
-                    />
-                    <h3
-                      className="rounded-[4px] px-1.5 py-0.5 text-sm font-semibold tracking-tight text-zinc-900"
-                      style={{
-                        backgroundColor: isFocused ? color.bgFocus : color.bg,
-                        borderBottom: `1px solid ${color.border}`,
-                      }}
-                    >
-                      {entry.phrase}
-                    </h3>
-                    {entry.canonicalPhrase && (
+              return (
+                <article
+                  key={entry.id}
+                  ref={(el) => {
+                    if (el) cardRefs.current.set(entry.key, el);
+                    else cardRefs.current.delete(entry.key);
+                  }}
+                  onClick={() => onSelectPhrase(entry.key)}
+                  onMouseEnter={() => onHoverPhrase(entry.key)}
+                  onMouseLeave={() => onHoverPhrase(null)}
+                  title={`${entry.provider} · ${entry.model}${
+                    entry.ttftMs !== undefined ? ` · TTFT ${entry.ttftMs} ms` : ""
+                  }${entry.totalMs !== undefined ? ` · total ${entry.totalMs} ms` : ""}`}
+                  style={
+                    isActive
+                      ? {
+                          borderColor: color.ring,
+                          boxShadow: `0 0 0 1.5px ${color.ring}`,
+                        }
+                      : undefined
+                  }
+                  className={`gloss-arrive group cursor-pointer rounded-xl border bg-white px-3.5 py-3 transition ${
+                    isActive
+                      ? "bg-[#fffefb]"
+                      : "border-[#e7e5e0] hover:border-zinc-300 shadow-[0_1px_2px_rgba(0,0,0,0.02)]"
+                  }`}
+                >
+                  {/* Card Header: Dual-Coded Sequence Badge + Color-Matched Term + Inline Meta + Know Button */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                       <span
-                        title={`ASR heard "${entry.phrase}" — interpreted as ${entry.canonicalPhrase}`}
-                        className="text-xs font-semibold text-zinc-700"
+                        className="inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 font-mono-tabular text-[10px] font-bold leading-none shrink-0"
+                        style={{
+                          backgroundColor: color.bgFocus,
+                          color: color.dot,
+                        }}
                       >
-                        → {entry.canonicalPhrase}
+                        {seqNum}
                       </span>
-                    )}
-                    <span className="font-mono-tabular text-[10px] text-zinc-400">
-                      {entry.domain} · d={entry.depth.toFixed(2)} · {entry.level}
-                    </span>
+
+                      <h3
+                        className="rounded-[4px] px-1.5 py-0.5 text-[14px] font-semibold leading-snug tracking-tight text-zinc-950"
+                        style={{
+                          backgroundColor: isActive ? color.bgFocus : color.bg,
+                          borderBottom: `1.5px solid ${color.border}`,
+                        }}
+                      >
+                        {entry.phrase}
+                      </h3>
+
+                      {entry.canonicalPhrase && (
+                        <span
+                          title={`ASR heard "${entry.phrase}" — interpreted as ${entry.canonicalPhrase}`}
+                          className="text-xs font-semibold text-zinc-700"
+                        >
+                          → {entry.canonicalPhrase}
+                        </span>
+                      )}
+
+                      {isLatest && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-zinc-100 px-1.5 py-0.5 font-mono-tabular text-[9px] font-semibold uppercase tracking-wide text-zinc-600">
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              entry.status === "streaming"
+                                ? "bg-amber-500 animate-pulse"
+                                : "bg-emerald-500"
+                            }`}
+                          />
+                          {entry.status === "streaming" ? "live" : "new"}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <span className="font-mono-tabular text-[10px] text-zinc-400">
+                        {entry.level}
+                        {entry.ttftMs !== undefined ? ` · ${Math.round(entry.ttftMs)}ms` : ""}
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onMarkKnown(entry.phrase);
+                        }}
+                        title="I know this — suppress in future utterances"
+                        className="inline-flex items-center gap-1 rounded-md border border-[#e7e5e0] bg-[#faf9f6] px-1.5 py-0.5 text-[10px] font-medium text-zinc-500 transition hover:border-zinc-400 hover:bg-white hover:text-zinc-900"
+                      >
+                        <Check className="h-3 w-3" />
+                        <span className="hidden sm:inline">Know</span>
+                      </button>
+                    </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onMarkKnown(entry.phrase);
-                    }}
-                    title="Suppress this term in future utterances"
-                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#e5e2db] bg-white px-2 py-0.5 text-[11px] text-zinc-500 transition hover:border-zinc-400 hover:text-zinc-900"
-                  >
-                    <Check className="h-3 w-3" />
-                    <span>I know this</span>
-                  </button>
-                </div>
-
-                {/* Gloss Body: Bilingual (EN + 中文) or single-language */}
-                <div className="mt-2">
-                  {entry.status === "error" ? (
-                    <p className="text-[13px] leading-relaxed text-rose-600">
-                      {entry.errorMessage ?? "Gloss request failed."}
-                    </p>
-                  ) : !entry.gloss ? (
-                    <p className="text-[13px] text-zinc-400">Streaming bilingual explanation...</p>
-                  ) : showBilingual ? (
-                    <div className="space-y-1.5">
-                      {(parsed.en || entry.status === "streaming") && (
-                        <div className="flex items-baseline gap-2">
-                          <span className="w-6 shrink-0 font-mono-tabular text-[10px] font-medium uppercase tracking-wider text-zinc-400">
-                            EN
-                          </span>
-                          <p className="flex-1 text-[13px] leading-relaxed text-zinc-800">
-                            {parsed.en}
-                            {entry.status === "streaming" && !parsed.zh && streamingCaret}
-                          </p>
-                        </div>
-                      )}
-                      {parsed.zh ? (
-                        <div className="flex items-baseline gap-2 border-t border-[#f2f0eb] pt-1.5">
-                          <span className="w-6 shrink-0 font-mono-tabular text-[10px] font-medium text-zinc-400">
-                            中文
-                          </span>
-                          <p className="flex-1 text-[13px] leading-relaxed text-zinc-700">
-                            {parsed.zh}
-                            {entry.status === "streaming" && streamingCaret}
-                          </p>
-                        </div>
-                      ) : entry.status === "streaming" ? (
-                        <div className="flex items-baseline gap-2 border-t border-[#f2f0eb] pt-1.5">
-                          <span className="w-6 shrink-0 font-mono-tabular text-[10px] font-medium text-zinc-400">
-                            中文
-                          </span>
-                          <p className="flex-1 text-[12px] text-zinc-400">...</p>
-                        </div>
-                      ) : null}
-                    </div>
-                  ) : (
-                    <p className="text-[13px] leading-relaxed text-zinc-700">
-                      {entry.gloss}
-                      {entry.status === "streaming" && streamingCaret}
-                    </p>
-                  )}
-                </div>
-
-                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#f0eee9] pt-1.5 font-mono-tabular text-[10px] text-zinc-400">
-                  <span>
-                    {entry.provider} · {entry.model}
-                  </span>
-                  <span>
-                    {entry.ttftMs !== undefined ? `TTFT ${entry.ttftMs} ms` : "waiting"}
-                    {entry.totalMs !== undefined ? ` · ${entry.totalMs} ms` : ""}
-                  </span>
-                </div>
-              </div>
-            );
-          })
+                  {/* Bilingual Body: High-contrast EN + 中文 for <1.5s peripheral glance */}
+                  <div className="mt-2.5">
+                    {entry.status === "error" ? (
+                      <p className="text-[13px] leading-relaxed text-rose-600">
+                        {entry.errorMessage ?? "Gloss request failed."}
+                      </p>
+                    ) : !entry.gloss ? (
+                      <p className="text-[13px] text-zinc-400">Streaming bilingual explanation...</p>
+                    ) : showBilingual ? (
+                      <div className="space-y-1.5">
+                        {(parsed.en || entry.status === "streaming") && (
+                          <div className="flex items-baseline gap-2">
+                            <span className="w-6 shrink-0 font-mono-tabular text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                              EN
+                            </span>
+                            <p className="flex-1 text-[13.5px] leading-[1.52] text-zinc-900">
+                              {parsed.en}
+                              {entry.status === "streaming" && !parsed.zh && streamingCaret}
+                            </p>
+                          </div>
+                        )}
+                        {parsed.zh ? (
+                          <div className="flex items-baseline gap-2 border-t border-[#f2f0eb] pt-1.5">
+                            <span className="w-6 shrink-0 font-mono-tabular text-[10px] font-semibold text-zinc-400">
+                              中文
+                            </span>
+                            <p className="flex-1 text-[13.5px] leading-[1.55] text-zinc-700">
+                              {parsed.zh}
+                              {entry.status === "streaming" && streamingCaret}
+                            </p>
+                          </div>
+                        ) : entry.status === "streaming" ? (
+                          <div className="flex items-baseline gap-2 border-t border-[#f2f0eb] pt-1.5">
+                            <span className="w-6 shrink-0 font-mono-tabular text-[10px] font-semibold text-zinc-400">
+                              中文
+                            </span>
+                            <p className="flex-1 text-[12px] text-zinc-400">...</p>
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <p className="text-[13.5px] leading-[1.55] text-zinc-800">
+                        {entry.gloss}
+                        {entry.status === "streaming" && streamingCaret}
+                      </p>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
         )}
       </div>
-
-      {/* Collapsible Known Terms Drawer */}
-      {knownTerms.length > 0 && (
-        <div className="border-t border-[#f0eee9] px-4 py-2.5">
-          <button
-            type="button"
-            onClick={() => setKnownOpen((v) => !v)}
-            className="flex w-full items-center justify-between text-xs text-zinc-600 hover:text-zinc-900"
-          >
-            <span className="inline-flex items-center gap-1.5 font-medium">
-              {knownOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-              <span>Known terms suppressed ({knownTerms.length})</span>
-            </span>
-            <span className="font-mono-tabular text-[10px] text-emerald-700">$0 skipped</span>
-          </button>
-
-          {knownOpen && (
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {knownTerms.map((term) => (
-                <button
-                  key={term}
-                  type="button"
-                  onClick={() => onRestoreKnown(term)}
-                  title="Click to restore explanations for this term"
-                  className="inline-flex items-center gap-1 rounded-full border border-[#e2dfd8] bg-[#faf9f6] px-2.5 py-0.5 text-[11px] text-zinc-600 transition hover:border-zinc-400 hover:bg-white hover:text-zinc-900"
-                >
-                  <span>{term}</span>
-                  <RotateCcw className="h-2.5 w-2.5 text-zinc-400" />
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
     </aside>
   );
 }

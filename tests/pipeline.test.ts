@@ -29,14 +29,18 @@ import {
   resolveOpenAIRealtimeTarget,
 } from "../src/lib/providers/openaiRealtime";
 import {
+  buildGlosserSystemPrompt,
   buildGlossUserPrompt,
+  buildSinglePassSystemPrompt,
   buildSinglePassUserPrompt,
+  buildTriggerSystemPrompt,
   consumeStreamingJsonObjects,
   detectEffectiveLang,
   foldTraditionalToSimplified,
   parseBilingualGloss,
   parseCloudTriggerJson,
   parseSinglePassObject,
+  resolveMetaPrompt,
 } from "../src/lib/providers/prompts";
 import { tokenizeStreamingSteps } from "../src/lib/providers/simulator";
 import { levelFromThreshold, normalizePhraseKey } from "../src/types";
@@ -450,6 +454,50 @@ describe("Prompt helpers & cloud JSON trigger parser", () => {
     const sdSpan = parsed.spans.find((s) => s.phrase === "标准差")!;
     expect(meanSpan.depth).toBeLessThan(0.48);
     expect(sdSpan.depth).toBeGreaterThan(0.5);
+  });
+
+  it("adapts prompts, Decisions rubrics, and phrasal-verb candidates for Meta-Prompt modes", () => {
+    const l2Meta = {
+      modeId: "language-learning" as const,
+      customPrompt: "Include pinyin for Chinese idioms and focus on spoken idioms.",
+    };
+    const resolved = resolveMetaPrompt(l2Meta);
+    expect(resolved.preset.id).toBe("language-learning");
+
+    const glosserSys = buildGlosserSystemPrompt(l2Meta);
+    const triggerSys = buildTriggerSystemPrompt(l2Meta);
+    const singlePassSys = buildSinglePassSystemPrompt(l2Meta);
+    expect(glosserSys).toContain("Language Learning (L2)");
+    expect(glosserSys).toContain("pinyin");
+    expect(triggerSys).toContain("phrasal verbs");
+    expect(triggerSys).toContain("Include pinyin for Chinese idioms");
+    expect(singlePassSys).toContain("Include pinyin for Chinese idioms");
+
+    // In Language Learning mode, phrasal verbs & multi-word idioms must be proposed as candidates
+    const l2Sentence =
+      "We shouldn't give up or cut corners, and never take for granted what we come up with — avoid 画蛇添足.";
+    const l2Cands = proposeDecisionCandidates(l2Sentence, 40, l2Meta);
+    const l2Phrases = l2Cands.map((c) => c.phrase.toLowerCase());
+    expect(l2Phrases).toContain("give up");
+    expect(l2Phrases).toContain("cut corners");
+    expect(l2Phrases).toContain("take for granted");
+    expect(l2Phrases).toContain("come up with");
+    expect(l2Phrases).toContain("画蛇添足");
+
+    const l2Body = buildOpenAIDecisionsBody({
+      text: l2Sentence,
+      candidates: l2Cands,
+      model: "gpt-6-luna",
+      metaPrompt: l2Meta,
+    });
+    const qs = l2Body.questions as Array<{
+      name: string;
+      instructions: string;
+      levels?: Array<{ label: string; description: string }>;
+    }>;
+    expect(qs[1].instructions).toContain("second-language learner");
+    expect(qs[1].instructions).toContain("Include pinyin for Chinese idioms");
+    expect(qs[1].levels?.[1].description).toContain("B1/B2");
   });
 });
 

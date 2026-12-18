@@ -1,4 +1,11 @@
-import { DOMAINS, type Domain, type ScoredSpan, type TriggerResult } from "../../types";
+import {
+  DOMAINS,
+  type Domain,
+  type MetaPromptConfig,
+  type ScoredSpan,
+  type TriggerResult,
+} from "../../types";
+import { resolveMetaPrompt } from "./prompts";
 
 export interface DecisionCandidate {
   start: number;
@@ -64,27 +71,38 @@ const ZH_EDGE_PARTICLES = new Set([
   "个", "种", "这", "那",
 ]);
 
-const DECISION_DEPTH_LEVELS = [
-  {
-    label: "none",
-    description:
-      "Not a standalone technical/domain term (everyday word, filler, partial piece of a multi-word term here, or ASR gibberish)",
-  },
-  {
-    label: "L1",
-    description: "Foundational domain concept for general listeners (mean, median, statistics, API)",
-  },
-  {
-    label: "L2",
-    description:
-      "Core practitioner technical term (标准差, standard deviation, dispersion, yield curve, distributed lock, EBITDA)",
-  },
-  {
-    label: "L3",
-    description:
-      "Specialist technical jargon (PagedAttention, speculative decoding, basis risk, allosteric site)",
-  },
-];
+// Phrasal-verb base verbs and particles allowed inside 2–3 word idiomatic candidates
+// when in Language Learning (or Custom) mode (e.g. "give up", "come up with", "take for granted").
+const PHRASAL_VERBS = new Set([
+  "get", "gets", "got", "getting",
+  "give", "gives", "gave", "giving",
+  "take", "takes", "took", "taking",
+  "make", "made", "making",
+  "come", "comes", "came", "coming",
+  "go", "goes", "went", "going",
+  "look", "looks", "looked", "looking",
+  "put", "puts", "putting",
+  "keep", "keeps", "kept", "keeping",
+  "call", "calls", "called", "calling",
+  "turn", "turns", "turned", "turning",
+  "run", "runs", "ran", "running",
+  "set", "sets", "setting",
+  "cut", "cuts", "cutting",
+  "break", "breaks", "broke", "broken",
+  "bring", "brings", "brought",
+  "hold", "holds", "held",
+  "pick", "picks", "picked",
+  "pull", "pulls", "pulled",
+  "figure", "figures", "figured",
+  "work", "works", "worked",
+  "start", "starts", "started",
+  "end", "ends", "ended",
+]);
+
+const PHRASAL_PARTICLES = new Set([
+  "up", "out", "off", "in", "on", "over", "down", "back", "away",
+  "through", "around", "into", "for", "with", "from", "to", "by", "about",
+]);
 
 function isPureNumber(s: string): boolean {
   return /^\d+(?:[.,]\d+)?$/.test(s);
@@ -113,7 +131,13 @@ function segmentChineseRun(run: string, runStart: number): { start: number; end:
  * in <0.5 ms so OpenAI's Decisions API (`POST /v1/decisions`, gpt-6-luna) can batch-score all
  * of them in a single ~150-300 ms, 0-output-token pass.
  */
-export function proposeDecisionCandidates(text: string, maxCandidates = 34): DecisionCandidate[] {
+export function proposeDecisionCandidates(
+  text: string,
+  maxCandidates = 34,
+  metaPrompt?: MetaPromptConfig,
+): DecisionCandidate[] {
+  const { preset } = resolveMetaPrompt(metaPrompt);
+  const includePhrasalCompounds = preset.id === "language-learning" || preset.id === "custom";
   const raw: DecisionCandidate[] = [];
 
   // 1) English / Latin / Acronym tokens + adjacent 2-gram & 3-gram compounds
@@ -138,13 +162,24 @@ export function proposeDecisionCandidates(text: string, maxCandidates = 34): Dec
 
   for (let i = 0; i < enTokens.length; i++) {
     const t0 = enTokens[i];
-    if (t0.isStop && !/^[A-Z0-9]{2,}$/.test(t0.text)) continue;
+    const t0AllowedStart =
+      !t0.isStop ||
+      /^[A-Z0-9]{2,}$/.test(t0.text) ||
+      (includePhrasalCompounds && PHRASAL_VERBS.has(t0.lower));
+    if (!t0AllowedStart) continue;
 
     // 2-word adjacent phrases (separated only by spaces/hyphens)
     if (i + 1 < enTokens.length) {
       const t1 = enTokens[i + 1];
       const gap01 = text.slice(t0.end, t1.start);
-      if (/^[ \t-]{1,2}$/.test(gap01) && !t1.isStop && !(isPureNumber(t0.text) && isPureNumber(t1.text))) {
+      const t1IsParticle = includePhrasalCompounds && PHRASAL_PARTICLES.has(t1.lower);
+      const valid2Gram =
+        /^[ \t-]{1,2}$/.test(gap01) &&
+        !(isPureNumber(t0.text) && isPureNumber(t1.text)) &&
+        ((!t0.isStop && !t1.isStop) ||
+          (includePhrasalCompounds && PHRASAL_VERBS.has(t0.lower) && (t1IsParticle || !t1.isStop)));
+
+      if (valid2Gram) {
         raw.push({
           start: t0.start,
           end: t1.end,
@@ -152,20 +187,29 @@ export function proposeDecisionCandidates(text: string, maxCandidates = 34): Dec
           wordCount: 2,
           isCjk: false,
         });
+      }
 
-        // 3-word adjacent phrases (e.g. "Monte Carlo tree", "bid ask spread")
-        if (i + 2 < enTokens.length) {
-          const t2 = enTokens[i + 2];
-          const gap12 = text.slice(t1.end, t2.start);
-          if (/^[ \t-]{1,2}$/.test(gap12) && !t2.isStop) {
-            raw.push({
-              start: t0.start,
-              end: t2.end,
-              phrase: text.slice(t0.start, t2.end),
-              wordCount: 3,
-              isCjk: false,
-            });
-          }
+      // 3-word adjacent phrases (e.g. "Monte Carlo tree", or idioms like "take for granted" / "come up with" / "start from scratch")
+      if (/^[ \t-]{1,2}$/.test(gap01) && i + 2 < enTokens.length) {
+        const t2 = enTokens[i + 2];
+        const gap12 = text.slice(t1.end, t2.start);
+        const t2IsParticle = includePhrasalCompounds && PHRASAL_PARTICLES.has(t2.lower);
+        const valid3Gram =
+          /^[ \t-]{1,2}$/.test(gap12) &&
+          ((!t0.isStop && !t1.isStop && !t2.isStop) ||
+            (includePhrasalCompounds &&
+              (PHRASAL_VERBS.has(t0.lower) || !t0.isStop) &&
+              (t1IsParticle || !t1.isStop) &&
+              (!t2.isStop || (t1IsParticle && t2IsParticle))));
+
+        if (valid3Gram) {
+          raw.push({
+            start: t0.start,
+            end: t2.end,
+            phrase: text.slice(t0.start, t2.end),
+            wordCount: 3,
+            isCjk: false,
+          });
         }
       }
     }
@@ -261,7 +305,15 @@ export function buildOpenAIDecisionsBody(params: {
   text: string;
   candidates: DecisionCandidate[];
   model?: string;
+  metaPrompt?: MetaPromptConfig;
 }): Record<string, unknown> {
+  const { preset, customPrompt } = resolveMetaPrompt(params.metaPrompt);
+  const customSuffix = customPrompt ? ` User focus: ${customPrompt.slice(0, 260)}` : "";
+  const levels = preset.decisionLevels.map((lv) => ({
+    label: lv.label,
+    description: lv.description,
+  }));
+
   return {
     model: params.model || "gpt-6-luna",
     input: params.text,
@@ -281,8 +333,8 @@ export function buildOpenAIDecisionsBody(params: {
       ...params.candidates.map((cand, idx) => ({
         name: `c_${idx}`,
         type: "score",
-        instructions: `In this utterance, rate whether "${cand.phrase}" is a standalone technical/domain term worth explaining.`,
-        levels: DECISION_DEPTH_LEVELS,
+        instructions: `${preset.decisionInstruction.replace("{phrase}", cand.phrase)}${customSuffix}`,
+        levels,
       })),
     ],
   };
@@ -405,11 +457,12 @@ export async function extractTermsOpenAIDecisions(params: {
   model?: string;
   apiKey: string;
   baseUrl?: string;
+  metaPrompt?: MetaPromptConfig;
   signal?: AbortSignal;
 }): Promise<TriggerResult> {
   const t0 = performance.now();
   const model = params.model || "gpt-6-luna";
-  const candidates = proposeDecisionCandidates(params.text);
+  const candidates = proposeDecisionCandidates(params.text, 34, params.metaPrompt);
 
   if (candidates.length === 0) {
     return {
@@ -440,6 +493,7 @@ export async function extractTermsOpenAIDecisions(params: {
     text: params.text,
     candidates,
     model,
+    metaPrompt: params.metaPrompt,
   });
 
   const res = await fetch(`${base}/decisions`, {

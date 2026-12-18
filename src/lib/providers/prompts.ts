@@ -1,4 +1,28 @@
-import { DOMAINS, type AudienceLevel, type Domain, type LangPref, type ScoredSpan } from "../../types";
+import {
+  DEFAULT_META_PROMPT,
+  DOMAINS,
+  getMetaPromptPreset,
+  type AudienceLevel,
+  type Domain,
+  type LangPref,
+  type MetaPromptConfig,
+  type MetaPromptPreset,
+  type ScoredSpan,
+} from "../../types";
+
+export interface ResolvedMetaPrompt {
+  preset: MetaPromptPreset;
+  customPrompt: string;
+}
+
+export function resolveMetaPrompt(meta?: MetaPromptConfig): ResolvedMetaPrompt {
+  const cfg = meta ?? DEFAULT_META_PROMPT;
+  const preset = getMetaPromptPreset(cfg.modeId);
+  return {
+    preset,
+    customPrompt: (cfg.customPrompt ?? "").trim(),
+  };
+}
 
 const CJK_RE = /[\u4e00-\u9fff\u3400-\u4dbf]/g;
 const LATIN_WORD_RE = /[A-Za-z0-9]+(?:[-'+/.][A-Za-z0-9]+)*/g;
@@ -62,16 +86,27 @@ export function parseBilingualGloss(raw: string): ParsedBilingualGloss {
   return { en: "", zh: "", isBilingual: false };
 }
 
-export const GLOSSER_SYSTEM_PROMPT = `You are GlossStream, a real-time bilingual (English + Chinese) technical talk companion.
-Explain the target phrase concisely and non-circularly grounded in the speaker's exact context.
-Rules:
-- Strictly ONE crisp sentence per language (<= 22 English words; <= 38 Chinese characters).
-- No preamble ("In this context...", "这里指...", "简单来说..."), no markdown, no bullet points, no quotes around the whole sentence.
-- If the target phrase is an obvious live-ASR homophone/typo in context (e.g. "危机分" in a math sentence clearly means "微积分 / calculus"), briefly note the intended term and explain the intended concept rather than the literal typo.
-- Calibrate depth to the requested audience level:
-  - L1 (General): plain-language intuition & everyday analogy, avoid stacking other jargon.
-  - L2 (Builder): concise practitioner definition & practical role in the speaker's sentence.
-  - L3 (Specialist): precise mechanism, tradeoff, or quantitative nuance relevant to the talk.`;
+export function buildGlosserSystemPrompt(meta?: MetaPromptConfig): string {
+  const { preset, customPrompt } = resolveMetaPrompt(meta);
+  const lines = [
+    `You are GlossStream, a real-time bilingual (English + Chinese) live speech companion in "${preset.name}" mode.`,
+    preset.explanationDirective,
+    "Rules:",
+    "- Strictly ONE crisp sentence per language (<= 22 English words; <= 38 Chinese characters).",
+    '- No preamble ("In this context...", "这里指...", "简单来说..."), no markdown, no bullet points, no quotes around the whole sentence.',
+    '- If the target phrase is an obvious live-ASR homophone/typo in context (e.g. "危机分" in a math sentence clearly means "微积分 / calculus"), briefly note the intended term and explain the intended concept rather than the literal typo.',
+    "- Calibrate depth to the requested audience level:",
+    "  - L1 (General): plain-language intuition & everyday analogy, avoid stacking other jargon.",
+    "  - L2 (Builder): concise practitioner/intermediate nuance & practical role in the speaker's sentence.",
+    "  - L3 (Specialist): precise mechanism, tradeoff, register nuance, or advanced distinction relevant to the talk.",
+  ];
+  if (customPrompt) {
+    lines.push(`User Meta-Prompt (HIGH PRIORITY — follow closely): ${customPrompt}`);
+  }
+  return lines.join("\n");
+}
+
+export const GLOSSER_SYSTEM_PROMPT = buildGlosserSystemPrompt();
 
 export function buildGlossUserPrompt(params: {
   phrase: string;
@@ -103,11 +138,25 @@ ${langInstruction}
 Output ONLY the single-sentence explanation.`;
 }
 
-export const TRIGGER_SYSTEM_PROMPT = `You are a high-precision bilingual (English/Chinese) real-time technical jargon detector.
-Given a spoken utterance, extract ONLY genuine technical, financial, scientific, or business jargon phrases that appear VERBATIM in the text, along with continuous difficulty depth in [0.30, 0.96] and utterance domain (tech|finance|science|business|everyday).
-CRITICAL: Do NOT extract everyday homonyms (e.g., cafe "yield", snack "cache", kitchen "pipeline", butter "spread", garden "hedge", airport "runway") even if technical jargon appears elsewhere in the same sentence. Do NOT extract generic words (system, data, model, 系统, 数据, 问题).
-Return strict JSON ONLY:
-{"domain":"tech","spans":[{"phrase":"exact verbatim substring","depth":0.78}]}`;
+export function buildTriggerSystemPrompt(meta?: MetaPromptConfig): string {
+  const { preset, customPrompt } = resolveMetaPrompt(meta);
+  const lines = [
+    `You are a high-precision bilingual (English/Chinese) real-time phrase extractor in "${preset.name}" mode.`,
+    preset.extractionDirective,
+    "Given a spoken utterance, extract ONLY target phrases that appear VERBATIM in the text, along with continuous difficulty depth in [0.30, 0.96] and utterance domain (tech|finance|science|business|everyday).",
+    "Do NOT extract basic filler or ASR gibberish.",
+  ];
+  if (customPrompt) {
+    lines.push(`User Meta-Prompt (HIGH PRIORITY — obey for selection): ${customPrompt}`);
+  }
+  lines.push(
+    'Return strict JSON ONLY:',
+    '{"domain":"tech","spans":[{"phrase":"exact verbatim substring","depth":0.78}]}',
+  );
+  return lines.join("\n");
+}
+
+export const TRIGGER_SYSTEM_PROMPT = buildTriggerSystemPrompt();
 
 export function parseCloudTriggerJson(
   rawText: string,
@@ -158,29 +207,42 @@ export function parseCloudTriggerJson(
 // =============================================================================
 // SINGLE-PASS STREAMING EXTRACT + BILINGUAL GLOSS (NDJSON over Responses / Gemini)
 // =============================================================================
-export const SINGLE_PASS_SYSTEM_PROMPT = `You are GlossStream, a real-time bilingual (English + Simplified Chinese) live talk companion.
-Given a spoken utterance from live speech-to-text (often noisy EN/ZH code-switching with missing spaces like "of标准差", Traditional/Simplified mixes like "標準差", random capitalization like "Various effects", or ASR homophones like "危机分" for "微积分"), do BOTH in one pass:
-1) Identify ONLY genuine domain, technical, mathematical, statistical, scientific, financial, or business terms/concepts/acronyms anchored to a VERBATIM substring in the utterance.
-2) For each term, provide a calibrated difficulty depth in [0.35, 0.95] and concise non-circular explanations grounded in the speaker's exact context.
+export function buildSinglePassSystemPrompt(meta?: MetaPromptConfig): string {
+  const { preset, customPrompt } = resolveMetaPrompt(meta);
+  const lines = [
+    `You are GlossStream, a real-time bilingual (English + Simplified Chinese) live speech companion in "${preset.name}" mode.`,
+    'Given a spoken utterance from live speech-to-text (often noisy EN/ZH code-switching with missing spaces like "of标准差", Traditional/Simplified mixes like "標準差", random capitalization like "Various effects", or ASR homophones like "危机分" for "微积分"), do BOTH in one pass:',
+    `1) Extraction focus: ${preset.extractionDirective} Every extracted phrase must anchor to a VERBATIM substring in the utterance.`,
+    `2) Explanation style: ${preset.explanationDirective} Provide a calibrated difficulty depth in [0.35, 0.95] and concise non-circular explanations grounded in the speaker's exact context.`,
+  ];
+  if (customPrompt) {
+    lines.push(`User Meta-Prompt (HIGH PRIORITY — override defaults where specified): ${customPrompt}`);
+  }
+  lines.push(
+    "",
+    "Strict extraction & ASR-repair rules:",
+    '- Preserve exact script in "phrase": copy the EXACT verbatim substring from Utterance (including Traditional characters like "標準差" if the utterance wrote "標準差", or glued terms like "标准差" inside "of标准差").',
+    "- Handle ASR homophones & mishears smartly using surrounding context:",
+    '  - If an obvious ASR homophone clearly stands for a real intended phrase in context (e.g. "危机分, which is a field in math" -> clearly "微积分 / Calculus"), set "phrase" to the verbatim ASR substring ("危机分"), set "canonical" to the intended term ("微积分 (Calculus)"), and explain the INTENDED term ("微积分"), NOT the literal typo.',
+    '  - If ASR produced pure garbled noise or an unrecoverable mangled repeat of a term already explained (e.g. "手不用准擦了", "手标损差", or garbled "Energy deviation" when "standard deviation" was just explained), SKIP it completely — never invent explanations for gibberish.',
+    '- NEVER extract pure filler or ASR capitalization artifacts (e.g. "Various effects", "different words", "conversation").',
+    '- NEVER extract terms listed in "Skip" (already explained or known by the listener, including their direct EN/ZH translation equivalents if already explained).',
+    "- Calibrate depth honestly so an Audience Depth slider works well:",
+    `  - 0.35–0.47 (L1): ${preset.decisionLevels[1]?.description ?? "foundational / broad match"}`,
+    `  - 0.48–0.65 (L2): ${preset.decisionLevels[2]?.description ?? "core intermediate / practitioner match"}`,
+    `  - 0.66–0.95 (L3): ${preset.decisionLevels[3]?.description ?? "specialist / advanced match"}`,
+    '- Conciseness: strictly ONE crisp sentence per language (<= 20 English words; <= 36 Chinese characters), zero preamble ("In this context...", "这里指..."), no markdown.',
+    "",
+    "Output format — STRICT NDJSON (one compact JSON object per line, NO markdown fences, NO extra prose):",
+    'Line 1 (always): {"domain":"tech|finance|science|business|everyday"}',
+    'Lines 2+ (0 to 5 terms, in order of appearance): {"phrase":"exact verbatim substring","depth":0.62,"en":"one crisp English sentence","zh":"一句简明中文解释"}',
+    'Optional field: include "canonical":"intended term" ONLY when "phrase" is an ASR homophone/typo; omit "canonical" when "phrase" is spelled accurately.',
+    "If the utterance has NO genuine phrases to explain, output ONLY Line 1 and stop immediately.",
+  );
+  return lines.join("\n");
+}
 
-Strict extraction & ASR-repair rules:
-- Preserve exact script in "phrase": copy the EXACT verbatim substring from Utterance (including Traditional characters like "標準差" if the utterance wrote "標準差", or glued terms like "标准差" inside "of标准差").
-- Handle ASR homophones & mishears smartly using surrounding context:
-  - If an obvious ASR homophone clearly stands for a real technical term in context (e.g. "危机分, which is a field in math" -> clearly "微积分 / Calculus"), set "phrase" to the verbatim ASR substring ("危机分"), set "canonical" to the intended term ("微积分 (Calculus)"), and explain the INTENDED term ("微积分"), NOT the literal typo.
-  - If ASR produced pure garbled noise or an unrecoverable mangled repeat of a term already explained (e.g. "手不用准擦了", "手标损差", or garbled "Energy deviation" when "standard deviation" was just explained), SKIP it completely — never invent explanations for gibberish.
-- NEVER extract ordinary everyday phrases, filler, or ASR capitalization artifacts (e.g. "Various effects", "different words", "conversation", "automatic transcription", cafe "yield", snack "cache", garden "hedge").
-- NEVER extract terms listed in "Skip" (already explained or known by the listener, including their direct EN/ZH translation equivalents if already explained).
-- Calibrate depth honestly so an Audience Depth slider works well:
-  - 0.35–0.47 (L1 foundational): e.g. mean, median, statistics, inflation, API
-  - 0.48–0.65 (L2 practitioner/core): e.g. 标准差, 標準差, 微积分, dispersion, yield curve, backpressure, distributed lock, EBITDA
-  - 0.66–0.95 (L3 specialist): e.g. PagedAttention, speculative decoding, basis risk, allosteric site, convexity
-- Explanation style: strictly ONE crisp sentence per language (<= 20 English words; <= 36 Chinese characters), zero preamble ("In this context...", "这里指..."), no markdown.
-
-Output format — STRICT NDJSON (one compact JSON object per line, NO markdown fences, NO extra prose):
-Line 1 (always): {"domain":"tech|finance|science|business|everyday"}
-Lines 2+ (0 to 5 terms, in order of appearance): {"phrase":"exact verbatim substring","depth":0.62,"en":"one crisp English sentence","zh":"一句简明中文解释"}
-Optional field: include "canonical":"intended term" ONLY when "phrase" is an ASR homophone/typo; omit "canonical" when "phrase" is spelled accurately.
-If the utterance has NO genuine terms to explain, output ONLY Line 1 and stop immediately.`;
+export const SINGLE_PASS_SYSTEM_PROMPT = buildSinglePassSystemPrompt();
 
 export function buildSinglePassUserPrompt(params: {
   utterance: string;

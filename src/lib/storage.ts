@@ -1,10 +1,14 @@
 import {
   ASR_MODELS,
   COMBO_PRESETS,
+  DEFAULT_META_PROMPT,
   GLOSSER_MODELS,
+  META_PROMPT_PRESETS,
   TRIGGER_MODELS,
   type ApiKeys,
+  type GlossModeId,
   type LangPref,
+  type MetaPromptConfig,
   type PipelineConfig,
 } from "../types";
 
@@ -12,6 +16,7 @@ const KEYS_STORAGE = "glossstream_v2_api_keys";
 const CONFIG_STORAGE = "glossstream_v2_pipeline_config";
 const KNOWN_STORAGE = "glossstream_v2_known_terms";
 const PREFS_STORAGE = "glossstream_v2_prefs";
+const META_PROMPT_STORAGE = "glossstream_v2_meta_prompt";
 
 export const DEFAULT_API_KEYS: ApiKeys = {
   openaiApiKey: "",
@@ -184,6 +189,33 @@ export function savePrefs(prefs: { threshold: number; lang: LangPref }): void {
   if (typeof window === "undefined") return;
   try {
     window.localStorage.setItem(PREFS_STORAGE, JSON.stringify(prefs));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadMetaPrompt(): MetaPromptConfig {
+  if (typeof window === "undefined") return { ...DEFAULT_META_PROMPT };
+  try {
+    const raw = window.localStorage.getItem(META_PROMPT_STORAGE);
+    if (!raw) return { ...DEFAULT_META_PROMPT };
+    const parsed = JSON.parse(raw) as Partial<MetaPromptConfig>;
+    const validMode = META_PROMPT_PRESETS.some((p) => p.id === parsed.modeId)
+      ? (parsed.modeId as GlossModeId)
+      : DEFAULT_META_PROMPT.modeId;
+    return {
+      modeId: validMode,
+      customPrompt: typeof parsed.customPrompt === "string" ? parsed.customPrompt : "",
+    };
+  } catch {
+    return { ...DEFAULT_META_PROMPT };
+  }
+}
+
+export function saveMetaPrompt(meta: MetaPromptConfig): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(META_PROMPT_STORAGE, JSON.stringify(meta));
   } catch {
     // ignore
   }
