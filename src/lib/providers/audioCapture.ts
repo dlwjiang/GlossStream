@@ -35,9 +35,13 @@ export function encodePcm16Wav(samples: Float32Array, sampleRate = 16000): Blob 
   return new Blob([buffer], { type: "audio/wav" });
 }
 
-export function downsampleTo16k(input: Float32Array, inputRate: number): Float32Array {
-  if (inputRate === 16000) return input;
-  const ratio = inputRate / 16000;
+export function downsampleToRate(
+  input: Float32Array,
+  inputRate: number,
+  targetRate: number,
+): Float32Array {
+  if (inputRate === targetRate) return input;
+  const ratio = inputRate / targetRate;
   const outLen = Math.max(1, Math.round(input.length / ratio));
   const out = new Float32Array(outLen);
   for (let i = 0; i < outLen; i++) {
@@ -49,6 +53,26 @@ export function downsampleTo16k(input: Float32Array, inputRate: number): Float32
     out[i] = sum / count;
   }
   return out;
+}
+
+export function downsampleTo16k(input: Float32Array, inputRate: number): Float32Array {
+  return downsampleToRate(input, inputRate, 16000);
+}
+
+/** Encode normalized Float32 [-1, 1] mono samples into base64 little-endian PCM16 bytes. */
+export function float32ToPcm16Base64(samples: Float32Array): string {
+  const bytes = new Uint8Array(samples.length * 2);
+  const view = new DataView(bytes.buffer);
+  for (let i = 0; i < samples.length; i++) {
+    const clamped = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(i * 2, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
+  }
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
 }
 
 export class VadMicChunker {

@@ -22,24 +22,51 @@ export const DEFAULT_PIPELINE_CONFIG: PipelineConfig = {
 const DEPRECATED_GEMINI_MODEL_MAP: Record<string, string> = {
   "gemini-2.5-flash-lite": "gemini-3.5-flash-lite",
   "gemini-2.5-flash": "gemini-3.5-flash-lite",
-  "gemini-2.5-pro": "gemini-3.5-flash",
+  "gemini-2.5-pro": "gemini-3.6-flash",
+  "gemini-3.5-flash": "gemini-3.6-flash",
+  "gemini-3-flash-preview": "gemini-3.6-flash",
+};
+
+const DEPRECATED_OPENAI_ASR_MAP: Record<string, string> = {
+  "gpt-4o-mini-transcribe": "gpt-live-transcribe",
+  "gpt-4o-transcribe": "gpt-live-transcribe",
+  "whisper-1": "gpt-transcribe",
+};
+
+const DEPRECATED_OPENAI_TEXT_MAP: Record<string, string> = {
+  "gpt-4.1-nano": "gpt-6-luna",
+  "gpt-4o-mini": "gpt-6-luna",
+  "gpt-4.1-mini": "gpt-5.4-nano",
+  "gpt-5-mini": "gpt-5.4-mini",
 };
 
 export function migratePipelineConfig(cfg: PipelineConfig): PipelineConfig {
+  const asrModel =
+    cfg.asrProvider === "gemini"
+      ? (DEPRECATED_GEMINI_MODEL_MAP[cfg.asrModel] ?? cfg.asrModel)
+      : cfg.asrProvider === "openai"
+        ? (DEPRECATED_OPENAI_ASR_MAP[cfg.asrModel] ?? cfg.asrModel)
+        : cfg.asrModel;
+
+  const triggerModel =
+    cfg.triggerProvider === "gemini"
+      ? (DEPRECATED_GEMINI_MODEL_MAP[cfg.triggerModel] ?? cfg.triggerModel)
+      : cfg.triggerProvider === "openai"
+        ? (DEPRECATED_OPENAI_TEXT_MAP[cfg.triggerModel] ?? cfg.triggerModel)
+        : cfg.triggerModel;
+
+  const glosserModel =
+    cfg.glosserProvider === "gemini"
+      ? (DEPRECATED_GEMINI_MODEL_MAP[cfg.glosserModel] ?? cfg.glosserModel)
+      : cfg.glosserProvider === "openai"
+        ? (DEPRECATED_OPENAI_TEXT_MAP[cfg.glosserModel] ?? cfg.glosserModel)
+        : cfg.glosserModel;
+
   return {
     ...cfg,
-    asrModel:
-      cfg.asrProvider === "gemini"
-        ? (DEPRECATED_GEMINI_MODEL_MAP[cfg.asrModel] ?? cfg.asrModel)
-        : cfg.asrModel,
-    triggerModel:
-      cfg.triggerProvider === "gemini"
-        ? (DEPRECATED_GEMINI_MODEL_MAP[cfg.triggerModel] ?? cfg.triggerModel)
-        : cfg.triggerModel,
-    glosserModel:
-      cfg.glosserProvider === "gemini"
-        ? (DEPRECATED_GEMINI_MODEL_MAP[cfg.glosserModel] ?? cfg.glosserModel)
-        : cfg.glosserModel,
+    asrModel,
+    triggerModel,
+    glosserModel,
   };
 }
 

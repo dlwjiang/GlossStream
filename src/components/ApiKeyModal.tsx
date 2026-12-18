@@ -69,7 +69,8 @@ export function ApiKeyModal({ isOpen, keys, envProxy, onSave, onClose }: ApiKeyM
           <div>
             <label className="flex items-center justify-between text-xs font-medium text-zinc-700">
               <span>
-                OpenAI API Key <span className="font-normal text-zinc-400">(ChatGPT / Transcribe)</span>
+                OpenAI API Key{" "}
+                <span className="font-normal text-zinc-400">(GPT-6 Luna / 5.4 Nano / Live Transcribe)</span>
               </span>
               {envProxy?.openai && !draft.openaiApiKey.trim() && (
                 <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
@@ -101,7 +102,7 @@ export function ApiKeyModal({ isOpen, keys, envProxy, onSave, onClose }: ApiKeyM
             <label className="flex items-center justify-between text-xs font-medium text-zinc-700">
               <span>
                 Google Gemini API Key{" "}
-                <span className="font-normal text-zinc-400">(Gemini 3.5 Flash-Lite / Flash)</span>
+                <span className="font-normal text-zinc-400">(Gemini 3.5 Flash-Lite / 3.6 / 3.8 Flash)</span>
               </span>
               {envProxy?.gemini && !draft.geminiApiKey.trim() && (
                 <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">

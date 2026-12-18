@@ -15,6 +15,7 @@ import { decodeAudioFileToWavChunks, VadMicChunker } from "./lib/providers/audio
 import { extractTermsGemini, streamGlossGemini, transcribeGemini } from "./lib/providers/gemini";
 import { extractTermsMock, streamGlossMock } from "./lib/providers/mock";
 import { extractTermsOpenAI, streamGlossOpenAI, transcribeOpenAI } from "./lib/providers/openai";
+import { OpenAIRealtimeTranscriber } from "./lib/providers/openaiRealtime";
 import { LiveTalkSimulator, SIMULATED_TALKS } from "./lib/providers/simulator";
 import { WebSpeechStreamer } from "./lib/providers/webspeech";
 import {
@@ -101,6 +102,7 @@ export function App() {
   const simRef = useRef<LiveTalkSimulator | null>(null);
   const webSpeechRef = useRef<WebSpeechStreamer | null>(null);
   const micChunkerRef = useRef<VadMicChunker | null>(null);
+  const realtimeAsrRef = useRef<OpenAIRealtimeTranscriber | null>(null);
   const partialTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestPartialSeqRef = useRef<Map<string, number>>(new Map());
 
@@ -127,13 +129,15 @@ export function App() {
         const oai = Boolean(data.openaiConfigured);
         const gem = Boolean(data.geminiConfigured);
         setEnvProxy({ openai: oai, gemini: gem });
-        // If user is still on initial Zero-Key Demo mock glosser, auto-upgrade to Fast Live Mic Hybrid
+        // If user is still on initial Zero-Key Demo mock glosser, auto-upgrade to best live preset
         setConfig((prev) => {
           if (prev.glosserProvider !== "mock") return prev;
+          const oaiLiveGem = COMBO_PRESETS.find((p) => p.id === "openai-live-gemini")?.config;
+          const oaiLiveLuna = COMBO_PRESETS.find((p) => p.id === "openai-live-hybrid")?.config;
           const gemPreset = COMBO_PRESETS.find((p) => p.id === "recommended-realtime")?.config;
-          const oaiPreset = COMBO_PRESETS.find((p) => p.id === "all-openai-hybrid")?.config;
+          if (oai && gem && oaiLiveGem) return { ...oaiLiveGem };
+          if (oai && oaiLiveLuna) return { ...oaiLiveLuna };
           if (gem && gemPreset) return { ...gemPreset };
-          if (oai && oaiPreset) return { ...oaiPreset };
           return prev;
         });
       })
@@ -520,11 +524,11 @@ export function App() {
       const cfg = configRef.current;
       const k = keysRef.current;
       const useGemini = cfg.asrProvider === "gemini";
-      const asrModel = useGemini
-        ? cfg.asrModel
-        : cfg.asrProvider === "openai"
+      const restOpenAIModel =
+        cfg.asrProvider === "openai" && cfg.asrModel !== "gpt-live-transcribe"
           ? cfg.asrModel
-          : "gpt-4o-mini-transcribe";
+          : "gpt-transcribe";
+      const asrModel = useGemini ? cfg.asrModel : restOpenAIModel;
 
       try {
         if (useGemini) {
@@ -579,6 +583,7 @@ export function App() {
     if (isMicActive) {
       webSpeechRef.current?.stop();
       micChunkerRef.current?.stop();
+      realtimeAsrRef.current?.stop();
       setIsMicActive(false);
       setMicLevel(0);
       return;
@@ -586,6 +591,7 @@ export function App() {
 
     setBannerError(null);
     const cfg = configRef.current;
+    const k = keysRef.current;
 
     if (cfg.asrProvider === "webspeech" || cfg.asrProvider === "simulator") {
       if (!webSpeechRef.current) webSpeechRef.current = new WebSpeechStreamer();
@@ -614,6 +620,42 @@ export function App() {
       return;
     }
 
+    // True real-time WebSocket streaming ASR (`gpt-live-transcribe`, 24 kHz PCM16)
+    if (cfg.asrProvider === "openai" && cfg.asrModel === "gpt-live-transcribe") {
+      if (!realtimeAsrRef.current) realtimeAsrRef.current = new OpenAIRealtimeTranscriber();
+      setIsMicActive(true);
+      await realtimeAsrRef.current.start({
+        model: cfg.asrModel,
+        apiKey: k.openaiApiKey,
+        baseUrl: k.openaiBaseUrl,
+        onLevel: (rms) => setMicLevel(rms),
+        onPartial: (id, txt) => {
+          if (partialTimerRef.current) clearTimeout(partialTimerRef.current);
+          partialTimerRef.current = setTimeout(() => {
+            void processUtterance(id, txt, true);
+          }, 80);
+        },
+        onFinal: (id, txt, latencyMs, audioSeconds) => {
+          if (partialTimerRef.current) clearTimeout(partialTimerRef.current);
+          recordTelemetry({
+            kind: "asr",
+            provider: "openai",
+            model: cfg.asrModel,
+            latencyMs,
+            audioSeconds,
+            costUsd: estimateAudioCostUsd(cfg.asrModel, audioSeconds),
+          });
+          void processUtterance(id, txt, false, latencyMs);
+        },
+        onError: (msg) => {
+          setBannerError(msg);
+          setIsMicActive(false);
+          setMicLevel(0);
+        },
+      });
+      return;
+    }
+
     if (!micChunkerRef.current) micChunkerRef.current = new VadMicChunker();
     setIsMicActive(true);
     await micChunkerRef.current.start({
@@ -626,7 +668,7 @@ export function App() {
         setIsMicActive(false);
       },
     });
-  }, [isMicActive, processUtterance, transcribeAudioChunk]);
+  }, [isMicActive, processUtterance, recordTelemetry, transcribeAudioChunk]);
 
   const handleAudioFile = useCallback(
     async (file: File) => {
@@ -653,6 +695,7 @@ export function App() {
     simRef.current?.stop();
     webSpeechRef.current?.stop();
     micChunkerRef.current?.stop();
+    realtimeAsrRef.current?.stop();
     for (const ac of activeAbortRef.current) ac.abort();
     activeAbortRef.current.clear();
     setIsSimulating(false);
@@ -680,6 +723,7 @@ export function App() {
       simRef.current?.stop();
       webSpeechRef.current?.stop();
       micChunkerRef.current?.stop();
+      realtimeAsrRef.current?.stop();
       for (const ac of activeAbortRef.current) ac.abort();
     };
   }, []);

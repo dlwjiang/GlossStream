@@ -22,21 +22,28 @@ export const PRICING_TABLE: Record<string, ModelPricing> = {
   "heuristic-demo": { inputPerMillion: 0, outputPerMillion: 0 },
   "offline-sse-demo": { inputPerMillion: 0, outputPerMillion: 0 },
 
-  // OpenAI Audio
+  // OpenAI Audio (Dec 2026 current + legacy fallback)
+  "gpt-live-transcribe": { audioPerMinute: 0.017 },
+  "gpt-transcribe": { audioPerMinute: 0.0045 },
   "gpt-4o-mini-transcribe": { audioPerMinute: 0.003 },
   "gpt-4o-transcribe": { audioPerMinute: 0.006 },
   "whisper-1": { audioPerMinute: 0.006 },
 
-  // OpenAI Text
+  // OpenAI Text (Dec 2026 current + legacy fallback)
+  "gpt-6-luna": { inputPerMillion: 0.1, outputPerMillion: 0.5 },
+  "gpt-5.4-nano": { inputPerMillion: 0.2, outputPerMillion: 1.25 },
+  "gpt-5.4-mini": { inputPerMillion: 0.4, outputPerMillion: 2.0 },
   "gpt-4.1-nano": { inputPerMillion: 0.1, outputPerMillion: 0.4 },
   "gpt-4.1-mini": { inputPerMillion: 0.4, outputPerMillion: 1.6 },
   "gpt-4o-mini": { inputPerMillion: 0.15, outputPerMillion: 0.6 },
   "gpt-5-mini": { inputPerMillion: 0.25, outputPerMillion: 2.0 },
 
-  // Google Gemini (text + inline audio approximation)
-  "gemini-3.5-flash-lite": { inputPerMillion: 0.1, outputPerMillion: 0.4, audioPerMinute: 0.0018 },
-  "gemini-3.5-flash": { inputPerMillion: 0.3, outputPerMillion: 2.5, audioPerMinute: 0.0045 },
-  "gemini-3-flash-preview": { inputPerMillion: 0.3, outputPerMillion: 2.5, audioPerMinute: 0.0045 },
+  // Google Gemini (Dec 2026 text + inline audio approximation)
+  "gemini-3.5-flash-lite": { inputPerMillion: 0.3, outputPerMillion: 2.5, audioPerMinute: 0.004 },
+  "gemini-3.6-flash": { inputPerMillion: 0.75, outputPerMillion: 3.75, audioPerMinute: 0.006 },
+  "gemini-3.8-flash": { inputPerMillion: 0.75, outputPerMillion: 3.75, audioPerMinute: 0.006 },
+  "gemini-3.5-flash": { inputPerMillion: 0.5, outputPerMillion: 3.0, audioPerMinute: 0.005 },
+  "gemini-3-flash-preview": { inputPerMillion: 0.5, outputPerMillion: 3.0, audioPerMinute: 0.005 },
   "gemini-2.5-flash-lite": { inputPerMillion: 0.1, outputPerMillion: 0.4, audioPerMinute: 0.0018 },
   "gemini-2.5-flash": { inputPerMillion: 0.3, outputPerMillion: 2.5, audioPerMinute: 0.0045 },
   "gemini-2.5-pro": { inputPerMillion: 1.25, outputPerMillion: 10.0 },

@@ -13,7 +13,11 @@ import {
 import { parseGeminiSseLine } from "../src/lib/providers/gemini";
 import { migratePipelineConfig } from "../src/lib/storage";
 import { extractTermsMock } from "../src/lib/providers/mock";
-import { parseOpenAISseLine } from "../src/lib/providers/openai";
+import { buildOpenAIChatBody, parseOpenAISseLine } from "../src/lib/providers/openai";
+import {
+  parseOpenAIRealtimeEvent,
+  resolveOpenAIRealtimeTarget,
+} from "../src/lib/providers/openaiRealtime";
 import { detectEffectiveLang, parseCloudTriggerJson } from "../src/lib/providers/prompts";
 import { tokenizeStreamingSteps } from "../src/lib/providers/simulator";
 import { levelFromThreshold, normalizePhraseKey } from "../src/types";
@@ -55,6 +59,81 @@ describe("OpenAI & Gemini SSE parsers", () => {
     expect(migrated.asrModel).toBe("gemini-3.5-flash-lite");
     expect(migrated.triggerModel).toBe("gemini-3.5-flash-lite");
     expect(migrated.glosserModel).toBe("gemini-3.5-flash-lite");
+
+    const migratedOpenAI = migratePipelineConfig({
+      asrProvider: "openai",
+      asrModel: "gpt-4o-mini-transcribe",
+      triggerProvider: "openai",
+      triggerModel: "gpt-4.1-nano",
+      glosserProvider: "openai",
+      glosserModel: "gpt-4.1-mini",
+    });
+    expect(migratedOpenAI.asrModel).toBe("gpt-live-transcribe");
+    expect(migratedOpenAI.triggerModel).toBe("gpt-6-luna");
+    expect(migratedOpenAI.glosserModel).toBe("gpt-5.4-nano");
+  });
+
+  it("builds low-TTFT reasoning_effort=none bodies for GPT-6 / GPT-5.4 and parses OpenAI Realtime WS events", () => {
+    const lunaBody = buildOpenAIChatBody({
+      model: "gpt-6-luna",
+      stream: true,
+      maxOutputTokens: 140,
+      temperature: 0.2,
+      messages: [{ role: "user", content: "Explain KV cache" }],
+    });
+    expect(lunaBody.reasoning_effort).toBe("none");
+    expect(lunaBody.max_completion_tokens).toBe(140);
+    expect(lunaBody.max_tokens).toBeUndefined();
+    expect(lunaBody.temperature).toBeUndefined();
+
+    expect(
+      parseOpenAIRealtimeEvent(
+        JSON.stringify({
+          type: "conversation.item.input_audio_transcription.delta",
+          item_id: "item_1",
+          delta: "KV cache ",
+        }),
+      ),
+    ).toEqual({ kind: "delta", itemId: "item_1", delta: "KV cache " });
+
+    expect(
+      parseOpenAIRealtimeEvent(
+        JSON.stringify({
+          type: "conversation.item.input_audio_transcription.completed",
+          item_id: "item_1",
+          transcript: "我们把 KV cache 量化到 INT4。",
+        }),
+      ),
+    ).toEqual({
+      kind: "completed",
+      itemId: "item_1",
+      transcript: "我们把 KV cache 量化到 INT4。",
+    });
+
+    expect(
+      parseOpenAIRealtimeEvent(
+        JSON.stringify({ type: "error", error: { message: "Invalid API key" } }),
+      ),
+    ).toEqual({ kind: "error", message: "Invalid API key" });
+
+    expect(
+      resolveOpenAIRealtimeTarget({
+        baseUrl: "/__gloss_proxy/openai/v1",
+        apiKey: "",
+        locationProtocol: "http:",
+        locationHost: "localhost:5173",
+      }),
+    ).toEqual({ url: "ws://localhost:5173/__gloss_proxy/openai-realtime", protocols: undefined });
+
+    expect(
+      resolveOpenAIRealtimeTarget({
+        baseUrl: "https://api.openai.com/v1",
+        apiKey: "sk-test",
+      }),
+    ).toEqual({
+      url: "wss://api.openai.com/v1/realtime?intent=transcription",
+      protocols: ["realtime", "openai-insecure-api-key.sk-test", "openai-beta.realtime-v1"],
+    });
   });
 });
 
@@ -162,8 +241,10 @@ describe("MetaspaceBpeTokenizer & decodeJargonSpans", () => {
 describe("Pricing, telemetry, simulator & mock trigger", () => {
   it("computes accurate USD cost and saved-call percentage", () => {
     expect(estimateTokenCostUsd("glosstrigger-v2-int8", 1000, 100)).toBe(0);
-    expect(estimateTokenCostUsd("gemini-2.5-flash-lite", 1_000_000, 1_000_000)).toBeCloseTo(0.5, 6);
-    expect(estimateAudioCostUsd("gpt-4o-mini-transcribe", 60)).toBeCloseTo(0.003, 6);
+    expect(estimateTokenCostUsd("gpt-6-luna", 1_000_000, 1_000_000)).toBeCloseTo(0.6, 6);
+    expect(estimateTokenCostUsd("gemini-3.5-flash-lite", 1_000_000, 1_000_000)).toBeCloseTo(2.8, 6);
+    expect(estimateAudioCostUsd("gpt-live-transcribe", 60)).toBeCloseTo(0.017, 6);
+    expect(estimateAudioCostUsd("gpt-transcribe", 60)).toBeCloseTo(0.0045, 6);
 
     const t0 = 1_000_000;
     const agg = aggregateTelemetry(

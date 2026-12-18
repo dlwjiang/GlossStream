@@ -1,9 +1,11 @@
 import fs from "node:fs";
-import type { IncomingMessage, ServerResponse } from "node:http";
+import type { IncomingMessage, Server as HttpServer, ServerResponse } from "node:http";
 import path from "node:path";
+import type { Duplex } from "node:stream";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { WebSocket as UpstreamWebSocket, WebSocketServer } from "ws";
 
 function readLocalEnvKeys(rootDir: string): { openaiKey: string; geminiKey: string } {
   const fileVals: Record<string, string> = {};
@@ -134,6 +136,109 @@ function attachEnvProxyMiddleware(
   });
 }
 
+function attachRealtimeWsProxy(httpServer: HttpServer | null, rootDir: string) {
+  if (!httpServer) return;
+  const wss = new WebSocketServer({
+    noServer: true,
+    handleProtocols: (protocols) => (protocols.has("realtime") ? "realtime" : false),
+  });
+
+  httpServer.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    const rawUrl = req.url || "";
+    if (!rawUrl.startsWith("/__gloss_proxy/openai-realtime")) {
+      return;
+    }
+
+    const protoHeader =
+      typeof req.headers["sec-websocket-protocol"] === "string"
+        ? req.headers["sec-websocket-protocol"]
+        : "";
+    const clientKeyProto = protoHeader
+      .split(",")
+      .map((s) => s.trim())
+      .find((s) => s.startsWith("openai-insecure-api-key."));
+    const clientKey = clientKeyProto ? clientKeyProto.slice("openai-insecure-api-key.".length) : "";
+    const apiKey = clientKey || readLocalEnvKeys(rootDir).openaiKey;
+
+    if (!apiKey) {
+      socket.write("HTTP/1.1 401 Unauthorized\r\nContent-Type: text/plain\r\n\r\nOPENAI_API_KEY not found in .env\r\n");
+      socket.destroy();
+      return;
+    }
+
+    wss.handleUpgrade(req, socket, head, (clientWs) => {
+      const upstream = new UpstreamWebSocket(
+        "wss://api.openai.com/v1/realtime?intent=transcription",
+        {
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            "OpenAI-Beta": "realtime=v1",
+          },
+        },
+      );
+
+      const pending: string[] = [];
+
+      const safeClose = (ws: UpstreamWebSocket, code: number, reason: string) => {
+        if (ws.readyState === UpstreamWebSocket.OPEN || ws.readyState === UpstreamWebSocket.CONNECTING) {
+          const validCode = code >= 1000 && code <= 4999 && code !== 1005 && code !== 1006 ? code : 1000;
+          try {
+            ws.close(validCode, reason.slice(0, 120));
+          } catch {
+            ws.terminate();
+          }
+        }
+      };
+
+      upstream.on("open", () => {
+        while (pending.length > 0) {
+          const msg = pending.shift();
+          if (msg !== undefined) upstream.send(msg);
+        }
+      });
+
+      upstream.on("message", (data, isBinary) => {
+        if (clientWs.readyState === UpstreamWebSocket.OPEN) {
+          clientWs.send(isBinary ? data : data.toString());
+        }
+      });
+
+      upstream.on("error", (err) => {
+        if (clientWs.readyState === UpstreamWebSocket.OPEN) {
+          clientWs.send(
+            JSON.stringify({
+              type: "error",
+              error: { message: err.message || "Upstream OpenAI Realtime WS error" },
+            }),
+          );
+          safeClose(clientWs, 1011, err.message || "Upstream error");
+        }
+      });
+
+      upstream.on("close", (code, reasonBuf) => {
+        safeClose(clientWs, code, reasonBuf.toString());
+      });
+
+      clientWs.on("message", (data) => {
+        const text = typeof data === "string" ? data : data.toString();
+        if (upstream.readyState === UpstreamWebSocket.OPEN) {
+          upstream.send(text);
+        } else if (upstream.readyState === UpstreamWebSocket.CONNECTING) {
+          pending.push(text);
+        }
+      });
+
+      clientWs.on("close", (code, reasonBuf) => {
+        safeClose(upstream, code, reasonBuf.toString());
+      });
+
+      clientWs.on("error", () => {
+        safeClose(upstream, 1011, "Client error");
+      });
+    });
+  });
+}
+
 function localEnvProxyPlugin(): Plugin {
   let rootDir = process.cwd();
   return {
@@ -143,9 +248,11 @@ function localEnvProxyPlugin(): Plugin {
     },
     configureServer(server) {
       attachEnvProxyMiddleware(server.middlewares, rootDir);
+      attachRealtimeWsProxy(server.httpServer as HttpServer | null, rootDir);
     },
     configurePreviewServer(server) {
       attachEnvProxyMiddleware(server.middlewares, rootDir);
+      attachRealtimeWsProxy(server.httpServer as HttpServer | null, rootDir);
     },
   };
 }

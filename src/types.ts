@@ -117,17 +117,16 @@ export const DOMAINS: readonly Domain[] = [
 export const ASR_MODELS: Record<AsrProvider, { value: string; label: string }[]> = {
   simulator: [{ value: "builtin-talks", label: "Built-in Live Talks (4 talks)" }],
   webspeech: [
-    { value: "zh-CN", label: "Web Speech (zh-CN / Mixed)" },
-    { value: "en-US", label: "Web Speech (en-US)" },
+    { value: "zh-CN", label: "Web Speech (zh-CN / Mixed · $0)" },
+    { value: "en-US", label: "Web Speech (en-US · $0)" },
   ],
   openai: [
-    { value: "gpt-4o-mini-transcribe", label: "gpt-4o-mini-transcribe ($0.003/min)" },
-    { value: "gpt-4o-transcribe", label: "gpt-4o-transcribe ($0.006/min)" },
-    { value: "whisper-1", label: "whisper-1 ($0.006/min)" },
+    { value: "gpt-live-transcribe", label: "gpt-live-transcribe (Live WS · $0.017/m)" },
+    { value: "gpt-transcribe", label: "gpt-transcribe (REST chunks · $0.0045/m)" },
   ],
   gemini: [
     { value: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite (Fast Audio)" },
-    { value: "gemini-3.5-flash", label: "gemini-3.5-flash (Audio)" },
+    { value: "gemini-3.6-flash", label: "gemini-3.6-flash (Audio)" },
   ],
 };
 
@@ -136,40 +135,52 @@ export const TRIGGER_MODELS: Record<TriggerProvider, { value: string; label: str
     { value: "glosstrigger-v2-int8", label: "GlossTrigger-v2 Local ONNX ($0, ~10ms)" },
   ],
   openai: [
-    { value: "gpt-4.1-nano", label: "gpt-4.1-nano" },
-    { value: "gpt-4.1-mini", label: "gpt-4.1-mini" },
-    { value: "gpt-4o-mini", label: "gpt-4o-mini" },
+    { value: "gpt-6-luna", label: "gpt-6-luna (Fast · $0.10/1M)" },
+    { value: "gpt-5.4-nano", label: "gpt-5.4-nano ($0.20/1M)" },
+    { value: "gpt-5.4-mini", label: "gpt-5.4-mini" },
   ],
   gemini: [
-    { value: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite" },
-    { value: "gemini-3.5-flash", label: "gemini-3.5-flash" },
+    { value: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite (Fast)" },
+    { value: "gemini-3.6-flash", label: "gemini-3.6-flash" },
   ],
   mock: [{ value: "heuristic-demo", label: "Offline Heuristic Demo ($0)" }],
 };
 
 export const GLOSSER_MODELS: Record<GlosserProvider, { value: string; label: string }[]> = {
   gemini: [
-    { value: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite (Fast SSE)" },
-    { value: "gemini-3.5-flash", label: "gemini-3.5-flash (SSE)" },
-    { value: "gemini-3-flash-preview", label: "gemini-3-flash-preview (SSE)" },
+    { value: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite (Fastest SSE)" },
+    { value: "gemini-3.6-flash", label: "gemini-3.6-flash (SSE)" },
+    { value: "gemini-3.8-flash", label: "gemini-3.8-flash (Quality SSE)" },
   ],
   openai: [
-    { value: "gpt-4.1-nano", label: "gpt-4.1-nano (Fast SSE)" },
-    { value: "gpt-4.1-mini", label: "gpt-4.1-mini (SSE)" },
-    { value: "gpt-4o-mini", label: "gpt-4o-mini (SSE)" },
-    { value: "gpt-5-mini", label: "gpt-5-mini (SSE)" },
+    { value: "gpt-6-luna", label: "gpt-6-luna (Cheapest SSE · $0.10/1M)" },
+    { value: "gpt-5.4-nano", label: "gpt-5.4-nano (Fast SSE)" },
+    { value: "gpt-5.4-mini", label: "gpt-5.4-mini (Quality SSE)" },
   ],
   mock: [{ value: "offline-sse-demo", label: "Offline Demo Stream ($0)" }],
 };
 
 export const COMBO_PRESETS: ComboPreset[] = [
   {
-    id: "recommended-realtime",
-    name: "Fast Live Mic (Hybrid)",
-    tagline: "Web Speech (~150ms interim) + Local GlossTrigger-v2 ($0) + Gemini 3.5 Flash-Lite SSE",
+    id: "openai-live-hybrid",
+    name: "OpenAI Live WS + Luna",
+    tagline: "gpt-live-transcribe WebSocket + Local GlossTrigger-v2 ($0) + gpt-6-luna SSE (lowest cost + true streaming)",
     config: {
-      asrProvider: "webspeech",
-      asrModel: "zh-CN",
+      asrProvider: "openai",
+      asrModel: "gpt-live-transcribe",
+      triggerProvider: "glosstrigger-v2",
+      triggerModel: "glosstrigger-v2-int8",
+      glosserProvider: "openai",
+      glosserModel: "gpt-6-luna",
+    },
+  },
+  {
+    id: "openai-live-gemini",
+    name: "OpenAI Live WS + Gemini",
+    tagline: "gpt-live-transcribe WebSocket + Local GlossTrigger-v2 ($0) + Gemini 3.5 Flash-Lite SSE (<0.5s TTFT)",
+    config: {
+      asrProvider: "openai",
+      asrModel: "gpt-live-transcribe",
       triggerProvider: "glosstrigger-v2",
       triggerModel: "glosstrigger-v2-int8",
       glosserProvider: "gemini",
@@ -177,12 +188,12 @@ export const COMBO_PRESETS: ComboPreset[] = [
     },
   },
   {
-    id: "recommended-hybrid",
-    name: "OpenAI Audio + Gemini",
-    tagline: "OpenAI Transcribe + Local GlossTrigger-v2 ($0) + Gemini 3.5 Flash-Lite SSE",
+    id: "recommended-realtime",
+    name: "Free Mic + Gemini",
+    tagline: "Web Speech (~150ms interim, $0) + Local GlossTrigger-v2 ($0) + Gemini 3.5 Flash-Lite SSE",
     config: {
-      asrProvider: "openai",
-      asrModel: "gpt-4o-mini-transcribe",
+      asrProvider: "webspeech",
+      asrModel: "zh-CN",
       triggerProvider: "glosstrigger-v2",
       triggerModel: "glosstrigger-v2-int8",
       glosserProvider: "gemini",
@@ -191,15 +202,15 @@ export const COMBO_PRESETS: ComboPreset[] = [
   },
   {
     id: "all-openai-hybrid",
-    name: "All-OpenAI Hybrid",
-    tagline: "Web Speech + Local GlossTrigger-v2 ($0) + OpenAI 4.1-nano SSE",
+    name: "Free Mic + GPT-6 Luna",
+    tagline: "Web Speech ($0) + Local GlossTrigger-v2 ($0) + gpt-6-luna SSE ($0.10/$0.50)",
     config: {
       asrProvider: "webspeech",
       asrModel: "zh-CN",
       triggerProvider: "glosstrigger-v2",
       triggerModel: "glosstrigger-v2-int8",
       glosserProvider: "openai",
-      glosserModel: "gpt-4.1-nano",
+      glosserModel: "gpt-6-luna",
     },
   },
   {
@@ -218,14 +229,14 @@ export const COMBO_PRESETS: ComboPreset[] = [
   {
     id: "pure-openai-ab",
     name: "Pure OpenAI A/B",
-    tagline: "OpenAI Transcribe + OpenAI Trigger + OpenAI 4.1-mini (full cloud baseline)",
+    tagline: "gpt-live-transcribe WS + gpt-6-luna Trigger + gpt-5.4-nano SSE (full cloud baseline)",
     config: {
       asrProvider: "openai",
-      asrModel: "gpt-4o-mini-transcribe",
+      asrModel: "gpt-live-transcribe",
       triggerProvider: "openai",
-      triggerModel: "gpt-4.1-nano",
+      triggerModel: "gpt-6-luna",
       glosserProvider: "openai",
-      glosserModel: "gpt-4.1-mini",
+      glosserModel: "gpt-5.4-nano",
     },
   },
   {

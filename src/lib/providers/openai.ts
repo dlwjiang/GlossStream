@@ -71,6 +71,46 @@ export function parseOpenAISseLine(line: string): {
   }
 }
 
+/**
+ * Build a Chat Completions request body that stays fast & valid across GPT-6 / GPT-5.4 / o-series
+ * (which require `max_completion_tokens`, default to reasoning unless `reasoning_effort: "none"`,
+ * and reject custom `temperature`) as well as older OpenAI-compatible models.
+ */
+export function buildOpenAIChatBody(params: {
+  model: string;
+  messages: { role: "system" | "user" | "assistant"; content: string }[];
+  stream?: boolean;
+  jsonObject?: boolean;
+  maxOutputTokens: number;
+  temperature?: number;
+}): Record<string, unknown> {
+  const isNextGenReasoning = /^gpt-[5-9]|^o[1-9]/i.test(params.model);
+  const body: Record<string, unknown> = {
+    model: params.model,
+    messages: params.messages,
+  };
+  if (params.stream) {
+    body.stream = true;
+    body.stream_options = { include_usage: true };
+  }
+  if (params.jsonObject) {
+    body.response_format = { type: "json_object" };
+  }
+  if (isNextGenReasoning) {
+    // Disable thinking tokens so gpt-6-luna / gpt-5.4-nano stream the first token immediately
+    if (/^gpt-[5-9]/i.test(params.model)) {
+      body.reasoning_effort = "none";
+    }
+    body.max_completion_tokens = params.maxOutputTokens;
+  } else {
+    body.max_tokens = params.maxOutputTokens;
+    if (params.temperature !== undefined) {
+      body.temperature = params.temperature;
+    }
+  }
+  return body;
+}
+
 export async function transcribeOpenAI(params: {
   audioBlob: Blob;
   filename?: string;
@@ -83,9 +123,12 @@ export async function transcribeOpenAI(params: {
   const base = normalizeBaseUrl(params.baseUrl);
   const headers = buildAuthHeaders(params.apiKey, base);
 
+  // `gpt-live-transcribe` is WebSocket-only; use `gpt-transcribe` for REST chunks / uploaded files.
+  const restModel = params.model === "gpt-live-transcribe" ? "gpt-transcribe" : params.model;
+
   const form = new FormData();
   form.append("file", params.audioBlob, params.filename ?? "chunk.wav");
-  form.append("model", params.model);
+  form.append("model", restModel);
   form.append(
     "prompt",
     "Bilingual Mandarin Chinese and English technical talk with code-switching (e.g. KV cache, INT4, FlashAttention, yield curve, EBITDA, CRISPR).",
@@ -122,15 +165,16 @@ export async function extractTermsOpenAI(params: {
     "Content-Type": "application/json",
   };
 
-  const body: Record<string, unknown> = {
+  const body = buildOpenAIChatBody({
     model: params.model,
+    jsonObject: true,
+    maxOutputTokens: 260,
     temperature: 0,
-    response_format: { type: "json_object" },
     messages: [
       { role: "system", content: TRIGGER_SYSTEM_PROMPT },
       { role: "user", content: params.text },
     ],
-  };
+  });
 
   const res = await fetch(`${base}/chat/completions`, {
     method: "POST",
@@ -168,11 +212,11 @@ export async function streamGlossOpenAI(params: StreamGlossParams): Promise<Stre
     "Content-Type": "application/json",
   };
 
-  const isReasoningFamily = /^gpt-5|^o[1-9]/i.test(params.model);
-  const body: Record<string, unknown> = {
+  const body = buildOpenAIChatBody({
     model: params.model,
     stream: true,
-    stream_options: { include_usage: true },
+    maxOutputTokens: 140,
+    temperature: 0.2,
     messages: [
       { role: "system", content: GLOSSER_SYSTEM_PROMPT },
       {
@@ -186,13 +230,7 @@ export async function streamGlossOpenAI(params: StreamGlossParams): Promise<Stre
         }),
       },
     ],
-  };
-  if (!isReasoningFamily) {
-    body.temperature = 0.2;
-    body.max_tokens = 120;
-  } else {
-    body.max_completion_tokens = 160;
-  }
+  });
 
   const res = await fetch(`${base}/chat/completions`, {
     method: "POST",
