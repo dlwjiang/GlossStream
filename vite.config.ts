@@ -172,7 +172,6 @@ function attachRealtimeWsProxy(httpServer: HttpServer | null, rootDir: string) {
         {
           headers: {
             Authorization: `Bearer ${apiKey}`,
-            "OpenAI-Beta": "realtime=v1",
           },
         },
       );

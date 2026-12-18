@@ -74,9 +74,7 @@ export function resolveOpenAIRealtimeTarget(params: {
 
   const wsBase = base.replace(/^https:/i, "wss:").replace(/^http:/i, "ws:");
   const url = `${wsBase}/realtime?intent=transcription`;
-  const protocols = key
-    ? ["realtime", `openai-insecure-api-key.${key}`, "openai-beta.realtime-v1"]
-    : ["realtime", "openai-beta.realtime-v1"];
+  const protocols = key ? ["realtime", `openai-insecure-api-key.${key}`] : ["realtime"];
   return { url, protocols };
 }
 
@@ -100,6 +98,7 @@ export class OpenAIRealtimeTranscriber {
   private speechStartMs = 0;
   private lastCommitMs = 0;
   private lastCommitAudioSec = 0;
+  private sessionReady = false;
   private stopped = false;
 
   async start(options: {
@@ -118,6 +117,7 @@ export class OpenAIRealtimeTranscriber {
   }): Promise<void> {
     this.stop();
     this.stopped = false;
+    this.sessionReady = false;
 
     let target: { url: string; protocols?: string[] };
     try {
@@ -182,7 +182,9 @@ export class OpenAIRealtimeTranscriber {
       ws.onmessage = (ev) => {
         if (this.stopped || typeof ev.data !== "string") return;
         const parsed = parseOpenAIRealtimeEvent(ev.data);
-        if (parsed.kind === "delta") {
+        if (parsed.kind === "session_ready") {
+          this.sessionReady = true;
+        } else if (parsed.kind === "delta") {
           const prev = this.itemTexts.get(parsed.itemId) ?? "";
           const next = prev + parsed.delta;
           this.itemTexts.set(parsed.itemId, next);
@@ -233,7 +235,7 @@ export class OpenAIRealtimeTranscriber {
       this.processor = processor;
 
       const appendPcm = (pcm24k: Float32Array) => {
-        if (ws.readyState !== WebSocket.OPEN) return;
+        if (ws.readyState !== WebSocket.OPEN || !this.sessionReady) return;
         sendJson({
           type: "input_audio_buffer.append",
           audio: float32ToPcm16Base64(pcm24k),
@@ -331,5 +333,6 @@ export class OpenAIRealtimeTranscriber {
     this.silenceMs = 0;
     this.appendedSamples = 0;
     this.speechStartMs = 0;
+    this.sessionReady = false;
   }
 }

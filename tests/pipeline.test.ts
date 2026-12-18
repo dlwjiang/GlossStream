@@ -132,7 +132,7 @@ describe("OpenAI & Gemini SSE parsers", () => {
       }),
     ).toEqual({
       url: "wss://api.openai.com/v1/realtime?intent=transcription",
-      protocols: ["realtime", "openai-insecure-api-key.sk-test", "openai-beta.realtime-v1"],
+      protocols: ["realtime", "openai-insecure-api-key.sk-test"],
     });
   });
 });
