@@ -24,7 +24,7 @@ interface LiveWaveformBarProps {
 }
 
 const MAX_BARS = 140;
-const BAR_WIDTH = 3;
+const BAR_WIDTH = 4;
 const BAR_GAP = 3;
 const BAR_STEP = BAR_WIDTH + BAR_GAP;
 const SAMPLE_INTERVAL_MS = 38; // ~26 bars/sec -> ~3–5s scrolling speech window
@@ -58,12 +58,12 @@ export function LiveWaveformBar({ isActive, signalRef }: LiveWaveformBarProps) {
     let rafId = 0;
 
     let cssWidth = Math.max(120, container.clientWidth);
-    let cssHeight = Math.max(32, container.clientHeight);
+    let cssHeight = Math.max(56, container.clientHeight);
 
     const syncCanvasSize = () => {
       const rect = container.getBoundingClientRect();
       cssWidth = Math.max(120, Math.floor(rect.width));
-      cssHeight = Math.max(32, Math.floor(rect.height));
+      cssHeight = Math.max(56, Math.floor(rect.height));
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       canvas.width = Math.floor(cssWidth * dpr);
       canvas.height = Math.floor(cssHeight * dpr);
@@ -124,7 +124,7 @@ export function LiveWaveformBar({ isActive, signalRef }: LiveWaveformBarProps) {
       // Render crisp centered mirrored pill bars
       ctx.clearRect(0, 0, cssWidth, cssHeight);
       const midY = cssHeight / 2;
-      const maxBarH = Math.max(8, cssHeight - 6);
+      const maxBarH = Math.max(16, cssHeight - 8);
 
       // Subtle hairline center guide
       ctx.fillStyle = "rgba(161, 161, 170, 0.22)";
@@ -140,7 +140,7 @@ export function LiveWaveformBar({ isActive, signalRef }: LiveWaveformBarProps) {
         const amp = histIdx === MAX_BARS - 1 ? smoothedLevel : historyAmp[histIdx];
         const voiced = histIdx === MAX_BARS - 1 ? isVoiced : historyVoiced[histIdx];
 
-        const barH = Math.max(3, Math.round(3 + amp * (maxBarH - 3)));
+        const barH = Math.max(4, Math.round(4 + amp * (maxBarH - 4)));
         const x = rightEdgeX - (visibleBars - i) * BAR_STEP;
         const y = midY - barH / 2;
         const r = Math.min(BAR_WIDTH / 2, barH / 2);
@@ -183,7 +183,7 @@ export function LiveWaveformBar({ isActive, signalRef }: LiveWaveformBarProps) {
   return (
     <div
       aria-label="Live microphone waveform"
-      className="flex shrink-0 items-center gap-3 border-t border-[#e5e2da] bg-[#faf9f6] px-4 py-2"
+      className="flex shrink-0 items-center gap-3 border-t border-[#e5e2da] bg-[#faf9f6] px-4 py-2.5"
     >
       <div className="flex shrink-0 items-center gap-1.5">
         <span
@@ -196,7 +196,7 @@ export function LiveWaveformBar({ isActive, signalRef }: LiveWaveformBarProps) {
         </span>
       </div>
 
-      <div ref={containerRef} className="relative h-8 min-w-0 flex-1 overflow-hidden">
+      <div ref={containerRef} className="relative h-14 sm:h-16 min-w-0 flex-1 overflow-hidden">
         <canvas ref={canvasRef} className="block h-full w-full" />
       </div>
     </div>

@@ -170,19 +170,33 @@ export function saveKnownTerms(terms: string[]): void {
   }
 }
 
+export function migrateStoredThreshold(threshold: unknown, prefsVersion?: number): number {
+  if (typeof threshold !== "number" || !Number.isFinite(threshold)) return 0.34;
+  // v2 migration: rescue users stuck on the old 0.42 default OR the misleading "Deep" (0.68)
+  // button that silently hid ~95% of gpt-6-luna L1/L2 concepts (depths 0.44–0.62).
+  if ((prefsVersion ?? 1) < 2) {
+    if (Math.abs(threshold - 0.42) < 0.005 || threshold >= 0.65) {
+      return 0.34;
+    }
+    if (Math.abs(threshold - 0.5) < 0.005) {
+      return 0.48;
+    }
+  }
+  return threshold;
+}
+
 export function loadPrefs(): { threshold: number; lang: LangPref; liveFx: boolean } {
   if (typeof window === "undefined") return { threshold: 0.34, lang: "AUTO", liveFx: true };
   try {
     const raw = window.localStorage.getItem(PREFS_STORAGE);
     if (!raw) return { threshold: 0.34, lang: "AUTO", liveFx: true };
-    const parsed = JSON.parse(raw) as { threshold?: number; lang?: LangPref; liveFx?: boolean };
-    // Migrate legacy default 0.42 cleanly into the new Broad (0.34) preset so L1 concepts aren't clipped
-    const storedThreshold =
-      typeof parsed.threshold === "number"
-        ? Math.abs(parsed.threshold - 0.42) < 0.005
-          ? 0.34
-          : parsed.threshold
-        : 0.34;
+    const parsed = JSON.parse(raw) as {
+      v?: number;
+      threshold?: number;
+      lang?: LangPref;
+      liveFx?: boolean;
+    };
+    const storedThreshold = migrateStoredThreshold(parsed.threshold, parsed.v);
     return {
       threshold: storedThreshold,
       lang: parsed.lang === "ZH" || parsed.lang === "EN" ? parsed.lang : "AUTO",
@@ -196,7 +210,7 @@ export function loadPrefs(): { threshold: number; lang: LangPref; liveFx: boolea
 export function savePrefs(prefs: { threshold: number; lang: LangPref; liveFx: boolean }): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(PREFS_STORAGE, JSON.stringify(prefs));
+    window.localStorage.setItem(PREFS_STORAGE, JSON.stringify({ v: 2, ...prefs }));
   } catch {
     // ignore
   }

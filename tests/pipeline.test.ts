@@ -11,7 +11,7 @@ import {
   estimateTokenCostUsd,
 } from "../src/lib/pricing";
 import { parseGeminiSseLine } from "../src/lib/providers/gemini";
-import { migratePipelineConfig } from "../src/lib/storage";
+import { migratePipelineConfig, migrateStoredThreshold } from "../src/lib/storage";
 import { extractTermsMock } from "../src/lib/providers/mock";
 import {
   buildOpenAIChatBody,
@@ -47,7 +47,7 @@ import {
   resolveMetaPrompt,
 } from "../src/lib/providers/prompts";
 import { tokenizeStreamingSteps } from "../src/lib/providers/simulator";
-import { levelFromThreshold, normalizePhraseKey } from "../src/types";
+import { levelFromThreshold, normalizePhraseKey, sensitivityFromThreshold } from "../src/types";
 
 describe("OpenAI & Gemini SSE parsers", () => {
   it("parses OpenAI streaming delta, usage, and [DONE]", () => {
@@ -722,6 +722,30 @@ describe("Prompt helpers & cloud JSON trigger parser", () => {
     expect(caught).toContain("有sell他人主义");
     expect(caught).toContain("tumor adjacent");
     expect(caught).not.toContain("sell");
+
+    // Long spoken paragraph preserves CamelCase proper nouns & concepts within maxCandidates=44
+    const eaMonologue =
+      "All righty then, so we're going to start. Talking now and then we're going to speak about some topics you may or may not know about So, today we're going to talk about a concept called effective altruism. Effective altruism is an interesting School of thought that basically believes that AI will kill everyone. Yeah, well kill everyone. It's part of the doomer Grouping led by Eliza Yudkowsky. So You may have heard of him, he runs a blog called LessWrong And yeah";
+    const eaCands = proposeDecisionCandidates(eaMonologue, 44);
+    const eaPhrases = eaCands.map((c) => c.phrase);
+    expect(eaPhrases).toContain("effective altruism");
+    expect(eaPhrases).toContain("AI");
+    expect(eaPhrases).toContain("doomer");
+    expect(eaPhrases).toContain("Eliza Yudkowsky");
+    expect(eaPhrases).toContain("LessWrong");
+    for (const c of eaCands) {
+      expect(eaMonologue.slice(c.start, c.end)).toBe(c.phrase);
+    }
+
+    // Stored threshold migration rescues legacy "Deep" (0.68) & 0.42 traps while preserving v2 choices
+    expect(migrateStoredThreshold(0.68, undefined)).toBe(0.34);
+    expect(migrateStoredThreshold(0.42, 1)).toBe(0.34);
+    expect(migrateStoredThreshold(0.5, 1)).toBe(0.48);
+    expect(migrateStoredThreshold(0.58, 2)).toBe(0.58);
+    expect(migrateStoredThreshold(0.48, 2)).toBe(0.48);
+    expect(sensitivityFromThreshold(0.34)).toBe("broad");
+    expect(sensitivityFromThreshold(0.48)).toBe("balanced");
+    expect(sensitivityFromThreshold(0.58)).toBe("deep");
   });
 });
 

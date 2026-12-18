@@ -1373,6 +1373,7 @@ export function App() {
             metaPrompt={metaPrompt}
             displayLang={lang}
             onDisplayLangChange={setLang}
+            onShowAllTerms={() => handleThresholdChange(0.34)}
             onSelectPhrase={setFocusedPhraseKey}
             onHoverPhrase={setHoveredPhraseKey}
           />

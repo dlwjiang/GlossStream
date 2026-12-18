@@ -328,10 +328,10 @@ export function TranscriptPane({
           className={`absolute right-4 z-10 inline-flex items-center gap-1 rounded-full bg-zinc-900/90 px-3 py-1.5 text-xs font-medium text-white shadow-md backdrop-blur-xs transition hover:bg-zinc-900 ${
             inputDockOpen
               ? isMicActive
-                ? "bottom-[152px]"
+                ? "bottom-[188px]"
                 : "bottom-[100px]"
               : isMicActive
-                ? "bottom-[96px]"
+                ? "bottom-[132px]"
                 : "bottom-[46px]"
           }`}
         >

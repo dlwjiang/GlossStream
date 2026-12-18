@@ -329,12 +329,12 @@ export function proposeDecisionCandidates(
     return deduped;
   }
 
-  // If utterance is very long, prioritize multi-word phrases, technical shapes, and CJK terms
+  // If utterance is very long, prioritize multi-word phrases, technical/CamelCase shapes, and CJK terms
   const priority = (c: DecisionCandidate): number => {
     let p = 0;
     if (c.wordCount >= 2) p += 3;
     if (c.isCjk) p += 2;
-    if (/[A-Z]{2,}|[0-9]|-/.test(c.phrase)) p += 2;
+    if (/[A-Z]{2,}|[a-z][A-Z]|[0-9]|-/.test(c.phrase)) p += 2;
     if (c.phrase.length >= 6) p += 1;
     return p;
   };

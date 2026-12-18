@@ -362,10 +362,10 @@ export function PipelineToolbar({
         </div>
       </div>
 
-      {/* Mobile-only Catch Sensitivity control */}
+      {/* Mobile-only Term Filter control */}
       <div className="mt-2.5 flex items-center justify-between gap-3 border-t border-[#efede8] pt-2 md:hidden">
         <span className="text-[11px] font-medium text-zinc-700">
-          Catch Sensitivity ({refilterMs.toFixed(1)} ms)
+          Show Terms ({refilterMs.toFixed(1)} ms)
         </span>
         <div className="inline-flex rounded-lg border border-[#e2dfd8] bg-[#faf9f6] p-0.5 text-[11px]">
           {CATCH_SENSITIVITY_PRESETS.map((preset) => (

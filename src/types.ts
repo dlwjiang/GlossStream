@@ -529,33 +529,33 @@ export const CATCH_SENSITIVITY_PRESETS: readonly {
 }[] = [
   {
     id: "broad",
-    label: "Broad",
-    description: "Catch all useful concepts, foundational terms, idioms & ASR repairs",
+    label: "All",
+    description: "Show every caught concept, domain term, acronym, idiom & ASR repair",
     threshold: 0.34,
   },
   {
     id: "balanced",
-    label: "Balanced",
-    description: "Skip basic concepts; highlight core practitioner & domain terms",
-    threshold: 0.50,
+    label: "Core",
+    description: "Skip basic L1 terms; keep core practitioner & domain concepts",
+    threshold: 0.48,
   },
   {
     id: "deep",
-    label: "Deep",
-    description: "Only rare, specialist, or advanced jargon",
-    threshold: 0.68,
+    label: "Rare Only",
+    description: "Hide everyday & intermediate terms; show only advanced L2+–L3 jargon",
+    threshold: 0.58,
   },
 ] as const;
 
 export function sensitivityFromThreshold(threshold: number): CatchSensitivityId {
-  if (threshold < 0.46) return "broad";
-  if (threshold < 0.64) return "balanced";
+  if (threshold < 0.44) return "broad";
+  if (threshold < 0.55) return "balanced";
   return "deep";
 }
 
 export function levelFromThreshold(threshold: number): AudienceLevel {
-  if (threshold < 0.48) return "L1";
-  if (threshold < 0.66) return "L2";
+  if (threshold < 0.46) return "L1";
+  if (threshold < 0.57) return "L2";
   return "L3";
 }
 

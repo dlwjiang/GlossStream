@@ -210,14 +210,14 @@ export function HeaderBar({
           </button>
         </div>
 
-        {/* Center: Catch Sensitivity (Broad / Balanced / Deep) */}
+        {/* Center: Term Filter (All / Core / Rare Only) */}
         <div className="flex items-center gap-2.5">
           <div
             className="hidden items-center gap-1.5 md:flex"
-            title="How aggressively to catch terms: Broad catches everything helpful, Balanced focuses on core concepts, Deep shows only rare specialist jargon"
+            title="Filter which caught terms appear on screen: All shows every concept, Core skips basic terms, Rare Only shows advanced jargon"
           >
             <span className="hidden text-[10px] font-medium uppercase tracking-wider text-zinc-400 xl:inline">
-              Catch
+              Show
             </span>
             <div className="inline-flex rounded-lg border border-[#e2dfd8] bg-[#faf9f6] p-0.5 text-[11px]">
               {CATCH_SENSITIVITY_PRESETS.map((preset) => (

@@ -3,7 +3,9 @@ import { Columns2, Rows3 } from "lucide-react";
 import { getGlossColor } from "../lib/glossColors";
 import { parseBilingualGloss } from "../lib/providers/prompts";
 import {
+  CATCH_SENSITIVITY_PRESETS,
   getMetaPromptPreset,
+  sensitivityFromThreshold,
   type GlossEntry,
   type LangPref,
   type MetaPromptConfig,
@@ -20,6 +22,7 @@ interface GlossMarginPaneProps {
   metaPrompt: MetaPromptConfig;
   displayLang: LangPref;
   onDisplayLangChange: (next: LangPref) => void;
+  onShowAllTerms?: () => void;
   onSelectPhrase: (phraseKey: string) => void;
   onHoverPhrase: (phraseKey: string | null) => void;
 }
@@ -41,6 +44,7 @@ export function GlossMarginPane({
   metaPrompt,
   displayLang,
   onDisplayLangChange,
+  onShowAllTerms,
   onSelectPhrase,
   onHoverPhrase,
 }: GlossMarginPaneProps) {
@@ -48,6 +52,9 @@ export function GlossMarginPane({
   const [layoutMode, setLayoutMode] = useState<"stage" | "two-col">("stage");
   const cardRefs = useRef<Map<string, HTMLElement>>(new Map());
   const activePreset = getMetaPromptPreset(metaPrompt.modeId);
+  const activeFilterPreset =
+    CATCH_SENSITIVITY_PRESETS.find((p) => p.id === sensitivityFromThreshold(threshold)) ??
+    CATCH_SENSITIVITY_PRESETS[0];
   const hasCustomText = metaPrompt.customPrompt.trim().length > 0;
   const isCustomEmpty = metaPrompt.modeId === "custom" && !hasCustomText;
   const modeBadgeLabel =
@@ -96,8 +103,22 @@ export function GlossMarginPane({
           </span>
           <span className="font-mono-tabular text-xs text-zinc-500">
             {visibleGlosses.length} shown
-            {hiddenByDepthCount > 0 ? ` · ${hiddenByDepthCount} filtered` : ""}
           </span>
+          {hiddenByDepthCount > 0 &&
+            (onShowAllTerms ? (
+              <button
+                type="button"
+                onClick={onShowAllTerms}
+                title={`Currently filtering with "${activeFilterPreset.label}" — click to show all caught terms`}
+                className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 font-mono-tabular text-[11px] font-semibold text-amber-900 transition hover:bg-amber-100"
+              >
+                {hiddenByDepthCount} filtered · Show all
+              </button>
+            ) : (
+              <span className="font-mono-tabular text-xs text-zinc-500">
+                · {hiddenByDepthCount} filtered
+              </span>
+            ))}
         </div>
 
         <div className="flex items-center gap-2.5">
@@ -163,16 +184,39 @@ export function GlossMarginPane({
         className="editorial-scroll flex-1 min-h-0 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5"
       >
         {visibleGlosses.length === 0 ? (
-          <div className="flex h-full min-h-[280px] flex-col items-center justify-center text-center px-6">
-            <p className="text-xl font-semibold tracking-tight text-zinc-800">
-              Live explanations appear here in room-scale type.
-            </p>
-            <p className="mt-2 max-w-xl text-base leading-relaxed text-zinc-600">
-              Each concept stays matched by number and color to the live transcript on the left.
-              Use <span className="font-semibold text-zinc-900">Both / EN / 中文</span> above anytime
-              to switch languages live for the room.
-            </p>
-          </div>
+          hiddenByDepthCount > 0 ? (
+            <div className="flex h-full min-h-[280px] flex-col items-center justify-center text-center px-6">
+              <p className="text-xl font-semibold tracking-tight text-zinc-900">
+                {hiddenByDepthCount} caught {hiddenByDepthCount === 1 ? "term is" : "terms are"}{" "}
+                hidden by the <span className="font-bold">{activeFilterPreset.label}</span> filter.
+              </p>
+              <p className="mt-2 max-w-xl text-base leading-relaxed text-zinc-600">
+                The transcript already detected {hiddenByDepthCount === 1 ? "this concept" : "these concepts"},
+                but your top-bar filter is set to{" "}
+                <span className="font-semibold text-zinc-900">{activeFilterPreset.label}</span>.
+              </p>
+              {onShowAllTerms && (
+                <button
+                  type="button"
+                  onClick={onShowAllTerms}
+                  className="mt-5 rounded-xl bg-zinc-900 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-zinc-800"
+                >
+                  Show all {hiddenByDepthCount} caught {hiddenByDepthCount === 1 ? "term" : "terms"}
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="flex h-full min-h-[280px] flex-col items-center justify-center text-center px-6">
+              <p className="text-xl font-semibold tracking-tight text-zinc-800">
+                Live explanations appear here in room-scale type.
+              </p>
+              <p className="mt-2 max-w-xl text-base leading-relaxed text-zinc-600">
+                Each concept stays matched by number and color to the live transcript on the left.
+                Use <span className="font-semibold text-zinc-900">Both / EN / 中文</span> above anytime
+                to switch languages live for the room.
+              </p>
+            </div>
+          )
         ) : (
           <div
             className={
