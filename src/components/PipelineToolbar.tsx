@@ -210,13 +210,15 @@ export function PipelineToolbar({
               {singlePassActive ? "2 · 1-Pass Extract + Gloss" : "2 · Phrase Trigger & Depth"}
             </span>
             <span className="font-mono-tabular text-[10px] text-emerald-700">
-              {config.triggerProvider === "openai-responses"
-                ? "Stateful Responses API"
-                : config.triggerProvider === "gemini-singlepass"
-                  ? "1-Pass SSE Stream"
-                  : config.triggerProvider === "glosstrigger-v2"
-                    ? "$0 Local ONNX"
-                    : "Cloud A/B"}
+              {config.triggerProvider === "openai-decisions"
+                ? "Type 1 · 0 Out Tok"
+                : config.triggerProvider === "openai-responses"
+                  ? "Stateful Responses API"
+                  : config.triggerProvider === "gemini-singlepass"
+                    ? "1-Pass SSE Stream"
+                    : config.triggerProvider === "glosstrigger-v2"
+                      ? "$0 Local ONNX"
+                      : "Cloud A/B"}
             </span>
           </div>
           <div className="flex gap-1.5">
@@ -226,11 +228,12 @@ export function PipelineToolbar({
               onChange={(e) => setTriggerProvider(e.target.value as TriggerProvider)}
               className="w-[45%] rounded-md border border-[#e2dfd8] bg-white px-2 py-1.5 text-xs font-medium text-zinc-800 focus:border-zinc-500 focus:outline-none"
             >
+              <option value="openai-decisions">OpenAI Decisions (Type 1)</option>
               <option value="openai-responses">OpenAI Responses (1-Pass)</option>
               <option value="gemini-singlepass">Gemini (1-Pass)</option>
               <option value="glosstrigger-v2">GlossTrigger-v2</option>
-              <option value="openai">OpenAI (Trigger Only)</option>
-              <option value="gemini">Gemini (Trigger Only)</option>
+              <option value="openai">OpenAI (Chat Trigger)</option>
+              <option value="gemini">Gemini (Chat Trigger)</option>
               <option value="mock">Offline Demo</option>
             </select>
             <select

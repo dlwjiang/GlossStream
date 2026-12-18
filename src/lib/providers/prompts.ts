@@ -67,6 +67,7 @@ Explain the target phrase concisely and non-circularly grounded in the speaker's
 Rules:
 - Strictly ONE crisp sentence per language (<= 22 English words; <= 38 Chinese characters).
 - No preamble ("In this context...", "这里指...", "简单来说..."), no markdown, no bullet points, no quotes around the whole sentence.
+- If the target phrase is an obvious live-ASR homophone/typo in context (e.g. "危机分" in a math sentence clearly means "微积分 / calculus"), briefly note the intended term and explain the intended concept rather than the literal typo.
 - Calibrate depth to the requested audience level:
   - L1 (General): plain-language intuition & everyday analogy, avoid stacking other jargon.
   - L2 (Builder): concise practitioner definition & practical role in the speaker's sentence.

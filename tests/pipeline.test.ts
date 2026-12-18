@@ -20,6 +20,11 @@ import {
   parseOpenAISseLine,
 } from "../src/lib/providers/openai";
 import {
+  buildOpenAIDecisionsBody,
+  parseOpenAIDecisionsResponse,
+  proposeDecisionCandidates,
+} from "../src/lib/providers/openaiDecisions";
+import {
   parseOpenAIRealtimeEvent,
   resolveOpenAIRealtimeTarget,
 } from "../src/lib/providers/openaiRealtime";
@@ -346,6 +351,105 @@ describe("Prompt helpers & cloud JSON trigger parser", () => {
     expect(calc.item?.span.phrase).toBe("危机分");
     expect(tradSample.slice(calc.item!.span.start, calc.item!.span.end)).toBe("危机分");
     expect(calc.item?.canonicalPhrase).toBe("微积分 (Calculus)");
+  });
+
+  it("proposes bilingual EN/ZH candidates, builds valid /v1/decisions bodies, and resolves overlaps cleanly", () => {
+    const sample =
+      "Hey everyone, concept of标准差 and standard deviation, median, mean, and dispersion of Various effects.";
+    const cands = proposeDecisionCandidates(sample);
+    const phrases = cands.map((c) => c.phrase);
+    expect(phrases).toContain("标准差");
+    expect(phrases).toContain("standard deviation");
+    expect(phrases).toContain("median");
+    expect(phrases).toContain("mean");
+    expect(phrases).toContain("dispersion");
+
+    const body = buildOpenAIDecisionsBody({ text: sample, candidates: cands, model: "gpt-6-luna" });
+    expect(body.model).toBe("gpt-6-luna");
+    expect(Array.isArray(body.questions)).toBe(true);
+    const qs = body.questions as Array<{ name: string; type: string; levels?: Array<{ label: string }> }>;
+    expect(qs[0].name).toBe("domain");
+    expect(qs[0].type).toBe("choice");
+    expect(qs[1].type).toBe("score");
+    expect(qs[1].levels?.[0].label).toBe("none");
+
+    // Simulate real /v1/decisions probabilities (including overlapping "standard" + "standard deviation")
+    const answers = [
+      { type: "choice", name: "domain", choice: "science" },
+      ...cands.map((c, idx) => {
+        if (c.phrase === "标准差" || c.phrase === "standard deviation" || c.phrase === "dispersion") {
+          return {
+            type: "score",
+            name: `c_${idx}`,
+            score: 1.64,
+            probabilities: [
+              { value: 0, label: "none", probability: 0.05 },
+              { value: 1, label: "L1", probability: 0.27 },
+              { value: 2, label: "L2", probability: 0.66 },
+              { value: 3, label: "L3", probability: 0.02 },
+            ],
+          };
+        }
+        if (c.phrase === "standard" || c.phrase === "deviation") {
+          // Lower-confidence sub-word overlapping "standard deviation"
+          return {
+            type: "score",
+            name: `c_${idx}`,
+            score: 1.0,
+            probabilities: [
+              { value: 0, label: "none", probability: 0.35 },
+              { value: 1, label: "L1", probability: 0.55 },
+              { value: 2, label: "L2", probability: 0.1 },
+              { value: 3, label: "L3", probability: 0.0 },
+            ],
+          };
+        }
+        if (c.phrase === "median" || c.phrase === "mean") {
+          return {
+            type: "score",
+            name: `c_${idx}`,
+            score: 0.92,
+            probabilities: [
+              { value: 0, label: "none", probability: 0.12 },
+              { value: 1, label: "L1", probability: 0.84 },
+              { value: 2, label: "L2", probability: 0.03 },
+              { value: 3, label: "L3", probability: 0.01 },
+            ],
+          };
+        }
+        return {
+          type: "score",
+          name: `c_${idx}`,
+          score: 0.11,
+          probabilities: [
+            { value: 0, label: "none", probability: 0.9 },
+            { value: 1, label: "L1", probability: 0.09 },
+            { value: 2, label: "L2", probability: 0.01 },
+            { value: 3, label: "L3", probability: 0.0 },
+          ],
+        };
+      }),
+    ];
+
+    const parsed = parseOpenAIDecisionsResponse(
+      { model: "gpt-6-luna", answers, usage: { input_tokens: 920, output_tokens: 0 } },
+      cands,
+    );
+    expect(parsed.domain).toBe("science");
+    expect(parsed.outputTokens).toBe(0);
+    // "standard deviation" must win over partial "standard" / "deviation"; "Various effects" rejected
+    expect(parsed.spans.map((s) => s.phrase)).toEqual([
+      "标准差",
+      "standard deviation",
+      "median",
+      "mean",
+      "dispersion",
+    ]);
+    // Verify L1 terms land in L1 depth zone (<0.48) and L2 terms land in L2 zone (>=0.50)
+    const meanSpan = parsed.spans.find((s) => s.phrase === "mean")!;
+    const sdSpan = parsed.spans.find((s) => s.phrase === "标准差")!;
+    expect(meanSpan.depth).toBeLessThan(0.48);
+    expect(sdSpan.depth).toBeGreaterThan(0.5);
   });
 });
 

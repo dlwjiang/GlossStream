@@ -173,11 +173,13 @@ export function TranscriptPane({
             ? `${
                 latestUtt.triggerProvider === "glosstrigger-v2"
                   ? "local"
-                  : latestUtt.triggerProvider === "openai-responses"
-                    ? "responses 1-pass"
-                    : latestUtt.triggerProvider === "gemini-singlepass"
-                      ? "gemini 1-pass"
-                      : latestUtt.triggerProvider
+                  : latestUtt.triggerProvider === "openai-decisions"
+                    ? "decisions"
+                    : latestUtt.triggerProvider === "openai-responses"
+                      ? "responses 1-pass"
+                      : latestUtt.triggerProvider === "gemini-singlepass"
+                        ? "gemini 1-pass"
+                        : latestUtt.triggerProvider
               } · ${latestUtt.triggerLatencyMs} ms`
             : `${utterances.length} segs`}
         </span>

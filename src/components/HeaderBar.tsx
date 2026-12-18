@@ -51,7 +51,9 @@ export function HeaderBar({ config, keys, modelProgress, onOpenKeys }: HeaderBar
           : modelProgress.status === "error"
             ? "warn"
             : "idle"
-      : config.triggerProvider === "openai" || config.triggerProvider === "openai-responses"
+      : config.triggerProvider === "openai" ||
+          config.triggerProvider === "openai-responses" ||
+          config.triggerProvider === "openai-decisions"
         ? hasOpenAI
           ? "ready"
           : "warn"
@@ -83,8 +85,10 @@ export function HeaderBar({ config, keys, modelProgress, onOpenKeys }: HeaderBar
                 : "..."
             }`
           : "GlossTrigger-v2 · not loaded"
-      : config.triggerProvider === "openai-responses"
-        ? `Responses 1-Pass · ${config.triggerModel}`
+      : config.triggerProvider === "openai-decisions"
+        ? `Decisions · ${config.triggerModel}`
+        : config.triggerProvider === "openai-responses"
+          ? `Responses 1-Pass · ${config.triggerModel}`
         : config.triggerProvider === "gemini-singlepass"
           ? `Gemini 1-Pass · ${config.triggerModel}`
           : `${config.triggerProvider} · ${config.triggerModel}`;

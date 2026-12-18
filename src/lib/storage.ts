@@ -69,7 +69,9 @@ export function migratePipelineConfig(cfg: PipelineConfig): PipelineConfig {
   const mappedTriggerModel =
     triggerProvider === "gemini" || triggerProvider === "gemini-singlepass"
       ? (DEPRECATED_GEMINI_MODEL_MAP[cfg.triggerModel] ?? cfg.triggerModel)
-      : triggerProvider === "openai" || triggerProvider === "openai-responses"
+      : triggerProvider === "openai" ||
+          triggerProvider === "openai-responses" ||
+          triggerProvider === "openai-decisions"
         ? (DEPRECATED_OPENAI_TEXT_MAP[cfg.triggerModel] ?? cfg.triggerModel)
         : cfg.triggerModel;
 

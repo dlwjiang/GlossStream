@@ -4,6 +4,7 @@ export type LangPref = "AUTO" | "ZH" | "EN";
 
 export type AsrProvider = "simulator" | "webspeech" | "openai" | "gemini";
 export type TriggerProvider =
+  | "openai-decisions"
   | "openai-responses"
   | "gemini-singlepass"
   | "glosstrigger-v2"
@@ -143,6 +144,9 @@ export const ASR_MODELS: Record<AsrProvider, { value: string; label: string }[]>
 };
 
 export const TRIGGER_MODELS: Record<TriggerProvider, { value: string; label: string }[]> = {
+  "openai-decisions": [
+    { value: "gpt-6-luna", label: "gpt-6-luna (Decisions API · 0 out tok)" },
+  ],
   "openai-responses": [
     { value: "gpt-5.4-nano", label: "gpt-5.4-nano (1-Pass Responses · Best)" },
     { value: "gpt-6-luna", label: "gpt-6-luna (1-Pass Responses · Fastest)" },
@@ -184,6 +188,34 @@ export const GLOSSER_MODELS: Record<GlosserProvider, { value: string; label: str
 
 export const COMBO_PRESETS: ComboPreset[] = [
   {
+    id: "openai-decisions-luna",
+    name: "Decisions + Luna (3-Stage)",
+    tagline:
+      "gpt-live-transcribe WS + OpenAI /v1/decisions (gpt-6-luna, 0 output tokens) + gpt-6-luna bilingual SSE glosser",
+    config: {
+      asrProvider: "openai",
+      asrModel: "gpt-live-transcribe",
+      triggerProvider: "openai-decisions",
+      triggerModel: "gpt-6-luna",
+      glosserProvider: "openai",
+      glosserModel: "gpt-6-luna",
+    },
+  },
+  {
+    id: "openai-decisions-gemini",
+    name: "Decisions + Gemini (3-Stage)",
+    tagline:
+      "gpt-live-transcribe WS + OpenAI /v1/decisions (gpt-6-luna, 0 output tokens) + Gemini 3.5 Flash-Lite bilingual SSE glosser",
+    config: {
+      asrProvider: "openai",
+      asrModel: "gpt-live-transcribe",
+      triggerProvider: "openai-decisions",
+      triggerModel: "gpt-6-luna",
+      glosserProvider: "gemini",
+      glosserModel: "gemini-3.5-flash-lite",
+    },
+  },
+  {
     id: "openai-responses-realtime",
     name: "OpenAI Responses (1-Pass)",
     tagline:
@@ -195,20 +227,6 @@ export const COMBO_PRESETS: ComboPreset[] = [
       triggerModel: "gpt-5.4-nano",
       glosserProvider: "openai",
       glosserModel: "gpt-5.4-nano",
-    },
-  },
-  {
-    id: "openai-luna-responses",
-    name: "OpenAI Luna (1-Pass)",
-    tagline:
-      "gpt-live-transcribe WS + stateful OpenAI /v1/responses (gpt-6-luna) ultra-low-cost single-pass streaming",
-    config: {
-      asrProvider: "openai",
-      asrModel: "gpt-live-transcribe",
-      triggerProvider: "openai-responses",
-      triggerModel: "gpt-6-luna",
-      glosserProvider: "openai",
-      glosserModel: "gpt-6-luna",
     },
   },
   {
@@ -236,19 +254,6 @@ export const COMBO_PRESETS: ComboPreset[] = [
       triggerModel: "glosstrigger-v2-int8",
       glosserProvider: "openai",
       glosserModel: "gpt-6-luna",
-    },
-  },
-  {
-    id: "openai-live-gemini",
-    name: "Local ONNX + Gemini",
-    tagline: "gpt-live-transcribe WebSocket + Local GlossTrigger-v2 ($0) + Gemini 3.5 Flash-Lite SSE",
-    config: {
-      asrProvider: "openai",
-      asrModel: "gpt-live-transcribe",
-      triggerProvider: "glosstrigger-v2",
-      triggerModel: "glosstrigger-v2-int8",
-      glosserProvider: "gemini",
-      glosserModel: "gemini-3.5-flash-lite",
     },
   },
   {

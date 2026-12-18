@@ -25,6 +25,7 @@ import {
   streamSinglePassOpenAIResponses,
   transcribeOpenAI,
 } from "./lib/providers/openai";
+import { extractTermsOpenAIDecisions } from "./lib/providers/openaiDecisions";
 import type { SinglePassGlossItem } from "./lib/providers/prompts";
 import { OpenAIRealtimeTranscriber } from "./lib/providers/openaiRealtime";
 import { LiveTalkSimulator, SIMULATED_TALKS } from "./lib/providers/simulator";
@@ -152,9 +153,13 @@ export function App() {
         // If user is still on initial Zero-Key Demo mock glosser, auto-upgrade to best live preset
         setConfig((prev) => {
           if (prev.glosserProvider !== "mock") return prev;
-          const oaiResponses = COMBO_PRESETS.find((p) => p.id === "openai-responses-realtime")?.config;
-          const gemSinglePass = COMBO_PRESETS.find((p) => p.id === "gemini-singlepass-realtime")?.config;
-          if (oai && oaiResponses) return { ...oaiResponses };
+          const oaiDecisionsLuna = COMBO_PRESETS.find(
+            (p) => p.id === "openai-decisions-luna",
+          )?.config;
+          const gemSinglePass = COMBO_PRESETS.find(
+            (p) => p.id === "gemini-singlepass-realtime",
+          )?.config;
+          if (oai && oaiDecisionsLuna) return { ...oaiDecisionsLuna };
           if (gem && gemSinglePass) return { ...gemSinglePass };
           return prev;
         });
@@ -243,6 +248,15 @@ export function App() {
       const ac = new AbortController();
       activeAbortRef.current.add(ac);
       try {
+        if (cfg.triggerProvider === "openai-decisions") {
+          return await extractTermsOpenAIDecisions({
+            text,
+            model: cfg.triggerModel,
+            apiKey: k.openaiApiKey,
+            baseUrl: k.openaiBaseUrl,
+            signal: ac.signal,
+          });
+        }
         if (cfg.triggerProvider === "openai") {
           return await extractTermsOpenAI({
             text,
