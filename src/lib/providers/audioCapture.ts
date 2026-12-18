@@ -35,22 +35,66 @@ export function encodePcm16Wav(samples: Float32Array, sampleRate = 16000): Blob 
   return new Blob([buffer], { type: "audio/wav" });
 }
 
+/**
+ * Fractional area-weighted boxcar resampler (anti-aliased, zero sample-count jitter
+ * at non-integer ratios like 44.1 kHz -> 24 kHz or 44.1 kHz -> 16 kHz).
+ */
 export function downsampleToRate(
   input: Float32Array,
   inputRate: number,
   targetRate: number,
 ): Float32Array {
-  if (inputRate === targetRate) return input;
+  if (inputRate === targetRate || input.length === 0) return input;
   const ratio = inputRate / targetRate;
-  const outLen = Math.max(1, Math.round(input.length / ratio));
+  const outLen = Math.max(1, Math.floor(input.length / ratio));
   const out = new Float32Array(outLen);
+
+  if (ratio <= 1) {
+    // Linear interpolation for upsampling
+    for (let i = 0; i < outLen; i++) {
+      const pos = i * ratio;
+      const idx = Math.floor(pos);
+      const frac = pos - idx;
+      const a = input[Math.min(idx, input.length - 1)];
+      const b = input[Math.min(idx + 1, input.length - 1)];
+      out[i] = a + (b - a) * frac;
+    }
+    return out;
+  }
+
   for (let i = 0; i < outLen; i++) {
-    const start = Math.floor(i * ratio);
-    const end = Math.min(input.length, Math.floor((i + 1) * ratio));
-    let sum = 0;
-    const count = Math.max(1, end - start);
-    for (let j = start; j < end; j++) sum += input[j];
-    out[i] = sum / count;
+    const startF = i * ratio;
+    const endF = Math.min(input.length, (i + 1) * ratio);
+    const firstIdx = Math.floor(startF);
+    const lastIdx = Math.min(input.length - 1, Math.floor(endF));
+
+    if (firstIdx === lastIdx) {
+      out[i] = input[firstIdx];
+      continue;
+    }
+
+    let acc = 0;
+    let weightSum = 0;
+
+    // Leading partial sample
+    const leadWeight = firstIdx + 1 - startF;
+    acc += input[firstIdx] * leadWeight;
+    weightSum += leadWeight;
+
+    // Full interior samples
+    for (let j = firstIdx + 1; j < lastIdx; j++) {
+      acc += input[j];
+      weightSum += 1;
+    }
+
+    // Trailing partial sample
+    const trailWeight = endF - lastIdx;
+    if (trailWeight > 0) {
+      acc += input[lastIdx] * trailWeight;
+      weightSum += trailWeight;
+    }
+
+    out[i] = weightSum > 0 ? acc / weightSum : input[firstIdx];
   }
   return out;
 }
@@ -94,9 +138,9 @@ export class VadMicChunker {
     pauseMs?: number;
   }): Promise<void> {
     this.stop();
-    const minSamples = (options.minChunkSec ?? 0.7) * 16000;
-    const maxSamples = (options.maxChunkSec ?? 2.2) * 16000;
-    const pauseLimit = options.pauseMs ?? 380;
+    const minSamples = (options.minChunkSec ?? 1.2) * 16000;
+    const maxSamples = (options.maxChunkSec ?? 8.0) * 16000;
+    const pauseLimit = options.pauseMs ?? 680;
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -171,8 +215,11 @@ export class VadMicChunker {
         }
       };
 
+      const zeroGain = ctx.createGain();
+      zeroGain.gain.value = 0;
       source.connect(processor);
-      processor.connect(ctx.destination);
+      processor.connect(zeroGain);
+      zeroGain.connect(ctx.destination);
     } catch (err) {
       options.onError(err instanceof Error ? err.message : "Microphone permission denied.");
       this.stop();

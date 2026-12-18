@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { ArrowDown, ArrowRight } from "lucide-react";
+import { ArrowDown, ArrowRight, ChevronDown, ChevronUp, Keyboard } from "lucide-react";
 import { getGlossColor } from "../lib/glossColors";
 import { filterSpansForThreshold } from "../lib/glosstrigger";
 import {
@@ -18,6 +18,7 @@ interface TranscriptPaneProps {
   phraseColorMap: Map<string, number>;
   activePhraseKey: string | null;
   metaPrompt: MetaPromptConfig;
+  isMicActive: boolean;
   onSelectPhrase: (phraseKey: string) => void;
   onHoverPhrase: (phraseKey: string | null) => void;
   onSubmitText: (text: string) => void;
@@ -95,16 +96,16 @@ function renderHighlightedText(
         onClick={() => onSelectPhrase(key)}
         onMouseEnter={() => onHoverPhrase(key)}
         onMouseLeave={() => onHoverPhrase(null)}
-        title={`#${seqNum} ${sp.phrase} · conf ${Math.round(sp.conf * 100)}%`}
+        title={`#${seqNum} ${sp.phrase}`}
         style={{
           backgroundColor: isActive ? color.bgFocus : color.bg,
-          borderBottom: `1.5px solid ${isActive ? color.ring : color.border}`,
-          boxShadow: isActive ? `0 0 0 1.5px ${color.ring}` : undefined,
+          borderBottom: `2px solid ${isActive ? color.ring : color.border}`,
+          boxShadow: isActive ? `0 0 0 2px ${color.ring}` : undefined,
         }}
-        className="mx-[1px] inline-flex items-baseline gap-1 rounded-[4px] px-1.5 py-[1px] text-left font-medium text-zinc-950 transition hover:brightness-95"
+        className="mx-[1.5px] inline-flex items-baseline gap-1.5 rounded-[5px] px-2 py-[1px] text-left font-semibold text-zinc-950 transition hover:brightness-95"
       >
         <span
-          className="font-mono-tabular text-[10px] font-semibold leading-none select-none"
+          className="font-mono-tabular text-xs font-bold leading-none select-none"
           style={{ color: color.dot }}
         >
           {seqNum}
@@ -128,13 +129,22 @@ export function TranscriptPane({
   phraseColorMap,
   activePhraseKey,
   metaPrompt,
+  isMicActive,
   onSelectPhrase,
   onHoverPhrase,
   onSubmitText,
 }: TranscriptPaneProps) {
   const [draft, setDraft] = useState("");
   const [isAutoScrollLocked, setIsAutoScrollLocked] = useState(true);
+  const [inputDockOpen, setInputDockOpen] = useState(true);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  // Auto-collapse manual test input while live mic is active so stage captions fill 100% height
+  useEffect(() => {
+    if (isMicActive) {
+      setInputDockOpen(false);
+    }
+  }, [isMicActive]);
 
   const activePreset = getMetaPromptPreset(metaPrompt.modeId);
   const latestUtt = utterances.length > 0 ? utterances[utterances.length - 1] : null;
@@ -212,21 +222,21 @@ export function TranscriptPane({
   return (
     <section className="relative flex h-full min-h-0 flex-col bg-white lg:border-r lg:border-[#e7e5e0]">
       {/* Slim Pane Header */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#f0eee9] px-4 py-2">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#e5e2da] bg-[#faf9f6] px-5 py-2.5">
         <div className="flex items-center gap-2">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+          <span className="text-xs font-bold uppercase tracking-wider text-zinc-700">
             Live Transcript
           </span>
           {latestSubstantiveUtt && (
-            <span className="inline-flex items-center gap-1 font-mono-tabular text-[10px] text-zinc-400">
+            <span className="inline-flex items-center gap-1.5 font-mono-tabular text-[11px] font-medium text-zinc-500">
               <span
-                className={`inline-block h-1.5 w-1.5 rounded-full ${DOMAIN_DOT[latestSubstantiveUtt.domain]}`}
+                className={`inline-block h-2 w-2 rounded-full ${DOMAIN_DOT[latestSubstantiveUtt.domain]}`}
               />
               <span className="uppercase">{latestSubstantiveUtt.domain}</span>
             </span>
           )}
         </div>
-        <span className="font-mono-tabular text-[10px] text-zinc-400">
+        <span className="font-mono-tabular text-[11px] text-zinc-500">
           {latestSubstantiveUtt?.triggerLatencyMs !== undefined
             ? `${
                 latestSubstantiveUtt.triggerProvider === "glosstrigger-v2"
@@ -243,27 +253,27 @@ export function TranscriptPane({
         </span>
       </div>
 
-      {/* Continuous Paragraph Transcript — pure zero-reflow typography; FX ride on ProjectorFxOverlay */}
+      {/* Continuous Paragraph Transcript — audience-scale caption type; FX ride on ProjectorFxOverlay */}
       <div
         ref={scrollRef}
         data-transcript-stage="true"
         onScroll={handleScroll}
-        className="editorial-scroll relative flex-1 min-h-0 overflow-y-auto px-4 py-4 pb-8 space-y-3.5"
+        className="editorial-scroll relative flex-1 min-h-0 overflow-y-auto px-5 py-5 pb-10 space-y-4"
       >
         {utterances.length === 0 ? (
           <div className="flex h-full min-h-[240px] flex-col items-center justify-center text-center px-4">
-            <p className="text-sm font-medium text-zinc-700">
-              Press <span className="font-semibold text-zinc-950">Start Mic</span> or test a sample below.
+            <p className="text-lg font-semibold text-zinc-800">
+              Press <span className="font-bold text-zinc-950">Start Mic</span> or test a sample below.
             </p>
-            <p className="mt-1.5 max-w-xs text-xs leading-relaxed text-zinc-400">
-              Spoken EN/ZH code-switching flows here continuously with color- and number-matched phrase highlights.
+            <p className="mt-2 max-w-sm text-sm leading-relaxed text-zinc-500">
+              Spoken EN/ZH speech flows continuously here with color- and number-matched phrase highlights.
             </p>
           </div>
         ) : (
           paragraphs.map((group, pIdx) => (
             <p
               key={group[0].id ?? pIdx}
-              className="text-[14px] leading-[1.9] text-zinc-700 break-words"
+              className="text-[17px] xl:text-[19px] leading-[1.82] text-zinc-900 break-words"
             >
               {group.map((utt, uIdx) => {
                 const visibleSpans = filterSpansForThreshold(utt.spans, threshold, knownKeys);
@@ -287,7 +297,7 @@ export function TranscriptPane({
                       {utt.isPartial && (
                         <span
                           data-utt-partial-tail={utt.id}
-                          className="ml-0.5 inline-block h-3.5 w-0.5 align-middle bg-zinc-400 animate-pulse"
+                          className="ml-0.5 inline-block h-4 w-0.5 align-middle bg-zinc-400 animate-pulse"
                         />
                       )}
                     </span>
@@ -304,45 +314,67 @@ export function TranscriptPane({
         <button
           type="button"
           onClick={jumpToLive}
-          className="absolute bottom-[92px] right-4 z-10 inline-flex items-center gap-1 rounded-full bg-zinc-900/90 px-3 py-1 text-[11px] font-medium text-white shadow-md backdrop-blur-xs transition hover:bg-zinc-900"
+          className={`absolute right-4 z-10 inline-flex items-center gap-1 rounded-full bg-zinc-900/90 px-3 py-1.5 text-xs font-medium text-white shadow-md backdrop-blur-xs transition hover:bg-zinc-900 ${
+            inputDockOpen ? "bottom-[100px]" : "bottom-[46px]"
+          }`}
         >
-          <ArrowDown className="h-3 w-3" />
+          <ArrowDown className="h-3.5 w-3.5" />
           <span>Jump to live</span>
         </button>
       )}
 
-      {/* Slim Docked Input + Mode-Aware Quick Tests */}
-      <div className="shrink-0 border-t border-[#f0eee9] bg-[#fcfbf9] px-3 py-2.5">
-        <form onSubmit={handleSubmit} className="flex gap-1.5">
-          <input
-            type="text"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder="Type or paste an EN / 中文 sentence..."
-            className="min-w-0 flex-1 rounded-md border border-[#e2dfd8] bg-white px-2.5 py-1.5 text-xs text-zinc-800 placeholder:text-zinc-400 focus:border-zinc-500 focus:outline-none"
-          />
-          <button
-            type="submit"
-            disabled={!draft.trim()}
-            aria-label="Analyze sentence"
-            className="inline-flex shrink-0 items-center justify-center rounded-md bg-zinc-900 px-2.5 py-1.5 text-white transition hover:bg-zinc-800 disabled:opacity-35"
-          >
-            <ArrowRight className="h-3.5 w-3.5" />
-          </button>
-        </form>
+      {/* Collapsible Manual Input + Quick Tests (auto-collapses during live mic for full-stage captions) */}
+      <div className="shrink-0 border-t border-[#e7e4dc] bg-[#faf9f6]">
+        <button
+          type="button"
+          onClick={() => setInputDockOpen((v) => !v)}
+          className="flex w-full items-center justify-between px-4 py-1.5 text-[11px] font-medium text-zinc-500 transition hover:bg-[#f2f0ea] hover:text-zinc-800"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <Keyboard className="h-3.5 w-3.5" />
+            <span>Type / Test Samples</span>
+          </span>
+          {inputDockOpen ? (
+            <ChevronDown className="h-3.5 w-3.5" />
+          ) : (
+            <ChevronUp className="h-3.5 w-3.5" />
+          )}
+        </button>
 
-        <div className="mt-2 flex flex-wrap gap-1">
-          {quickPills.map((item) => (
-            <button
-              key={item.label}
-              type="button"
-              onClick={() => onSubmitText(item.text)}
-              className="rounded-full border border-[#e7e5e0] bg-white px-2 py-0.5 text-[10px] font-medium text-zinc-600 transition hover:border-zinc-400 hover:bg-zinc-100 hover:text-zinc-900"
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
+        {inputDockOpen && (
+          <div className="border-t border-[#efede7] px-3.5 py-2.5">
+            <form onSubmit={handleSubmit} className="flex gap-1.5">
+              <input
+                type="text"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                placeholder="Type or paste an EN / 中文 sentence..."
+                className="min-w-0 flex-1 rounded-md border border-[#dcd8ce] bg-white px-2.5 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-500 focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={!draft.trim()}
+                aria-label="Analyze sentence"
+                className="inline-flex shrink-0 items-center justify-center rounded-md bg-zinc-900 px-2.5 py-1.5 text-white transition hover:bg-zinc-800 disabled:opacity-35"
+              >
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </form>
+
+            <div className="mt-2 flex flex-wrap gap-1">
+              {quickPills.map((item) => (
+                <button
+                  key={item.label}
+                  type="button"
+                  onClick={() => onSubmitText(item.text)}
+                  className="rounded-full border border-[#e2dfd8] bg-white px-2.5 py-0.5 text-[11px] font-medium text-zinc-600 transition hover:border-zinc-400 hover:bg-zinc-100 hover:text-zinc-950"
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </section>
   );

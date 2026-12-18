@@ -15,7 +15,6 @@ import {
   isSinglePassTrigger,
   sensitivityFromThreshold,
   type ApiKeys,
-  type LangPref,
   type MetaPromptConfig,
   type ModelLoadProgress,
   type PipelineConfig,
@@ -32,8 +31,6 @@ interface HeaderBarProps {
   onTogglePipeline: () => void;
   threshold: number;
   onThresholdChange: (next: number) => void;
-  lang: LangPref;
-  onLangChange: (next: LangPref) => void;
   isMicActive: boolean;
   micLevel: number;
   onToggleMic: () => void;
@@ -66,8 +63,6 @@ export function HeaderBar({
   onTogglePipeline,
   threshold,
   onThresholdChange,
-  lang,
-  onLangChange,
   isMicActive,
   micLevel,
   onToggleMic,
@@ -204,7 +199,7 @@ export function HeaderBar({
           </button>
         </div>
 
-        {/* Center: Catch Sensitivity (Broad / Balanced / Deep) + Output Language */}
+        {/* Center: Catch Sensitivity (Broad / Balanced / Deep) */}
         <div className="flex items-center gap-2.5">
           <div
             className="hidden items-center gap-1.5 md:flex"
@@ -220,7 +215,7 @@ export function HeaderBar({
                   type="button"
                   title={preset.description}
                   onClick={() => onThresholdChange(preset.threshold)}
-                  className={`rounded-md px-2 py-0.5 font-medium transition ${
+                  className={`rounded-md px-2.5 py-0.5 font-medium transition ${
                     activeSensitivity === preset.id
                       ? "bg-white text-zinc-900 shadow-xs"
                       : "text-zinc-500 hover:text-zinc-800"
@@ -230,23 +225,6 @@ export function HeaderBar({
                 </button>
               ))}
             </div>
-          </div>
-
-          <div className="inline-flex rounded-lg border border-[#e2dfd8] bg-[#faf9f6] p-0.5 text-[11px]">
-            {(["AUTO", "ZH", "EN"] as const).map((opt) => (
-              <button
-                key={opt}
-                type="button"
-                onClick={() => onLangChange(opt)}
-                className={`rounded-md px-2 py-0.5 font-medium transition ${
-                  lang === opt
-                    ? "bg-white text-zinc-900 shadow-xs"
-                    : "text-zinc-500 hover:text-zinc-800"
-                }`}
-              >
-                {opt === "AUTO" ? "EN/中文" : opt === "ZH" ? "中文" : "EN"}
-              </button>
-            ))}
           </div>
         </div>
 

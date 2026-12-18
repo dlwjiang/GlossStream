@@ -429,8 +429,8 @@ export function ProjectorFxOverlay({
                     } as CSSProperties
                   }
                 >
-                  <PixelScanner size={20} />
-                  <span className="rounded-full bg-indigo-600/90 px-1.5 py-[1px] font-mono-tabular text-[9px] font-semibold tracking-tight text-white shadow-xs">
+                  <PixelScanner size={24} />
+                  <span className="rounded-full bg-indigo-600/90 px-2 py-[1px] font-mono-tabular text-[10px] font-semibold tracking-tight text-white shadow-xs">
                     scanning
                   </span>
                 </div>
@@ -444,7 +444,7 @@ export function ProjectorFxOverlay({
                 className="absolute"
                 style={{ left: `${pt.x}px`, top: `${pt.y}px` }}
               >
-                <PixelListener size={19} />
+                <PixelListener size={22} />
               </div>
             ))}
 
@@ -461,8 +461,8 @@ export function ProjectorFxOverlay({
                 }}
               >
                 <div className="projector-catch-halo h-full w-full rounded-md border-2 border-amber-400/85 bg-amber-300/20" />
-                <div className="absolute -top-5 left-1/2">
-                  <PixelSurprise size={17} />
+                <div className="absolute -top-6 left-1/2">
+                  <PixelSurprise size={20} />
                 </div>
               </div>
             ))}
@@ -482,13 +482,13 @@ export function ProjectorFxOverlay({
         >
           {/* Pixel Scribe owl perched on active card rim + translucent projector scribble stroke */}
           {snap.scribes.map((sc) => {
-            const topPos = Math.max(2, sc.cardRect.top - 11);
-            const rightPos = Math.max(8, sc.cardRect.left + sc.cardRect.width - 102);
+            const topPos = Math.max(2, sc.cardRect.top - 13);
+            const rightPos = Math.max(8, sc.cardRect.left + sc.cardRect.width - 122);
             return (
               <div key={`scr_${sc.glossId}`}>
-                {/* Subtle translucent acetate rim highlight along top edge of card */}
+                {/* Subtle translucent acetate rim highlight along card perimeter */}
                 <div
-                  className="absolute rounded-xl border border-emerald-400/55 bg-emerald-300/[0.04]"
+                  className="absolute rounded-2xl border-2 border-emerald-400/55 bg-emerald-300/[0.04]"
                   style={{
                     left: `${sc.cardRect.left}px`,
                     top: `${sc.cardRect.top}px`,
@@ -498,15 +498,15 @@ export function ProjectorFxOverlay({
                 />
                 {/* Perched Pixel Scribe + animated projector scribble squiggle */}
                 <div
-                  className="absolute flex items-center gap-1"
+                  className="absolute flex items-center gap-1.5"
                   style={{
                     left: `${rightPos}px`,
                     top: `${topPos}px`,
                   }}
                 >
                   <svg
-                    width="34"
-                    height="12"
+                    width="38"
+                    height="14"
                     viewBox="0 0 34 12"
                     fill="none"
                     className="overflow-visible"
@@ -514,14 +514,14 @@ export function ProjectorFxOverlay({
                     <path
                       d="M2 8 C 7 2, 12 10, 17 5 C 22 1, 27 9, 32 4"
                       stroke="#10b981"
-                      strokeWidth="1.75"
+                      strokeWidth="2"
                       strokeLinecap="round"
                       className="projector-scribble-path"
                     />
                   </svg>
-                  <div className="inline-flex items-center gap-1 rounded-full border border-emerald-300/80 bg-white/95 px-1.5 py-[1px] shadow-xs backdrop-blur-[1px]">
-                    <PixelScribe size={17} isWriting />
-                    <span className="font-mono-tabular text-[9px] font-semibold text-emerald-700">
+                  <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300/80 bg-white/95 px-2 py-0.5 shadow-xs backdrop-blur-[1px]">
+                    <PixelScribe size={20} isWriting />
+                    <span className="font-mono-tabular text-[10px] font-bold text-emerald-700">
                       {sc.isStreaming ? "writing" : "noted"}
                     </span>
                   </div>
@@ -537,7 +537,7 @@ export function ProjectorFxOverlay({
               className="absolute"
               style={{ left: `${pt.x}px`, top: `${pt.y}px` }}
             >
-              <PixelSpark size={16} />
+              <PixelSpark size={18} />
             </div>
           ))}
         </div>
@@ -570,18 +570,18 @@ export function ProjectorFxOverlay({
                 style={{
                   backgroundColor: color.bgFocus,
                   borderColor: color.ring,
-                  boxShadow: `0 6px 18px rgba(0,0,0,0.12), 0 0 0 1.5px ${color.ring}`,
+                  boxShadow: `0 8px 22px rgba(0,0,0,0.14), 0 0 0 2px ${color.ring}`,
                 }}
-                className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold text-zinc-950 whitespace-nowrap"
+                className="inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm font-bold text-zinc-950 whitespace-nowrap"
               >
                 <span
-                  className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-white/85 px-1 font-mono-tabular text-[9px] font-bold"
+                  className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-white/90 px-1 font-mono-tabular text-[11px] font-bold"
                   style={{ color: color.dot }}
                 >
                   {seqNum}
                 </span>
                 <span>{fl.event.phrase}</span>
-                <PixelSpark size={12} />
+                <PixelSpark size={14} />
               </div>
             </div>
           </div>

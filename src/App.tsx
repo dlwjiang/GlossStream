@@ -122,7 +122,6 @@ export function App() {
   const configRef = useRef(config);
   const keysRef = useRef(effectiveKeys);
   const thresholdRef = useRef(threshold);
-  const langRef = useRef(lang);
   const liveFxRef = useRef(liveFx);
   const metaPromptRef = useRef(metaPrompt);
   const knownSetRef = useRef<Set<string>>(new Set(knownTerms));
@@ -203,7 +202,6 @@ export function App() {
 
   useEffect(() => {
     thresholdRef.current = threshold;
-    langRef.current = lang;
     liveFxRef.current = liveFx;
     savePrefs({ threshold, lang, liveFx });
   }, [threshold, lang, liveFx]);
@@ -428,7 +426,9 @@ export function App() {
       const cfg = configRef.current;
       const k = keysRef.current;
       const level = levelFromThreshold(thresholdRef.current);
-      const currentLang = langRef.current;
+      // Always request bilingual (EN + ZH) from Stage 3 so the Gloss Board's Both / EN / 中文 toggle
+      // switches existing and incoming cards instantaneously (<1ms) without re-fetching.
+      const currentLang: LangPref = "AUTO";
       const entryId = `gl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 
       const initialEntry: GlossEntry = {
@@ -581,7 +581,8 @@ export function App() {
           if (!isSinglePassTrigger(cfg.triggerProvider)) return;
           const k = keysRef.current;
           const level = levelFromThreshold(thresholdRef.current);
-          const currentLang = langRef.current;
+          // Always request bilingual (EN + ZH) so Both / EN / 中文 switches every card live (<1ms)
+          const currentLang: LangPref = "AUTO";
           const ac = new AbortController();
           activeAbortRef.current.add(ac);
 
@@ -1110,11 +1111,6 @@ export function App() {
     setBannerError(null);
   }, []);
 
-  const handleMarkKnown = useCallback((phrase: string) => {
-    const key = normalizePhraseKey(phrase);
-    setKnownTerms((prev) => (prev.includes(key) ? prev : [...prev, key]));
-  }, []);
-
   const handleRestoreKnown = useCallback((termKey: string) => {
     setKnownTerms((prev) => prev.filter((k) => k !== termKey));
   }, []);
@@ -1208,8 +1204,6 @@ export function App() {
         }}
         threshold={threshold}
         onThresholdChange={handleThresholdChange}
-        lang={lang}
-        onLangChange={setLang}
         isMicActive={isMicActive}
         micLevel={micLevel}
         onToggleMic={() => void handleToggleMic()}
@@ -1298,6 +1292,7 @@ export function App() {
             phraseColorMap={phraseColorMap}
             activePhraseKey={activePhraseKey}
             metaPrompt={metaPrompt}
+            isMicActive={isMicActive}
             onSelectPhrase={setFocusedPhraseKey}
             onHoverPhrase={setHoveredPhraseKey}
             onSubmitText={(txt) => void processUtterance(`txt_${Date.now()}`, txt, false)}
@@ -1312,7 +1307,8 @@ export function App() {
             focusedPhraseKey={focusedPhraseKey}
             activePhraseKey={activePhraseKey}
             metaPrompt={metaPrompt}
-            onMarkKnown={handleMarkKnown}
+            displayLang={lang}
+            onDisplayLangChange={setLang}
             onSelectPhrase={setFocusedPhraseKey}
             onHoverPhrase={setHoveredPhraseKey}
           />

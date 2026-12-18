@@ -24,7 +24,10 @@ import {
   parseOpenAIDecisionsResponse,
   proposeDecisionCandidates,
 } from "../src/lib/providers/openaiDecisions";
+import { downsampleToRate } from "../src/lib/providers/audioCapture";
 import {
+  createRealtimeVadState,
+  evaluateRealtimeVadStep,
   parseOpenAIRealtimeEvent,
   resolveOpenAIRealtimeTarget,
 } from "../src/lib/providers/openaiRealtime";
@@ -157,6 +160,82 @@ describe("OpenAI & Gemini SSE parsers", () => {
       url: "wss://api.openai.com/v1/realtime?intent=transcription",
       protocols: ["realtime", "openai-insecure-api-key.sk-test"],
     });
+  });
+
+  it("holds continuous speech across quiet syllables and commits only on real pauses (adaptive VAD + fractional resampler)", () => {
+    // 44.1kHz -> 24kHz constant signal preserves amplitude without sample-count jitter
+    const dc44k = new Float32Array(441).fill(0.5);
+    const down24k = downsampleToRate(dc44k, 44100, 24000);
+    expect(down24k.length).toBe(240);
+    for (let i = 0; i < down24k.length; i++) {
+      expect(down24k[i]).toBeCloseTo(0.5, 5);
+    }
+
+    let state = createRealtimeVadState();
+    const frameMs = 40;
+    const frameSamples = 960; // 40ms @ 24kHz
+
+    // Idle room hum buffers pre-roll and adapts noise floor
+    for (let i = 0; i < 5; i++) {
+      const r = evaluateRealtimeVadStep({ state, rms: 0.004, frameMs, frameSamples });
+      expect(r.action).toBe("buffer_preroll");
+      state = r.next;
+    }
+
+    // Speech onset triggers start_speech
+    const onset = evaluateRealtimeVadStep({ state, rms: 0.03, frameMs, frameSamples });
+    expect(onset.action).toBe("start_speech");
+    state = onset.next;
+
+    // 5 seconds of speech including soft consonant dips (0.008) & brief 400ms hesitation MUST NOT chop mid-sentence
+    for (let i = 0; i < 115; i++) {
+      const rms = i % 15 === 0 ? 0.008 : 0.025;
+      const r = evaluateRealtimeVadStep({ state, rms, frameMs, frameSamples });
+      expect(r.action).toBe("append");
+      state = r.next;
+    }
+    // 400ms (10 frames) brief mid-clause pause does NOT commit prematurely
+    for (let i = 0; i < 10; i++) {
+      const r = evaluateRealtimeVadStep({ state, rms: 0.002, frameMs, frameSamples });
+      expect(r.action).toBe("append");
+      state = r.next;
+    }
+
+    // Continuing silence past 760ms commits cleanly on the real sentence pause
+    let committed = false;
+    for (let i = 0; i < 12; i++) {
+      const r = evaluateRealtimeVadStep({ state, rms: 0.002, frameMs, frameSamples });
+      state = r.next;
+      if (r.action === "append_and_commit") {
+        committed = true;
+        break;
+      }
+    }
+    expect(committed).toBe(true);
+    expect(state.hasSpeech).toBe(false);
+
+    // When live delta already ends with sentence punctuation, 360ms pause commits cleanly
+    state = createRealtimeVadState();
+    state = evaluateRealtimeVadStep({ state, rms: 0.03, frameMs, frameSamples }).next;
+    for (let i = 0; i < 26; i++) {
+      state = evaluateRealtimeVadStep({ state, rms: 0.025, frameMs, frameSamples }).next;
+    }
+    let punctCommitted = false;
+    for (let i = 0; i < 10; i++) {
+      const r = evaluateRealtimeVadStep({
+        state,
+        rms: 0.002,
+        frameMs,
+        frameSamples,
+        latestDeltaText: "Make more paperclips.",
+      });
+      state = r.next;
+      if (r.action === "append_and_commit") {
+        punctCommitted = true;
+        break;
+      }
+    }
+    expect(punctCommitted).toBe(true);
   });
 });
 

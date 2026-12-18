@@ -79,11 +79,118 @@ export function resolveOpenAIRealtimeTarget(params: {
 }
 
 /**
+ * Adaptive hysteresis VAD state machine for `gpt-live-transcribe` (`turn_detection: null`).
+ *
+ * Key properties to prevent mid-word boundary hallucinations ("order to" -> "World War II",
+ * "how" -> "好。", random mid-sentence Capitalization):
+ *  - Tracks ambient room/projector noise floor and uses dual start/hold thresholds (hysteresis).
+ *  - Retains ~360ms of pre-roll audio so initial consonants ("in", "how") are never clipped.
+ *  - Commits ONLY on genuine clause/sentence pauses (>= 760ms silence, >= 1.1s audio) or
+ *    punctuated pauses (>= 360ms silence), never shearing a word at 4.8s on a single quiet frame.
+ */
+export interface RealtimeVadState {
+  noiseFloor: number;
+  hasSpeech: boolean;
+  silenceMs: number;
+  speechMs: number;
+  appendedSamples: number;
+}
+
+export function createRealtimeVadState(): RealtimeVadState {
+  return {
+    noiseFloor: 0.005,
+    hasSpeech: false,
+    silenceMs: 0,
+    speechMs: 0,
+    appendedSamples: 0,
+  };
+}
+
+export function evaluateRealtimeVadStep(params: {
+  state: RealtimeVadState;
+  rms: number;
+  frameMs: number;
+  frameSamples: number;
+  latestDeltaText?: string;
+}): {
+  action: "buffer_preroll" | "start_speech" | "append" | "append_and_commit";
+  next: RealtimeVadState;
+} {
+  const { state, rms, frameMs, frameSamples, latestDeltaText = "" } = params;
+  const startThreshold = Math.max(0.011, state.noiseFloor * 2.5);
+  const holdThreshold = Math.max(0.0055, state.noiseFloor * 1.45);
+  const endsWithSentencePunct = /[.?!。？！]\s*$/.test(latestDeltaText);
+
+  if (!state.hasSpeech) {
+    if (rms >= startThreshold) {
+      return {
+        action: "start_speech",
+        next: {
+          noiseFloor: state.noiseFloor,
+          hasSpeech: true,
+          silenceMs: 0,
+          speechMs: frameMs,
+          appendedSamples: frameSamples,
+        },
+      };
+    }
+    // Slowly adapt ambient noise floor while idle (clamped to sane mic bounds)
+    const nextFloor = Math.min(0.02, Math.max(0.002, state.noiseFloor * 0.96 + rms * 0.04));
+    return {
+      action: "buffer_preroll",
+      next: {
+        ...state,
+        noiseFloor: nextFloor,
+      },
+    };
+  }
+
+  const nextSamples = state.appendedSamples + frameSamples;
+  const nextSpeechMs = state.speechMs + frameMs;
+  const isVoiced = rms >= holdThreshold;
+  const nextSilenceMs = isVoiced ? 0 : state.silenceMs + frameMs;
+
+  const minPauseSamples = 26400; // 1.1s @ 24kHz
+  const minPunctSamples = 24000; // 1.0s @ 24kHz
+
+  const naturalPauseReady = nextSamples >= minPauseSamples && nextSilenceMs >= 760;
+  const punctuatedPauseReady =
+    endsWithSentencePunct && nextSamples >= minPunctSamples && nextSilenceMs >= 360;
+  const longMonologueBreathReady = nextSpeechMs >= 7500 && nextSilenceMs >= 260;
+  const hardCeilingReady =
+    nextSpeechMs >= 15000 || (nextSpeechMs >= 13500 && rms < holdThreshold * 1.4);
+
+  if (naturalPauseReady || punctuatedPauseReady || longMonologueBreathReady || hardCeilingReady) {
+    return {
+      action: "append_and_commit",
+      next: {
+        noiseFloor: state.noiseFloor,
+        hasSpeech: false,
+        silenceMs: 0,
+        speechMs: 0,
+        appendedSamples: 0,
+      },
+    };
+  }
+
+  return {
+    action: "append",
+    next: {
+      noiseFloor: state.noiseFloor,
+      hasSpeech: true,
+      silenceMs: nextSilenceMs,
+      speechMs: nextSpeechMs,
+      appendedSamples: nextSamples,
+    },
+  };
+}
+
+/**
  * True real-time streaming microphone transcriber over OpenAI Realtime WebSocket
  * (`gpt-live-transcribe`, 24 kHz PCM16).
  *
  * Streams PCM frames continuously while speech is present, emits incremental `delta` words
- * immediately into the transcript + GlossTrigger-v2, and commits turns on brief pauses.
+ * immediately into the transcript, and commits turns cleanly on clause/sentence pauses.
  */
 export class OpenAIRealtimeTranscriber {
   private ws: WebSocket | null = null;
@@ -91,11 +198,10 @@ export class OpenAIRealtimeTranscriber {
   private ctx: AudioContext | null = null;
   private processor: ScriptProcessorNode | null = null;
   private itemTexts = new Map<string, string>();
+  private activeItemId: string | null = null;
   private preRoll: Float32Array[] = [];
-  private hasSpeech = false;
-  private silenceMs = 0;
-  private appendedSamples = 0;
-  private speechStartMs = 0;
+  private preRollSamples = 0;
+  private vad: RealtimeVadState = createRealtimeVadState();
   private lastCommitMs = 0;
   private lastCommitAudioSec = 0;
   private sessionReady = false;
@@ -118,6 +224,7 @@ export class OpenAIRealtimeTranscriber {
     this.stop();
     this.stopped = false;
     this.sessionReady = false;
+    this.vad = createRealtimeVadState();
 
     let target: { url: string; protocols?: string[] };
     try {
@@ -170,7 +277,7 @@ export class OpenAIRealtimeTranscriber {
                 transcription: {
                   model: options.model || "gpt-live-transcribe",
                   prompt:
-                    "简体中文与英文混合的技术与学术演讲，包含数学、统计、AI、金融与科学术语，例如：标准差、微积分、回归分析、KV cache、quantization、yield curve、EBITDA、CRISPR。",
+                    "Live bilingual English and Mandarin Chinese presentation. Transcribe verbatim in whichever language is spoken with natural punctuation and capitalization. Do not translate. 中英文双语演讲实时转录。",
                 },
                 turn_detection: null,
               },
@@ -188,17 +295,19 @@ export class OpenAIRealtimeTranscriber {
           const prev = this.itemTexts.get(parsed.itemId) ?? "";
           const next = prev + parsed.delta;
           this.itemTexts.set(parsed.itemId, next);
+          this.activeItemId = parsed.itemId;
           options.onPartial(`rt_${parsed.itemId}`, next);
         } else if (parsed.kind === "completed") {
           const fallback = this.itemTexts.get(parsed.itemId) ?? "";
           const finalText = parsed.transcript || fallback.trim();
           this.itemTexts.delete(parsed.itemId);
+          if (this.activeItemId === parsed.itemId) this.activeItemId = null;
           if (finalText) {
             const lat =
               this.lastCommitMs > 0
                 ? Math.max(40, Math.round(performance.now() - this.lastCommitMs))
                 : 180;
-            const audioSec = this.lastCommitAudioSec > 0 ? this.lastCommitAudioSec : 1.5;
+            const audioSec = this.lastCommitAudioSec > 0 ? this.lastCommitAudioSec : 2.0;
             this.lastCommitAudioSec = 0;
             options.onFinal(`rt_${parsed.itemId}`, finalText, lat, audioSec);
           }
@@ -228,7 +337,13 @@ export class OpenAIRealtimeTranscriber {
         }
       };
 
-      const ctx = new AudioContext();
+      // Prefer native 24 kHz AudioContext (browser sinc resampler); gracefully fall back if unsupported
+      let ctx: AudioContext;
+      try {
+        ctx = new AudioContext({ sampleRate: 24000 });
+      } catch {
+        ctx = new AudioContext();
+      }
       this.ctx = ctx;
       const source = ctx.createMediaStreamSource(stream);
       const processor = ctx.createScriptProcessor(2048, 1, 1);
@@ -240,62 +355,86 @@ export class OpenAIRealtimeTranscriber {
           type: "input_audio_buffer.append",
           audio: float32ToPcm16Base64(pcm24k),
         });
-        this.appendedSamples += pcm24k.length;
       };
 
-      const commitTurn = () => {
+      const commitTurn = (committedSamples: number) => {
         // Require at least 250ms (6000 samples @ 24kHz) before committing
-        if (this.appendedSamples >= 6000 && ws.readyState === WebSocket.OPEN) {
+        if (committedSamples >= 6000 && ws.readyState === WebSocket.OPEN) {
           this.lastCommitMs = performance.now();
-          this.lastCommitAudioSec = this.appendedSamples / 24000;
+          this.lastCommitAudioSec = committedSamples / 24000;
           sendJson({ type: "input_audio_buffer.commit" });
         }
-        this.appendedSamples = 0;
-        this.hasSpeech = false;
-        this.silenceMs = 0;
-        this.speechStartMs = 0;
       };
+
+      const maxPreRollSamples = 8640; // ~360ms @ 24kHz so leading consonants are never clipped
 
       processor.onaudioprocess = (ev) => {
         if (this.stopped) return;
         const raw = ev.inputBuffer.getChannelData(0);
-        const pcm24k = downsampleToRate(raw, ctx.sampleRate, 24000);
+        const pcm24k =
+          ctx.sampleRate === 24000
+            ? new Float32Array(raw)
+            : downsampleToRate(raw, ctx.sampleRate, 24000);
         let sq = 0;
         for (let i = 0; i < pcm24k.length; i++) sq += pcm24k[i] * pcm24k[i];
         const rms = Math.sqrt(sq / Math.max(1, pcm24k.length));
         options.onLevel?.(rms);
 
         const frameMs = (pcm24k.length / 24000) * 1000;
-        if (rms > 0.008) {
-          if (!this.hasSpeech) {
-            this.hasSpeech = true;
-            this.speechStartMs = performance.now();
-            this.silenceMs = 0;
-            for (const pr of this.preRoll) appendPcm(pr);
-            this.preRoll = [];
-          } else {
-            this.silenceMs = 0;
-          }
-          appendPcm(pcm24k);
-          const elapsedSpeechMs = performance.now() - this.speechStartMs;
-          // Prefer committing on a natural dip/pause rather than chopping mid-syllable at 3.8s
-          if (elapsedSpeechMs >= 7000 || (elapsedSpeechMs >= 4800 && rms < 0.018)) {
-            commitTurn();
-          }
-        } else if (this.hasSpeech) {
-          this.silenceMs += frameMs;
-          appendPcm(pcm24k);
-          if (this.silenceMs >= 420 && this.appendedSamples >= 10800) {
-            commitTurn();
-          }
-        } else {
+        const latestDeltaText = this.activeItemId ? (this.itemTexts.get(this.activeItemId) ?? "") : "";
+        const step = evaluateRealtimeVadStep({
+          state: this.vad,
+          rms,
+          frameMs,
+          frameSamples: pcm24k.length,
+          latestDeltaText,
+        });
+
+        if (step.action === "buffer_preroll") {
+          this.vad = step.next;
           this.preRoll.push(pcm24k);
-          if (this.preRoll.length > 3) this.preRoll.shift();
+          this.preRollSamples += pcm24k.length;
+          while (this.preRollSamples > maxPreRollSamples && this.preRoll.length > 1) {
+            const dropped = this.preRoll.shift();
+            if (dropped) this.preRollSamples -= dropped.length;
+          }
+          return;
         }
+
+        if (step.action === "start_speech") {
+          let preSamples = 0;
+          for (const pr of this.preRoll) {
+            appendPcm(pr);
+            preSamples += pr.length;
+          }
+          this.preRoll = [];
+          this.preRollSamples = 0;
+          appendPcm(pcm24k);
+          this.vad = {
+            ...step.next,
+            appendedSamples: step.next.appendedSamples + preSamples,
+          };
+          return;
+        }
+
+        if (step.action === "append") {
+          appendPcm(pcm24k);
+          this.vad = step.next;
+          return;
+        }
+
+        // append_and_commit
+        const totalSamples = this.vad.appendedSamples + pcm24k.length;
+        appendPcm(pcm24k);
+        this.vad = step.next;
+        commitTurn(totalSamples);
       };
 
+      const zeroGain = ctx.createGain();
+      zeroGain.gain.value = 0;
       source.connect(processor);
-      processor.connect(ctx.destination);
+      processor.connect(zeroGain);
+      zeroGain.connect(ctx.destination);
     } catch (err) {
       options.onError(err instanceof Error ? err.message : "Microphone permission denied.");
       this.stop();
@@ -320,7 +459,7 @@ export class OpenAIRealtimeTranscriber {
     }
     if (this.ws) {
       try {
-        if (this.ws.readyState === WebSocket.OPEN && this.appendedSamples >= 6000) {
+        if (this.ws.readyState === WebSocket.OPEN && this.vad.appendedSamples >= 6000) {
           this.ws.send(JSON.stringify({ type: "input_audio_buffer.commit" }));
         }
         this.ws.close(1000, "Stopped");
@@ -330,11 +469,10 @@ export class OpenAIRealtimeTranscriber {
       this.ws = null;
     }
     this.itemTexts.clear();
+    this.activeItemId = null;
     this.preRoll = [];
-    this.hasSpeech = false;
-    this.silenceMs = 0;
-    this.appendedSamples = 0;
-    this.speechStartMs = 0;
+    this.preRollSamples = 0;
+    this.vad = createRealtimeVadState();
     this.sessionReady = false;
   }
 }
