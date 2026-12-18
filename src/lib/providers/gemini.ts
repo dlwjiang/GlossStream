@@ -220,6 +220,7 @@ export async function streamGlossGemini(params: StreamGlossParams): Promise<Stre
               text: buildGlossUserPrompt({
                 phrase: params.phrase,
                 context: params.context,
+                recentContext: params.recentContext,
                 domain: params.domain,
                 level: params.level,
                 lang: params.lang,

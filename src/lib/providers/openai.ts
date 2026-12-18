@@ -14,6 +14,7 @@ import {
 export interface StreamGlossParams {
   phrase: string;
   context: string;
+  recentContext?: string[];
   domain: Domain;
   level: AudienceLevel;
   lang: LangPref;
@@ -231,6 +232,7 @@ export async function streamGlossOpenAI(params: StreamGlossParams): Promise<Stre
         content: buildGlossUserPrompt({
           phrase: params.phrase,
           context: params.context,
+          recentContext: params.recentContext,
           domain: params.domain,
           level: params.level,
           lang: params.lang,

@@ -94,7 +94,7 @@ export function buildGlosserSystemPrompt(meta?: MetaPromptConfig): string {
     "Rules:",
     "- Strictly ONE crisp sentence per language (<= 22 English words; <= 38 Chinese characters).",
     '- No preamble ("In this context...", "这里指...", "简单来说..."), no markdown, no bullet points, no quotes around the whole sentence.',
-    '- If the target phrase is an obvious live-ASR homophone/typo in context (e.g. "危机分" in a math sentence clearly means "微积分 / calculus"), briefly note the intended term and explain the intended concept rather than the literal typo.',
+    '- If the target phrase is an obvious live-ASR homophone or mixed-script mishear in context (e.g. "危机分" -> "微积分", "tumor adjacent" in an AI-safety talk -> "doomer-adjacent", "有sell他人主义" -> "有效利他主义 / Effective Altruism", "Instrumental conversions" -> "instrumental convergence"), briefly name the intended term at the start and explain the intended concept rather than the literal typo.',
     "- Calibrate depth to the requested audience level:",
     "  - L1 (General): plain-language intuition & everyday analogy, avoid stacking other jargon.",
     "  - L2 (Builder): concise practitioner/intermediate nuance & practical role in the speaker's sentence.",
@@ -111,12 +111,16 @@ export const GLOSSER_SYSTEM_PROMPT = buildGlosserSystemPrompt();
 export function buildGlossUserPrompt(params: {
   phrase: string;
   context: string;
+  recentContext?: string[];
   domain: Domain;
   level: AudienceLevel;
   lang: LangPref;
 }): string {
+  const prior = (params.recentContext ?? []).filter((s) => s.trim().length > 0).slice(-2);
+  const priorLine = prior.length > 0 ? `Prior talk: ${prior.join(" ")}\n` : "";
+
   if (params.lang === "AUTO") {
-    return `Utterance: ${params.context}
+    return `${priorLine}Utterance: ${params.context}
 Domain: ${params.domain}
 Target phrase: ${params.phrase}
 Audience level: ${params.level}
@@ -130,7 +134,7 @@ ZH: <一句自然简明的中文解释>`;
     effLang === "ZH"
       ? "Write the explanation in natural simplified Chinese (中文), keeping standard English acronyms when natural."
       : "Write the explanation in crisp, natural English.";
-  return `Utterance: ${params.context}
+  return `${priorLine}Utterance: ${params.context}
 Domain: ${params.domain}
 Target phrase: ${params.phrase}
 Audience level: ${params.level}

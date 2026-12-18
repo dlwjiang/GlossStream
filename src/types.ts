@@ -40,34 +40,35 @@ export interface MetaPromptPreset {
 export const META_PROMPT_PRESETS: readonly MetaPromptPreset[] = [
   {
     id: "technical",
-    name: "Technical Talk",
+    name: "Technical & Ideas",
     shortLabel: "Technical",
-    tagline: "Engineering, AI, math, finance & science jargon",
+    tagline: "Tech, AI, science, philosophy, finance & named concepts",
     extractionDirective:
-      "Extract genuine technical, mathematical, statistical, scientific, financial, or engineering terms, acronyms, and domain concepts. Ignore everyday filler and non-technical homonyms (e.g. cafe 'yield', snack 'cache').",
+      "Extract genuine domain terms, technical/scientific/AI/finance/philosophical concepts, named movements or frameworks (e.g. effective altruism, instrumental convergence, doomer-adjacent, standard deviation, KV cache), and acronyms — INCLUDING obvious spoken ASR homophones/mishears of real concepts (e.g. 'Instrumental conversions' -> instrumental convergence, 'tumor adjacent' -> doomer-adjacent, '有sell他人主义' -> 有效利他主义). Ignore only filler and non-technical homonyms (e.g. cafe 'yield').",
     explanationDirective:
-      "Explain the concept non-circularly in the speaker's exact context. Calibrate depth: L1 = plain intuition, L2 = practitioner definition & practical role, L3 = mechanism, tradeoff, or quantitative nuance.",
+      "Explain the concept non-circularly in the speaker's exact context. If the phrase is an ASR homophone/mishear, name the intended term first and explain the intended concept clearly. Calibrate depth: L1 = plain intuition, L2 = practitioner definition & practical role, L3 = mechanism, tradeoff, or specialist nuance.",
     decisionInstruction:
-      'In this utterance, rate whether "{phrase}" is a standalone technical/domain term worth explaining.',
+      'In this utterance, rate whether "{phrase}" is a standalone domain concept, technical/scholarly term, named movement/idea, or spoken ASR mishear of one worth explaining.',
     decisionLevels: [
       {
         label: "none",
         description:
-          "Not a standalone technical/domain term (everyday word, filler, partial piece of a multi-word term here, or ASR gibberish)",
+          "Everyday conversational word, filler (um/like/actually/interesting), partial fragment of a multi-word concept here, or unintelligible noise with no real concept behind it",
       },
       {
         label: "L1",
-        description: "Foundational domain concept for general listeners (mean, median, statistics, API)",
+        description:
+          "Broadly useful domain concept, movement, acronym, or term general listeners benefit from seeing glossed (AI, effective altruism, statistics, mean, median, API)",
       },
       {
         label: "L2",
         description:
-          "Core practitioner technical term (标准差, standard deviation, dispersion, yield curve, distributed lock, EBITDA)",
+          "Core practitioner, technical, or intellectual concept — including recognizable ASR mishears of one (instrumental convergence, effective altruist, doomer-adjacent / 'tumor adjacent', 有效利他主义 / '有sell他人主义', 标准差, yield curve, distributed lock)",
       },
       {
         label: "L3",
         description:
-          "Specialist technical jargon (PagedAttention, speculative decoding, basis risk, allosteric site)",
+          "Specialist jargon, niche formalism, or advanced mechanism (PagedAttention, speculative decoding, basis risk, allosteric site)",
       },
     ],
     placeholder:
@@ -81,16 +82,16 @@ export const META_PROMPT_PRESETS: readonly MetaPromptPreset[] = [
     shortLabel: "Language L2",
     tagline: "Idioms, phrasal verbs, collocations & native nuance",
     extractionDirective:
-      "Extract non-basic vocabulary (B1–C2 / HSK 4–6), idioms, Chengyu (成语), phrasal verbs (e.g. 'take for granted', 'cut corners', 'figure out'), natural collocations, slang, or culturally nuanced expressions that a second-language learner may miss in fast speech. Skip basic A1/A2 words and pure filler.",
+      "Extract non-basic vocabulary (B1–C2 / HSK 4–6), idioms, Chengyu (成语), phrasal verbs (e.g. 'take for granted', 'cut corners', 'figure out'), natural collocations, slang, or culturally nuanced expressions (including recognizable ASR mishears of them) that a second-language learner may miss in fast speech. Skip basic A1/A2 words and pure filler.",
     explanationDirective:
       "Explain the natural contextual meaning, register/tone (casual, formal, idiomatic), and literal-vs-idiomatic sense when helpful. If the target phrase is Chinese, include brief pinyin in parentheses after the term or inside the English line so learners can pronounce it.",
     decisionInstruction:
-      'In this utterance, rate whether "{phrase}" is a useful non-basic vocabulary word, phrasal verb, collocation, or idiom worth glossing for a second-language learner.',
+      'In this utterance, rate whether "{phrase}" is a useful non-basic vocabulary word, phrasal verb, collocation, or idiom (or spoken ASR mishear of one) worth glossing for a second-language learner.',
     decisionLevels: [
       {
         label: "none",
         description:
-          "Basic A1/A2 everyday word, pronoun/filler, partial fragment of a multi-word idiom here, or ASR gibberish",
+          "Basic A1/A2 everyday word, pronoun/filler, or partial fragment of a multi-word idiom here",
       },
       {
         label: "L1",
@@ -513,6 +514,40 @@ export const COMBO_PRESETS: ComboPreset[] = [
     },
   },
 ];
+
+export type CatchSensitivityId = "broad" | "balanced" | "deep";
+
+export const CATCH_SENSITIVITY_PRESETS: readonly {
+  id: CatchSensitivityId;
+  label: string;
+  description: string;
+  threshold: number;
+}[] = [
+  {
+    id: "broad",
+    label: "Broad",
+    description: "Catch all useful concepts, foundational terms, idioms & ASR repairs",
+    threshold: 0.34,
+  },
+  {
+    id: "balanced",
+    label: "Balanced",
+    description: "Skip basic concepts; highlight core practitioner & domain terms",
+    threshold: 0.50,
+  },
+  {
+    id: "deep",
+    label: "Deep",
+    description: "Only rare, specialist, or advanced jargon",
+    threshold: 0.68,
+  },
+] as const;
+
+export function sensitivityFromThreshold(threshold: number): CatchSensitivityId {
+  if (threshold < 0.46) return "broad";
+  if (threshold < 0.64) return "balanced";
+  return "deep";
+}
 
 export function levelFromThreshold(threshold: number): AudienceLevel {
   if (threshold < 0.48) return "L1";

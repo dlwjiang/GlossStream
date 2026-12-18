@@ -10,7 +10,6 @@ import {
   type ScoredSpan,
   type Utterance,
 } from "../types";
-import { PixelListener, PixelScanner, PixelSurprise } from "./PixelCreatures";
 
 interface TranscriptPaneProps {
   utterances: Utterance[];
@@ -18,8 +17,6 @@ interface TranscriptPaneProps {
   knownKeys: Set<string>;
   phraseColorMap: Map<string, number>;
   activePhraseKey: string | null;
-  newlyCaughtKeys: Set<string>;
-  liveFx: boolean;
   metaPrompt: MetaPromptConfig;
   onSelectPhrase: (phraseKey: string) => void;
   onHoverPhrase: (phraseKey: string | null) => void;
@@ -70,8 +67,6 @@ function renderHighlightedText(
   spans: ScoredSpan[],
   phraseColorMap: Map<string, number>,
   activePhraseKey: string | null,
-  newlyCaughtKeys: Set<string>,
-  liveFx: boolean,
   onSelectPhrase: (key: string) => void,
   onHoverPhrase: (key: string | null) => void,
 ) {
@@ -89,7 +84,6 @@ function renderHighlightedText(
     const colorIdx = phraseColorMap.get(key) ?? i;
     const seqNum = colorIdx + 1;
     const isActive = activePhraseKey === key;
-    const isJustCaught = liveFx && newlyCaughtKeys.has(key);
     const color = getGlossColor(colorIdx);
 
     nodes.push(
@@ -101,21 +95,14 @@ function renderHighlightedText(
         onClick={() => onSelectPhrase(key)}
         onMouseEnter={() => onHoverPhrase(key)}
         onMouseLeave={() => onHoverPhrase(null)}
-        title={`#${seqNum} ${sp.phrase} · depth ${sp.depth.toFixed(2)} · conf ${sp.conf.toFixed(2)}`}
+        title={`#${seqNum} ${sp.phrase} · conf ${Math.round(sp.conf * 100)}%`}
         style={{
           backgroundColor: isActive ? color.bgFocus : color.bg,
           borderBottom: `1.5px solid ${isActive ? color.ring : color.border}`,
           boxShadow: isActive ? `0 0 0 1.5px ${color.ring}` : undefined,
         }}
-        className={`relative mx-[1px] inline-flex items-baseline gap-1 rounded-[4px] px-1.5 py-[1px] text-left font-medium text-zinc-950 transition hover:brightness-95 ${
-          isJustCaught ? "phrase-catch-pop" : ""
-        }`}
+        className="mx-[1px] inline-flex items-baseline gap-1 rounded-[4px] px-1.5 py-[1px] text-left font-medium text-zinc-950 transition hover:brightness-95"
       >
-        {isJustCaught && (
-          <span className="pointer-events-none absolute -top-4 left-1/2 z-20">
-            <PixelSurprise size={16} />
-          </span>
-        )}
         <span
           className="font-mono-tabular text-[10px] font-semibold leading-none select-none"
           style={{ color: color.dot }}
@@ -140,8 +127,6 @@ export function TranscriptPane({
   knownKeys,
   phraseColorMap,
   activePhraseKey,
-  newlyCaughtKeys,
-  liveFx,
   metaPrompt,
   onSelectPhrase,
   onHoverPhrase,
@@ -153,8 +138,14 @@ export function TranscriptPane({
 
   const activePreset = getMetaPromptPreset(metaPrompt.modeId);
   const latestUtt = utterances.length > 0 ? utterances[utterances.length - 1] : null;
-  const hasLivePartial = utterances.some((u) => u.isPartial);
-  const hasActiveScanning = utterances.some((u) => u.isScanning);
+  // Keep header domain & latency anchored to the latest analyzed utterance (ignore empty filler like "Um,")
+  const latestSubstantiveUtt = useMemo(() => {
+    for (let i = utterances.length - 1; i >= 0; i--) {
+      const u = utterances[i];
+      if ((u.triggerLatencyMs ?? 0) > 0 || u.spans.length > 0) return u;
+    }
+    return latestUtt;
+  }, [utterances, latestUtt]);
 
   // Group continuous utterances into clean paragraphs (new paragraph after >15s pause)
   const paragraphs = useMemo(() => {
@@ -226,51 +217,33 @@ export function TranscriptPane({
           <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
             Live Transcript
           </span>
-          {latestUtt && (
+          {latestSubstantiveUtt && (
             <span className="inline-flex items-center gap-1 font-mono-tabular text-[10px] text-zinc-400">
-              <span className={`inline-block h-1.5 w-1.5 rounded-full ${DOMAIN_DOT[latestUtt.domain]}`} />
-              <span className="uppercase">{latestUtt.domain}</span>
-            </span>
-          )}
-          {hasActiveScanning && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 font-mono-tabular text-[10px] font-medium text-indigo-700">
-              {liveFx ? (
-                <PixelScanner size={14} />
-              ) : (
-                <span className="h-1.5 w-1.5 rounded-full bg-indigo-500 animate-pulse" />
-              )}
-              <span>scanning</span>
-            </span>
-          )}
-          {hasLivePartial && !hasActiveScanning && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 font-mono-tabular text-[10px] font-medium text-amber-700">
-              {liveFx ? (
-                <PixelListener size={14} />
-              ) : (
-                <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
-              )}
-              <span>listening</span>
+              <span
+                className={`inline-block h-1.5 w-1.5 rounded-full ${DOMAIN_DOT[latestSubstantiveUtt.domain]}`}
+              />
+              <span className="uppercase">{latestSubstantiveUtt.domain}</span>
             </span>
           )}
         </div>
         <span className="font-mono-tabular text-[10px] text-zinc-400">
-          {latestUtt?.triggerLatencyMs !== undefined
+          {latestSubstantiveUtt?.triggerLatencyMs !== undefined
             ? `${
-                latestUtt.triggerProvider === "glosstrigger-v2"
+                latestSubstantiveUtt.triggerProvider === "glosstrigger-v2"
                   ? "local"
-                  : latestUtt.triggerProvider === "openai-decisions"
+                  : latestSubstantiveUtt.triggerProvider === "openai-decisions"
                     ? "decisions"
-                    : latestUtt.triggerProvider === "openai-responses"
+                    : latestSubstantiveUtt.triggerProvider === "openai-responses"
                       ? "responses"
-                      : latestUtt.triggerProvider === "gemini-singlepass"
+                      : latestSubstantiveUtt.triggerProvider === "gemini-singlepass"
                         ? "gemini 1-pass"
-                        : latestUtt.triggerProvider
-              } · ${latestUtt.triggerLatencyMs} ms`
+                        : latestSubstantiveUtt.triggerProvider
+              } · ${latestSubstantiveUtt.triggerLatencyMs} ms`
             : `${utterances.length} segs`}
         </span>
       </div>
 
-      {/* Continuous Paragraph Transcript — fills 100% available height */}
+      {/* Continuous Paragraph Transcript — pure zero-reflow typography; FX ride on ProjectorFxOverlay */}
       <div
         ref={scrollRef}
         data-transcript-stage="true"
@@ -279,17 +252,11 @@ export function TranscriptPane({
       >
         {utterances.length === 0 ? (
           <div className="flex h-full min-h-[240px] flex-col items-center justify-center text-center px-4">
-            {liveFx && (
-              <div className="mb-2.5 flex items-center gap-3 opacity-85">
-                <PixelListener size={24} />
-                <PixelScanner size={26} />
-              </div>
-            )}
             <p className="text-sm font-medium text-zinc-700">
               Press <span className="font-semibold text-zinc-950">Start Mic</span> or test a sample below.
             </p>
             <p className="mt-1.5 max-w-xs text-xs leading-relaxed text-zinc-400">
-              Spoken EN/ZH code-switching flows here — watch the pixel scanner analyze clauses and toss key concepts into the bilingual board.
+              Spoken EN/ZH code-switching flows here continuously with color- and number-matched phrase highlights.
             </p>
           </div>
         ) : (
@@ -301,18 +268,12 @@ export function TranscriptPane({
               {group.map((utt, uIdx) => {
                 const visibleSpans = filterSpansForThreshold(utt.spans, threshold, knownKeys);
                 const sep = uIdx > 0 ? joinSeparator(group[uIdx - 1].text, utt.text) : "";
-                const showScanning = Boolean(utt.isScanning);
                 return (
                   <span key={utt.id}>
                     {sep}
                     <span
-                      className={
-                        showScanning && liveFx
-                          ? "transcript-scanning-clause text-zinc-900"
-                          : utt.isPartial
-                            ? "text-zinc-500"
-                            : undefined
-                      }
+                      data-utt-clause={utt.id}
+                      className={utt.isPartial ? "text-zinc-500" : undefined}
                     >
                       {renderHighlightedText(
                         utt.id,
@@ -320,28 +281,14 @@ export function TranscriptPane({
                         visibleSpans,
                         phraseColorMap,
                         activePhraseKey,
-                        newlyCaughtKeys,
-                        liveFx,
                         onSelectPhrase,
                         onHoverPhrase,
                       )}
-                      {showScanning && liveFx && (
-                        <span
-                          className="ml-1 inline-flex items-center gap-1 rounded-full bg-indigo-100/90 px-1.5 py-0.5 align-middle font-mono-tabular text-[10px] font-medium text-indigo-800"
-                          title="Stage 2 scanner analyzing this clause..."
-                        >
-                          <PixelScanner size={16} />
-                          <span>analyzing</span>
-                        </span>
-                      )}
                       {utt.isPartial && (
-                        liveFx ? (
-                          <span className="ml-1 inline-flex items-center align-middle">
-                            <PixelListener size={16} />
-                          </span>
-                        ) : (
-                          <span className="ml-0.5 inline-block h-3.5 w-0.5 align-middle bg-zinc-400 animate-pulse" />
-                        )
+                        <span
+                          data-utt-partial-tail={utt.id}
+                          className="ml-0.5 inline-block h-3.5 w-0.5 align-middle bg-zinc-400 animate-pulse"
+                        />
                       )}
                     </span>
                   </span>

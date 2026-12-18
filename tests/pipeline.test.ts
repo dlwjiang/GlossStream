@@ -499,6 +499,85 @@ describe("Prompt helpers & cloud JSON trigger parser", () => {
     expect(qs[1].instructions).toContain("Include pinyin for Chinese idioms");
     expect(qs[1].levels?.[1].description).toContain("B1/B2");
   });
+
+  it("proposes mixed CJK+Latin ASR hybrids, passes prior context to Decisions/Glosser, and preserves broad recall", () => {
+    const noisySpeech =
+      "So the instrumental convergence is an idea that comes out of the effective Altruist or 有sell他人主义 School of thought. Which is sort of tumor adjacent in that they want to prevent AI from destroying the world.";
+    const cands = proposeDecisionCandidates(noisySpeech);
+    const phrases = cands.map((c) => c.phrase);
+    expect(phrases).toContain("instrumental convergence");
+    expect(phrases).toContain("effective Altruist");
+    expect(phrases).toContain("有sell他人主义");
+    expect(phrases).toContain("tumor adjacent");
+    for (const c of cands) {
+      expect(noisySpeech.slice(c.start, c.end)).toBe(c.phrase);
+    }
+
+    const body = buildOpenAIDecisionsBody({
+      text: "Which is sort of tumor adjacent.",
+      candidates: proposeDecisionCandidates("Which is sort of tumor adjacent."),
+      recentContext: ["The instrumental convergence comes out of the effective Altruist movement."],
+    });
+    expect(String(body.input)).toContain("Prior talk context:");
+    expect(String(body.input)).toContain("effective Altruist");
+
+    const glossPrompt = buildGlossUserPrompt({
+      phrase: "tumor adjacent",
+      context: "Which is sort of tumor adjacent.",
+      recentContext: ["The instrumental convergence comes out of the effective Altruist movement."],
+      domain: "tech",
+      level: "L1",
+      lang: "AUTO",
+    });
+    expect(glossPrompt).toContain("Prior talk:");
+
+    // Borderline real concept (pTerm = 0.45) and hybrid ASR mishear ("有sell他人主义") must be retained
+    const answers = [
+      { type: "choice", name: "domain", choice: "tech" },
+      ...cands.map((c, idx) => {
+        if (c.phrase === "有sell他人主义" || c.phrase === "effective Altruist" || c.phrase === "tumor adjacent") {
+          return {
+            type: "score",
+            name: `c_${idx}`,
+            probabilities: [
+              { value: 0, label: "none", probability: 0.52 },
+              { value: 1, label: "L1", probability: 0.18 },
+              { value: 2, label: "L2", probability: 0.28 },
+              { value: 3, label: "L3", probability: 0.02 },
+            ],
+          };
+        }
+        if (c.phrase === "sell") {
+          return {
+            type: "score",
+            name: `c_${idx}`,
+            probabilities: [
+              { value: 0, label: "none", probability: 0.55 },
+              { value: 1, label: "L1", probability: 0.40 },
+              { value: 2, label: "L2", probability: 0.05 },
+              { value: 3, label: "L3", probability: 0.0 },
+            ],
+          };
+        }
+        return {
+          type: "score",
+          name: `c_${idx}`,
+          probabilities: [
+            { value: 0, label: "none", probability: 0.92 },
+            { value: 1, label: "L1", probability: 0.06 },
+            { value: 2, label: "L2", probability: 0.02 },
+            { value: 3, label: "L3", probability: 0.0 },
+          ],
+        };
+      }),
+    ];
+    const parsed = parseOpenAIDecisionsResponse({ model: "gpt-6-luna", answers }, cands);
+    const caught = parsed.spans.map((s) => s.phrase);
+    expect(caught).toContain("effective Altruist");
+    expect(caught).toContain("有sell他人主义");
+    expect(caught).toContain("tumor adjacent");
+    expect(caught).not.toContain("sell");
+  });
 });
 
 describe("MetaspaceBpeTokenizer & decodeJargonSpans", () => {

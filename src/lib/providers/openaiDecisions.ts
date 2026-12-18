@@ -13,6 +13,7 @@ export interface DecisionCandidate {
   phrase: string;
   wordCount: number;
   isCjk: boolean;
+  isHybrid?: boolean;
 }
 
 const EN_STOPWORDS = new Set([
@@ -133,12 +134,40 @@ function segmentChineseRun(run: string, runStart: number): { start: number; end:
  */
 export function proposeDecisionCandidates(
   text: string,
-  maxCandidates = 34,
+  maxCandidates = 44,
   metaPrompt?: MetaPromptConfig,
 ): DecisionCandidate[] {
   const { preset } = resolveMetaPrompt(metaPrompt);
   const includePhrasalCompounds = preset.id === "language-learning" || preset.id === "custom";
   const raw: DecisionCandidate[] = [];
+
+  // 0) Glued mixed CJK + Latin ASR hybrids / code-switched terms (e.g. "有sell他人主义", "INT4量化", "AI安全")
+  const hybridRe =
+    /[\u4e00-\u9fff]{1,4}[A-Za-z0-9]{1,12}[\u4e00-\u9fff]{1,6}|[A-Za-z0-9]{2,10}[\u4e00-\u9fff]{2,5}|[\u4e00-\u9fff]{2,5}[A-Za-z0-9]{2,10}/g;
+  let hm: RegExpExecArray | null;
+  while ((hm = hybridRe.exec(text)) !== null) {
+    const chunk = hm[0];
+    let trimStart = 0;
+    let trimEnd = chunk.length;
+    while (trimStart < trimEnd && ZH_EDGE_PARTICLES.has(chunk[trimStart])) trimStart++;
+    while (trimEnd > trimStart && ZH_EDGE_PARTICLES.has(chunk[trimEnd - 1])) trimEnd--;
+    const cleaned = chunk.slice(trimStart, trimEnd);
+    const hasCjk = /[\u4e00-\u9fff]/.test(cleaned);
+    const hasLatin = /[A-Za-z0-9]/.test(cleaned);
+    // Avoid catching casual English preposition glued to CJK like "of标准差" or "the观众"
+    const leadingLatin = cleaned.match(/^[A-Za-z]+/)?.[0]?.toLowerCase();
+    const isStopPrefix = leadingLatin ? EN_STOPWORDS.has(leadingLatin) : false;
+    if (hasCjk && hasLatin && !isStopPrefix && cleaned.length >= 3 && cleaned.length <= 14) {
+      raw.push({
+        start: hm.index + trimStart,
+        end: hm.index + trimEnd,
+        phrase: cleaned,
+        wordCount: 2,
+        isCjk: true,
+        isHybrid: true,
+      });
+    }
+  }
 
   // 1) English / Latin / Acronym tokens + adjacent 2-gram & 3-gram compounds
   const enTokens: { start: number; end: number; text: string; lower: string; isStop: boolean }[] = [];
@@ -238,7 +267,7 @@ export function proposeDecisionCandidates(
         const s1 = segs[i + 1];
         const s1Stop = ZH_STOPWORDS.has(s1.text);
         const combinedLen = s0.text.length + s1.text.length;
-        if (!s0Stop && !s1Stop && combinedLen >= 2 && combinedLen <= 6) {
+        if (!s0Stop && !s1Stop && combinedLen >= 2 && combinedLen <= 7) {
           raw.push({
             start: s0.start,
             end: s1.end,
@@ -247,24 +276,39 @@ export function proposeDecisionCandidates(
             isCjk: true,
           });
         }
+        // 3-segment CJK compounds (e.g. 有效利他主义, 自然语言处理, 边际效用递减)
+        if (i + 2 < segs.length) {
+          const s2 = segs[i + 2];
+          const s2Stop = ZH_STOPWORDS.has(s2.text);
+          const triLen = combinedLen + s2.text.length;
+          if (!s0Stop && !s2Stop && triLen >= 3 && triLen <= 7) {
+            raw.push({
+              start: s0.start,
+              end: s2.end,
+              phrase: text.slice(s0.start, s2.end),
+              wordCount: 3,
+              isCjk: true,
+            });
+          }
+        }
       }
     }
 
-    // Also keep compact whole CJK chunks (length 2..5 after stripping edge particles),
-    // catching glued ASR phrases like "of标准差" or Traditional "標準差" even if over-segmented.
+    // Also keep compact whole CJK chunks (length 2..6 after stripping edge particles),
+    // catching glued ASR phrases like "of标准差", Traditional "標準差", or "他人主义" even if over-segmented.
     let trimStart = 0;
     let trimEnd = run.length;
     while (trimStart < trimEnd && ZH_EDGE_PARTICLES.has(run[trimStart])) trimStart++;
     while (trimEnd > trimStart && ZH_EDGE_PARTICLES.has(run[trimEnd - 1])) trimEnd--;
     const trimmedLen = trimEnd - trimStart;
-    if (trimmedLen >= 2 && trimmedLen <= 5) {
+    if (trimmedLen >= 2 && trimmedLen <= 6) {
       const chunk = run.slice(trimStart, trimEnd);
       if (!ZH_STOPWORDS.has(chunk)) {
         raw.push({
           start: runStart + trimStart,
           end: runStart + trimEnd,
           phrase: chunk,
-          wordCount: 1,
+          wordCount: trimmedLen >= 4 ? 2 : 1,
           isCjk: true,
         });
       }
@@ -306,6 +350,7 @@ export function buildOpenAIDecisionsBody(params: {
   candidates: DecisionCandidate[];
   model?: string;
   metaPrompt?: MetaPromptConfig;
+  recentContext?: string[];
 }): Record<string, unknown> {
   const { preset, customPrompt } = resolveMetaPrompt(params.metaPrompt);
   const customSuffix = customPrompt ? ` User focus: ${customPrompt.slice(0, 260)}` : "";
@@ -314,9 +359,15 @@ export function buildOpenAIDecisionsBody(params: {
     description: lv.description,
   }));
 
+  const priorLines = (params.recentContext ?? []).filter((s) => s.trim().length > 0).slice(-2);
+  const inputText =
+    priorLines.length > 0
+      ? `Prior talk context: ${priorLines.join(" ")}\nCurrent utterance: ${params.text}`
+      : params.text;
+
   return {
     model: params.model || "gpt-6-luna",
-    input: params.text,
+    input: inputText,
     questions: [
       {
         name: "domain",
@@ -325,7 +376,7 @@ export function buildOpenAIDecisionsBody(params: {
         choices: [
           { value: "tech", description: "Software, AI, systems, computing" },
           { value: "finance", description: "Markets, investing, economics" },
-          { value: "science", description: "Math, statistics, physics, biology" },
+          { value: "science", description: "Math, statistics, physics, biology, philosophy" },
           { value: "business", description: "Management, product, strategy" },
           { value: "everyday", description: "Casual everyday conversation" },
         ],
@@ -409,13 +460,14 @@ export function parseOpenAIDecisionsResponse(
     }
 
     const pTerm = Math.max(0, Math.min(1, pL1 + pL2 + pL3));
-    if (pTerm < 0.55 || pNone > 0.45) continue;
+    if (pTerm < 0.38 || pNone > 0.62) continue;
 
-    // Conditional expected difficulty mapped cleanly onto L1 (0.42), L2 (0.60), L3 (0.84)
-    const depth = (pL1 * 0.42 + pL2 * 0.6 + pL3 * 0.84) / Math.max(1e-6, pTerm);
-    const compoundBonus = cand.wordCount >= 2 ? 0.14 : 0;
+    // Conditional expected difficulty mapped cleanly onto Broad/L1 (0.44), Balanced/L2 (0.62), Deep/L3 (0.85)
+    const depth = (pL1 * 0.44 + pL2 * 0.62 + pL3 * 0.85) / Math.max(1e-6, pTerm);
+    const compoundBonus = cand.wordCount >= 2 ? 0.16 : 0;
+    const hybridBonus = cand.isHybrid ? 0.14 : 0;
     const lenBonus = Math.min(0.08, cand.phrase.length * 0.005);
-    const rank = pTerm + compoundBonus + lenBonus;
+    const rank = pTerm + compoundBonus + hybridBonus + lenBonus;
 
     scored.push({
       cand,
@@ -458,11 +510,12 @@ export async function extractTermsOpenAIDecisions(params: {
   apiKey: string;
   baseUrl?: string;
   metaPrompt?: MetaPromptConfig;
+  recentContext?: string[];
   signal?: AbortSignal;
 }): Promise<TriggerResult> {
   const t0 = performance.now();
   const model = params.model || "gpt-6-luna";
-  const candidates = proposeDecisionCandidates(params.text, 34, params.metaPrompt);
+  const candidates = proposeDecisionCandidates(params.text, 44, params.metaPrompt);
 
   if (candidates.length === 0) {
     return {
@@ -494,6 +547,7 @@ export async function extractTermsOpenAIDecisions(params: {
     candidates,
     model,
     metaPrompt: params.metaPrompt,
+    recentContext: params.recentContext,
   });
 
   const res = await fetch(`${base}/decisions`, {

@@ -171,18 +171,25 @@ export function saveKnownTerms(terms: string[]): void {
 }
 
 export function loadPrefs(): { threshold: number; lang: LangPref; liveFx: boolean } {
-  if (typeof window === "undefined") return { threshold: 0.42, lang: "AUTO", liveFx: true };
+  if (typeof window === "undefined") return { threshold: 0.34, lang: "AUTO", liveFx: true };
   try {
     const raw = window.localStorage.getItem(PREFS_STORAGE);
-    if (!raw) return { threshold: 0.42, lang: "AUTO", liveFx: true };
+    if (!raw) return { threshold: 0.34, lang: "AUTO", liveFx: true };
     const parsed = JSON.parse(raw) as { threshold?: number; lang?: LangPref; liveFx?: boolean };
+    // Migrate legacy default 0.42 cleanly into the new Broad (0.34) preset so L1 concepts aren't clipped
+    const storedThreshold =
+      typeof parsed.threshold === "number"
+        ? Math.abs(parsed.threshold - 0.42) < 0.005
+          ? 0.34
+          : parsed.threshold
+        : 0.34;
     return {
-      threshold: typeof parsed.threshold === "number" ? parsed.threshold : 0.42,
+      threshold: storedThreshold,
       lang: parsed.lang === "ZH" || parsed.lang === "EN" ? parsed.lang : "AUTO",
       liveFx: typeof parsed.liveFx === "boolean" ? parsed.liveFx : true,
     };
   } catch {
-    return { threshold: 0.42, lang: "AUTO", liveFx: true };
+    return { threshold: 0.34, lang: "AUTO", liveFx: true };
   }
 }
 

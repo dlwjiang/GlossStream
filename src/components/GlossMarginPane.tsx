@@ -3,7 +3,6 @@ import { Check, Columns2, Rows3 } from "lucide-react";
 import { getGlossColor } from "../lib/glossColors";
 import { parseBilingualGloss } from "../lib/providers/prompts";
 import { getMetaPromptPreset, type GlossEntry, type MetaPromptConfig } from "../types";
-import { PixelScribe, PixelSpark } from "./PixelCreatures";
 
 interface GlossMarginPaneProps {
   glosses: GlossEntry[];
@@ -12,9 +11,6 @@ interface GlossMarginPaneProps {
   phraseColorMap: Map<string, number>;
   focusedPhraseKey: string | null;
   activePhraseKey: string | null;
-  freshGlossIds: Set<string>;
-  justFinishedGlossIds: Set<string>;
-  liveFx: boolean;
   metaPrompt: MetaPromptConfig;
   onMarkKnown: (phrase: string) => void;
   onSelectPhrase: (phraseKey: string) => void;
@@ -28,9 +24,6 @@ export function GlossMarginPane({
   phraseColorMap,
   focusedPhraseKey,
   activePhraseKey,
-  freshGlossIds,
-  justFinishedGlossIds,
-  liveFx,
   metaPrompt,
   onMarkKnown,
   onSelectPhrase,
@@ -45,9 +38,6 @@ export function GlossMarginPane({
   );
   const hiddenByDepthCount = glosses.filter(
     (g) => g.depth < threshold && !knownTerms.includes(g.key),
-  ).length;
-  const activeExplainingCount = visibleGlosses.filter(
-    (g) => g.status === "streaming" || freshGlossIds.has(g.id),
   ).length;
 
   // Smoothly bring a clicked transcript phrase's gloss card into view
@@ -72,16 +62,6 @@ export function GlossMarginPane({
             {activePreset.shortLabel}
             {metaPrompt.customPrompt.trim() ? " + Custom" : ""}
           </span>
-          {activeExplainingCount > 0 && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 font-mono-tabular text-[10px] font-medium text-emerald-700">
-              {liveFx ? (
-                <PixelScribe size={14} isWriting />
-              ) : (
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              )}
-              <span>{activeExplainingCount} explaining</span>
-            </span>
-          )}
         </div>
 
         <div className="flex items-center gap-3">
@@ -130,19 +110,13 @@ export function GlossMarginPane({
       >
         {visibleGlosses.length === 0 ? (
           <div className="flex h-full min-h-[260px] flex-col items-center justify-center text-center px-6">
-            {liveFx && (
-              <div className="mb-2.5 opacity-85">
-                <PixelScribe size={28} isWriting={false} />
-              </div>
-            )}
             <p className="text-sm font-medium text-zinc-700">
               Bilingual glosses (EN + 中文) appear here in real time.
             </p>
             <p className="mt-1.5 max-w-md text-xs leading-relaxed text-zinc-500">
-              Caught concepts fly straight from the transcript onto this board, where the pixel
-              scribe writes live bilingual explanations. Tune what gets caught via{" "}
-              <span className="font-medium text-zinc-700">{activePreset.shortLabel}</span> in the
-              top bar.
+              Terms stay matched by color and number to the transcript. Tune what gets caught via{" "}
+              <span className="font-medium text-zinc-700">{activePreset.shortLabel}</span> or{" "}
+              <span className="font-medium text-zinc-700">Broad / Balanced / Deep</span> in the top bar.
             </p>
           </div>
         ) : (
@@ -160,17 +134,16 @@ export function GlossMarginPane({
               const isActive = activePhraseKey === entry.key;
               const isLatest = idx === 0;
               const isStreaming = entry.status === "streaming";
-              const isFreshWriting = liveFx && (isStreaming || freshGlossIds.has(entry.id));
-              const isJustFinished = liveFx && justFinishedGlossIds.has(entry.id);
               const parsed = parseBilingualGloss(entry.gloss);
               const showBilingual = parsed.isBilingual;
               const streamingCaret = (
-                <span className="ml-0.5 inline-block h-3.5 w-1 align-middle bg-emerald-600 animate-pulse" />
+                <span className="ml-0.5 inline-block h-3.5 w-1 align-middle bg-zinc-400 animate-pulse" />
               );
 
               return (
                 <article
                   key={entry.id}
+                  data-gloss-id={entry.id}
                   data-gloss-card={entry.key}
                   ref={(el) => {
                     if (el) cardRefs.current.set(entry.key, el);
@@ -188,12 +161,7 @@ export function GlossMarginPane({
                           borderColor: color.ring,
                           boxShadow: `0 0 0 1.5px ${color.ring}`,
                         }
-                      : isFreshWriting
-                        ? {
-                            borderColor: color.border,
-                            boxShadow: `0 2px 12px rgba(0,0,0,0.04)`,
-                          }
-                        : undefined
+                      : undefined
                   }
                   className={`gloss-arrive group cursor-pointer rounded-xl border bg-white px-3.5 py-3 transition ${
                     isActive
@@ -201,7 +169,7 @@ export function GlossMarginPane({
                       : "border-[#e7e5e0] hover:border-zinc-300 shadow-[0_1px_2px_rgba(0,0,0,0.02)]"
                   }`}
                 >
-                  {/* Card Header: Dual-Coded Sequence Badge + Color-Matched Term + Live Scribe + Know Button */}
+                  {/* Card Header: Pure zero-reflow typography (live creatures ride on ProjectorFxOverlay) */}
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                       <span
@@ -233,19 +201,7 @@ export function GlossMarginPane({
                         </span>
                       )}
 
-                      {isFreshWriting ? (
-                        <span
-                          className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-1.5 py-0.5 font-mono-tabular text-[9px] font-semibold text-emerald-700"
-                          title="Pixel scribe explaining this term live"
-                        >
-                          <PixelScribe size={16} isWriting />
-                          <span>{isStreaming ? "writing" : "caught"}</span>
-                        </span>
-                      ) : isJustFinished ? (
-                        <span className="inline-flex items-center">
-                          <PixelSpark size={14} />
-                        </span>
-                      ) : isLatest ? (
+                      {isLatest && (
                         <span className="inline-flex items-center gap-1 rounded-full bg-zinc-100 px-1.5 py-0.5 font-mono-tabular text-[9px] font-semibold uppercase tracking-wide text-zinc-600">
                           <span
                             className={`h-1.5 w-1.5 rounded-full ${
@@ -254,14 +210,15 @@ export function GlossMarginPane({
                           />
                           {isStreaming ? "live" : "new"}
                         </span>
-                      ) : null}
+                      )}
                     </div>
 
                     <div className="flex shrink-0 items-center gap-1.5">
-                      <span className="font-mono-tabular text-[10px] text-zinc-400">
-                        {entry.level}
-                        {entry.ttftMs !== undefined ? ` · ${Math.round(entry.ttftMs)}ms` : ""}
-                      </span>
+                      {entry.ttftMs !== undefined && (
+                        <span className="font-mono-tabular text-[10px] text-zinc-400">
+                          {Math.round(entry.ttftMs)}ms
+                        </span>
+                      )}
 
                       <button
                         type="button"
@@ -285,10 +242,7 @@ export function GlossMarginPane({
                         {entry.errorMessage ?? "Gloss request failed."}
                       </p>
                     ) : !entry.gloss ? (
-                      <div className="flex items-center gap-1.5 text-[13px] text-zinc-400">
-                        {liveFx && <PixelScribe size={15} isWriting />}
-                        <span>Drafting bilingual explanation...</span>
-                      </div>
+                      <p className="text-[13px] text-zinc-400">Drafting bilingual explanation...</p>
                     ) : showBilingual ? (
                       <div className="space-y-1.5">
                         {(parsed.en || isStreaming) && (

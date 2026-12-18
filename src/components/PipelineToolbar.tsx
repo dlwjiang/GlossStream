@@ -2,10 +2,11 @@ import { useRef } from "react";
 import { Cpu, Play, Square, Upload, X } from "lucide-react";
 import {
   ASR_MODELS,
+  CATCH_SENSITIVITY_PRESETS,
   COMBO_PRESETS,
   GLOSSER_MODELS,
   isSinglePassTrigger,
-  levelFromThreshold,
+  sensitivityFromThreshold,
   TRIGGER_MODELS,
   type AsrProvider,
   type GlosserProvider,
@@ -47,8 +48,7 @@ export function PipelineToolbar({
   onClose,
 }: PipelineToolbarProps) {
   const fileRef = useRef<HTMLInputElement | null>(null);
-  const level = levelFromThreshold(threshold);
-  const levelLabel = level === "L1" ? "L1 General" : level === "L2" ? "L2 Builder" : "L3 Specialist";
+  const activeSensitivity = sensitivityFromThreshold(threshold);
 
   const activePresetId =
     COMBO_PRESETS.find(
@@ -362,21 +362,27 @@ export function PipelineToolbar({
         </div>
       </div>
 
-      {/* Mobile-only Audience Depth slider fallback */}
+      {/* Mobile-only Catch Sensitivity control */}
       <div className="mt-2.5 flex items-center justify-between gap-3 border-t border-[#efede8] pt-2 md:hidden">
         <span className="text-[11px] font-medium text-zinc-700">
-          {levelLabel} · d ≥ {threshold.toFixed(2)} ({refilterMs.toFixed(1)} ms)
+          Catch Sensitivity ({refilterMs.toFixed(1)} ms)
         </span>
-        <input
-          type="range"
-          aria-label="Audience Depth Threshold Mobile"
-          min={0.3}
-          max={0.85}
-          step={0.02}
-          value={threshold}
-          onChange={(e) => onThresholdChange(parseFloat(e.target.value))}
-          className="h-1.5 w-36 cursor-pointer accent-zinc-900"
-        />
+        <div className="inline-flex rounded-lg border border-[#e2dfd8] bg-[#faf9f6] p-0.5 text-[11px]">
+          {CATCH_SENSITIVITY_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => onThresholdChange(preset.threshold)}
+              className={`rounded-md px-2 py-0.5 font-medium transition ${
+                activeSensitivity === preset.id
+                  ? "bg-white text-zinc-900 shadow-xs"
+                  : "text-zinc-500 hover:text-zinc-800"
+              }`}
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
       </div>
     </section>
   );

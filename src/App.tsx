@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiKeyModal } from "./components/ApiKeyModal";
-import { FlyingConceptOverlay } from "./components/FlyingConceptOverlay";
 import { GlossMarginPane } from "./components/GlossMarginPane";
 import { HeaderBar } from "./components/HeaderBar";
 import { MetaPromptPanel } from "./components/MetaPromptPanel";
 import { PipelineToolbar } from "./components/PipelineToolbar";
+import { ProjectorFxOverlay } from "./components/ProjectorFxOverlay";
 import { TelemetryBar } from "./components/TelemetryBar";
 import { TranscriptPane } from "./components/TranscriptPane";
 import { filterSpansForThreshold, sharedGlossTriggerEngine } from "./lib/glosstrigger";
@@ -327,7 +327,7 @@ export function App() {
   }, [config.triggerProvider, modelProgress.status, loadLocalModel]);
 
   const runStage2Trigger = useCallback(
-    async (text: string, isPartial: boolean): Promise<TriggerResult> => {
+    async (text: string, isPartial: boolean, recentContext?: string[]): Promise<TriggerResult> => {
       const cfg = configRef.current;
       const k = keysRef.current;
 
@@ -373,6 +373,7 @@ export function App() {
             apiKey: k.openaiApiKey,
             baseUrl: k.openaiBaseUrl,
             metaPrompt: metaPromptRef.current,
+            recentContext,
             signal: ac.signal,
           });
         }
@@ -402,7 +403,13 @@ export function App() {
   );
 
   const triggerGlossForSpan = useCallback(
-    async (utteranceId: string, context: string, domain: Utterance["domain"], span: ScoredSpan) => {
+    async (
+      utteranceId: string,
+      context: string,
+      domain: Utterance["domain"],
+      span: ScoredSpan,
+      recentContext?: string[],
+    ) => {
       const key = normalizePhraseKey(span.phrase);
       if (knownSetRef.current.has(key)) {
         recordTelemetry({
@@ -468,6 +475,7 @@ export function App() {
         const result = await streamFn({
           phrase: span.phrase,
           context,
+          recentContext,
           domain,
           level,
           lang: currentLang,
@@ -764,8 +772,13 @@ export function App() {
         return;
       }
 
+      const recentContextSnapshot = recentUtterancesRef.current.slice(-3);
+      if (!isPartial) {
+        recentUtterancesRef.current = [...recentUtterancesRef.current.slice(-4), cleaned];
+      }
+
       try {
-        const trig = await runStage2Trigger(cleaned, isPartial);
+        const trig = await runStage2Trigger(cleaned, isPartial, recentContextSnapshot);
         // Drop stale partial result if a newer partial or final update already arrived
         if (isPartial && latestPartialSeqRef.current.get(utteranceId) !== seq) {
           return;
@@ -822,7 +835,7 @@ export function App() {
             if (isNewForGloss) {
               emitConceptCatchFx(utteranceId, sp.phrase, spKey);
             }
-            void triggerGlossForSpan(utteranceId, cleaned, trig.domain, sp);
+            void triggerGlossForSpan(utteranceId, cleaned, trig.domain, sp, recentContextSnapshot);
           } else if (
             trig.provider === "glosstrigger-v2" &&
             sp.end <= cleaned.length - 4 &&
@@ -831,7 +844,7 @@ export function App() {
             if (isNewForGloss) {
               emitConceptCatchFx(utteranceId, sp.phrase, spKey);
             }
-            void triggerGlossForSpan(utteranceId, cleaned, trig.domain, sp);
+            void triggerGlossForSpan(utteranceId, cleaned, trig.domain, sp, recentContextSnapshot);
           }
         }
       } catch (err) {
@@ -1149,6 +1162,32 @@ export function App() {
 
   const activePhraseKey = hoveredPhraseKey ?? focusedPhraseKey;
 
+  const scanningUttIds = useMemo(
+    () => utterances.filter((u) => u.isScanning).map((u) => u.id),
+    [utterances],
+  );
+  const partialUttIds = useMemo(
+    () => utterances.filter((u) => u.isPartial).map((u) => u.id),
+    [utterances],
+  );
+  const newlyCaughtKeyList = useMemo(() => Array.from(newlyCaughtKeys), [newlyCaughtKeys]);
+  const streamingGlossIds = useMemo(
+    () => new Set(glosses.filter((g) => g.status === "streaming").map((g) => g.id)),
+    [glosses],
+  );
+  const activeScribeGlossIds = useMemo(() => {
+    const ids = new Set<string>(streamingGlossIds);
+    for (const id of freshGlossIds) ids.add(id);
+    return Array.from(ids);
+  }, [streamingGlossIds, freshGlossIds]);
+  const finishedSparkGlossIds = useMemo(
+    () => Array.from(justFinishedGlossIds),
+    [justFinishedGlossIds],
+  );
+  const handleThrowComplete = useCallback((id: string) => {
+    setThrowEvents((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
   return (
     <div className="relative flex min-h-dvh w-screen flex-col bg-[#f7f6f2] text-zinc-900 lg:h-dvh lg:overflow-hidden">
       {/* Slim Top Command Bar (~48px) */}
@@ -1258,8 +1297,6 @@ export function App() {
             knownKeys={knownSet}
             phraseColorMap={phraseColorMap}
             activePhraseKey={activePhraseKey}
-            newlyCaughtKeys={newlyCaughtKeys}
-            liveFx={liveFx}
             metaPrompt={metaPrompt}
             onSelectPhrase={setFocusedPhraseKey}
             onHoverPhrase={setHoveredPhraseKey}
@@ -1274,9 +1311,6 @@ export function App() {
             phraseColorMap={phraseColorMap}
             focusedPhraseKey={focusedPhraseKey}
             activePhraseKey={activePhraseKey}
-            freshGlossIds={freshGlossIds}
-            justFinishedGlossIds={justFinishedGlossIds}
-            liveFx={liveFx}
             metaPrompt={metaPrompt}
             onMarkKnown={handleMarkKnown}
             onSelectPhrase={setFocusedPhraseKey}
@@ -1285,13 +1319,17 @@ export function App() {
         </div>
       </main>
 
-      {/* Parabolic flying concept parcels (Transcript -> Gloss Board) */}
-      <FlyingConceptOverlay
-        events={throwEvents}
+      {/* Transparent Overhead-Projector Animation Layer (zero impact on underlying text/card layout) */}
+      <ProjectorFxOverlay
         enabled={liveFx}
-        onComplete={(id) =>
-          setThrowEvents((prev) => prev.filter((item) => item.id !== id))
-        }
+        scanningUttIds={scanningUttIds}
+        partialUttIds={partialUttIds}
+        newlyCaughtKeys={newlyCaughtKeyList}
+        activeScribeGlossIds={activeScribeGlossIds}
+        streamingGlossIds={streamingGlossIds}
+        finishedSparkGlossIds={finishedSparkGlossIds}
+        throwEvents={throwEvents}
+        onThrowComplete={handleThrowComplete}
       />
 
       {/* Slim Bottom Telemetry & Known-Terms Strip (~30px) */}

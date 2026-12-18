@@ -50,8 +50,8 @@
   animation: glossArrive 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-/* Scanning sweep over an in-flight transcript clause */
-@keyframes scanSweep {
+/* Overhead-projector translucent highlighter wash & animated scribble strokes */
+@keyframes projectorSweep {
   0% {
     background-position: 200% 0;
   }
@@ -60,20 +60,71 @@
   }
 }
 
-.transcript-scanning-clause {
+.projector-highlight-band {
   background-image: linear-gradient(
     90deg,
-    rgba(224, 231, 255, 0.25) 0%,
-    rgba(199, 210, 254, 0.72) 45%,
-    rgba(254, 243, 199, 0.78) 55%,
-    rgba(224, 231, 255, 0.25) 100%
+    rgba(129, 140, 248, 0.10) 0%,
+    rgba(129, 140, 248, 0.28) 42%,
+    rgba(251, 191, 36, 0.28) 54%,
+    rgba(129, 140, 248, 0.10) 100%
   );
   background-size: 220% 100%;
-  animation: scanSweep 1.35s linear infinite;
-  border-radius: 5px;
-  padding: 1px 4px;
-  box-decoration-break: clone;
-  -webkit-box-decoration-break: clone;
+  animation: projectorSweep 1.35s linear infinite;
+  border-bottom: 1.5px dashed rgba(99, 102, 241, 0.55);
+  border-radius: 4px;
+}
+
+@keyframes projectorScannerGlide {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(var(--scan-glide-x, 28px), -2px, 0);
+  }
+}
+
+.projector-scanner-glide {
+  animation: projectorScannerGlide 1.5s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes projectorCatchHalo {
+  0% {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  28% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.12);
+  }
+}
+
+.projector-catch-halo {
+  animation: projectorCatchHalo 820ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes projectorScribbleDraw {
+  0% {
+    stroke-dashoffset: 64;
+    opacity: 0.35;
+  }
+  55% {
+    stroke-dashoffset: 0;
+    opacity: 0.9;
+  }
+  100% {
+    stroke-dashoffset: -64;
+    opacity: 0.25;
+  }
+}
+
+.projector-scribble-path {
+  stroke-dasharray: 64;
+  animation: projectorScribbleDraw 1.25s ease-in-out infinite;
 }
 
 /* Pixel character step-frame motions */
@@ -278,7 +329,10 @@
 
 @media (prefers-reduced-motion: reduce) {
   .gloss-arrive,
-  .transcript-scanning-clause,
+  .projector-highlight-band,
+  .projector-scanner-glide,
+  .projector-catch-halo,
+  .projector-scribble-path,
   .pixel-bob,
   .pixel-scan-hop,
   .pixel-lens-search,
