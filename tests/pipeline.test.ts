@@ -24,6 +24,7 @@ import {
   parseOpenAIDecisionsResponse,
   proposeDecisionCandidates,
 } from "../src/lib/providers/openaiDecisions";
+import { normalizeAudioLevel } from "../src/components/LiveWaveformBar";
 import { downsampleToRate } from "../src/lib/providers/audioCapture";
 import {
   createRealtimeVadState,
@@ -236,6 +237,17 @@ describe("OpenAI & Gemini SSE parsers", () => {
       }
     }
     expect(punctCommitted).toBe(true);
+
+    // Perceptual audio waveform meter suppresses room hum and rises monotonically across speech levels
+    expect(normalizeAudioLevel(0)).toBe(0);
+    expect(normalizeAudioLevel(0.002)).toBe(0);
+    const soft = normalizeAudioLevel(0.015);
+    const medium = normalizeAudioLevel(0.05);
+    const loud = normalizeAudioLevel(0.22);
+    expect(soft).toBeGreaterThan(0.1);
+    expect(medium).toBeGreaterThan(soft);
+    expect(loud).toBeGreaterThan(medium);
+    expect(normalizeAudioLevel(2.5)).toBeLessThanOrEqual(1);
   });
 });
 

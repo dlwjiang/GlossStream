@@ -1,5 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type MutableRefObject,
+} from "react";
 import { ArrowDown, ArrowRight, ChevronDown, ChevronUp, Keyboard } from "lucide-react";
+import { LiveWaveformBar, type LiveAudioSignal } from "./LiveWaveformBar";
 import { getGlossColor } from "../lib/glossColors";
 import { filterSpansForThreshold } from "../lib/glosstrigger";
 import {
@@ -19,6 +28,7 @@ interface TranscriptPaneProps {
   activePhraseKey: string | null;
   metaPrompt: MetaPromptConfig;
   isMicActive: boolean;
+  audioSignalRef: MutableRefObject<LiveAudioSignal>;
   onSelectPhrase: (phraseKey: string) => void;
   onHoverPhrase: (phraseKey: string | null) => void;
   onSubmitText: (text: string) => void;
@@ -130,6 +140,7 @@ export function TranscriptPane({
   activePhraseKey,
   metaPrompt,
   isMicActive,
+  audioSignalRef,
   onSelectPhrase,
   onHoverPhrase,
   onSubmitText,
@@ -315,13 +326,22 @@ export function TranscriptPane({
           type="button"
           onClick={jumpToLive}
           className={`absolute right-4 z-10 inline-flex items-center gap-1 rounded-full bg-zinc-900/90 px-3 py-1.5 text-xs font-medium text-white shadow-md backdrop-blur-xs transition hover:bg-zinc-900 ${
-            inputDockOpen ? "bottom-[100px]" : "bottom-[46px]"
+            inputDockOpen
+              ? isMicActive
+                ? "bottom-[152px]"
+                : "bottom-[100px]"
+              : isMicActive
+                ? "bottom-[96px]"
+                : "bottom-[46px]"
           }`}
         >
           <ArrowDown className="h-3.5 w-3.5" />
           <span>Jump to live</span>
         </button>
       )}
+
+      {/* Real-Time Audio Waveform Strip (visible whenever live mic is active) */}
+      <LiveWaveformBar isActive={isMicActive} signalRef={audioSignalRef} />
 
       {/* Collapsible Manual Input + Quick Tests (auto-collapses during live mic for full-stage captions) */}
       <div className="shrink-0 border-t border-[#e7e4dc] bg-[#faf9f6]">

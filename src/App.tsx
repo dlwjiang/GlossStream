@@ -6,6 +6,7 @@ import { MetaPromptPanel } from "./components/MetaPromptPanel";
 import { PipelineToolbar } from "./components/PipelineToolbar";
 import { ProjectorFxOverlay } from "./components/ProjectorFxOverlay";
 import { TelemetryBar } from "./components/TelemetryBar";
+import { type LiveAudioSignal } from "./components/LiveWaveformBar";
 import { TranscriptPane } from "./components/TranscriptPane";
 import { filterSpansForThreshold, sharedGlossTriggerEngine } from "./lib/glosstrigger";
 import {
@@ -13,7 +14,7 @@ import {
   estimateAudioCostUsd,
   estimateTokenCostUsd,
 } from "./lib/pricing";
-import { decodeAudioFileToWavChunks, VadMicChunker } from "./lib/providers/audioCapture";
+import { decodeAudioFileToWavChunks, MicWaveformTap, VadMicChunker } from "./lib/providers/audioCapture";
 import {
   extractTermsGemini,
   streamGlossGemini,
@@ -134,6 +135,8 @@ export function App() {
   const webSpeechRef = useRef<WebSpeechStreamer | null>(null);
   const micChunkerRef = useRef<VadMicChunker | null>(null);
   const realtimeAsrRef = useRef<OpenAIRealtimeTranscriber | null>(null);
+  const waveformTapRef = useRef<MicWaveformTap | null>(null);
+  const audioSignalRef = useRef<LiveAudioSignal>({ analyser: null, rms: 0, isSpeaking: false });
   const partialTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestPartialSeqRef = useRef<Map<string, number>>(new Map());
   const openaiResponseIdRef = useRef<string | null>(null);
@@ -971,23 +974,34 @@ export function App() {
   );
 
   const handleToggleMic = useCallback(async () => {
+    const resetAudioSignal = () => {
+      audioSignalRef.current = { analyser: null, rms: 0, isSpeaking: false };
+      setMicLevel(0);
+    };
+
     if (isMicActive) {
       webSpeechRef.current?.stop();
       micChunkerRef.current?.stop();
       realtimeAsrRef.current?.stop();
+      waveformTapRef.current?.stop();
       setIsMicActive(false);
-      setMicLevel(0);
+      resetAudioSignal();
       return;
     }
 
     setBannerError(null);
+    resetAudioSignal();
     const cfg = configRef.current;
     const k = keysRef.current;
 
     if (cfg.asrProvider === "webspeech" || cfg.asrProvider === "simulator") {
       if (!webSpeechRef.current) webSpeechRef.current = new WebSpeechStreamer();
+      if (!waveformTapRef.current) waveformTapRef.current = new MicWaveformTap();
       const interimIdRef = { current: `ws_${Date.now()}` };
       setIsMicActive(true);
+      void waveformTapRef.current.start((analyser) => {
+        audioSignalRef.current.analyser = analyser;
+      });
       webSpeechRef.current.start({
         lang: cfg.asrProvider === "webspeech" ? cfg.asrModel : "zh-CN",
         onInterim: (txt) => {
@@ -1005,7 +1019,9 @@ export function App() {
         },
         onError: (msg) => {
           setBannerError(msg);
+          waveformTapRef.current?.stop();
           setIsMicActive(false);
+          resetAudioSignal();
         },
       });
       return;
@@ -1019,7 +1035,16 @@ export function App() {
         model: cfg.asrModel,
         apiKey: k.openaiApiKey,
         baseUrl: k.openaiBaseUrl,
-        onLevel: (rms) => setMicLevel(rms),
+        onAnalyser: (analyser) => {
+          audioSignalRef.current.analyser = analyser;
+        },
+        onSpeechState: (speaking) => {
+          audioSignalRef.current.isSpeaking = speaking;
+        },
+        onLevel: (rms) => {
+          audioSignalRef.current.rms = rms;
+          setMicLevel(rms);
+        },
         onPartial: (id, txt) => {
           if (partialTimerRef.current) clearTimeout(partialTimerRef.current);
           partialTimerRef.current = setTimeout(() => {
@@ -1041,7 +1066,7 @@ export function App() {
         onError: (msg) => {
           setBannerError(msg);
           setIsMicActive(false);
-          setMicLevel(0);
+          resetAudioSignal();
         },
       });
       return;
@@ -1050,13 +1075,23 @@ export function App() {
     if (!micChunkerRef.current) micChunkerRef.current = new VadMicChunker();
     setIsMicActive(true);
     await micChunkerRef.current.start({
-      onLevel: (rms) => setMicLevel(rms),
+      onAnalyser: (analyser) => {
+        audioSignalRef.current.analyser = analyser;
+      },
+      onSpeechState: (speaking) => {
+        audioSignalRef.current.isSpeaking = speaking;
+      },
+      onLevel: (rms) => {
+        audioSignalRef.current.rms = rms;
+        setMicLevel(rms);
+      },
       onChunk: (wavBlob, durationSec) => {
         void transcribeAudioChunk(wavBlob, durationSec);
       },
       onError: (msg) => {
         setBannerError(msg);
         setIsMicActive(false);
+        resetAudioSignal();
       },
     });
   }, [isMicActive, processUtterance, recordTelemetry, transcribeAudioChunk]);
@@ -1087,6 +1122,9 @@ export function App() {
     webSpeechRef.current?.stop();
     micChunkerRef.current?.stop();
     realtimeAsrRef.current?.stop();
+    waveformTapRef.current?.stop();
+    audioSignalRef.current = { analyser: null, rms: 0, isSpeaking: false };
+    setMicLevel(0);
     for (const ac of activeAbortRef.current) ac.abort();
     activeAbortRef.current.clear();
     for (const tid of fxTimersRef.current) clearTimeout(tid);
@@ -1121,6 +1159,7 @@ export function App() {
       webSpeechRef.current?.stop();
       micChunkerRef.current?.stop();
       realtimeAsrRef.current?.stop();
+      waveformTapRef.current?.stop();
       for (const ac of activeAbortRef.current) ac.abort();
       for (const tid of fxTimersRef.current) clearTimeout(tid);
     };
@@ -1316,6 +1355,7 @@ export function App() {
             activePhraseKey={activePhraseKey}
             metaPrompt={metaPrompt}
             isMicActive={isMicActive}
+            audioSignalRef={audioSignalRef}
             onSelectPhrase={setFocusedPhraseKey}
             onHoverPhrase={setHoveredPhraseKey}
             onSubmitText={(txt) => void processUtterance(`txt_${Date.now()}`, txt, false)}

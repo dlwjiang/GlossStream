@@ -123,6 +123,7 @@ export class VadMicChunker {
   private stream: MediaStream | null = null;
   private ctx: AudioContext | null = null;
   private processor: ScriptProcessorNode | null = null;
+  private analyser: AnalyserNode | null = null;
   private chunks: Float32Array[] = [];
   private preRoll: Float32Array[] = [];
   private totalSamples = 0;
@@ -132,6 +133,8 @@ export class VadMicChunker {
   async start(options: {
     onChunk: (wavBlob: Blob, durationSec: number) => void;
     onLevel?: (rms: number) => void;
+    onSpeechState?: (isSpeaking: boolean) => void;
+    onAnalyser?: (analyser: AnalyserNode) => void;
     onError: (msg: string) => void;
     minChunkSec?: number;
     maxChunkSec?: number;
@@ -155,6 +158,13 @@ export class VadMicChunker {
       const ctx = new AudioContext();
       this.ctx = ctx;
       const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.72;
+      source.connect(analyser);
+      this.analyser = analyser;
+      options.onAnalyser?.(analyser);
+
       const processor = ctx.createScriptProcessor(4096, 1, 1);
       this.processor = processor;
 
@@ -197,6 +207,7 @@ export class VadMicChunker {
             }
             this.preRoll = [];
           }
+          if (!this.hasSpeech) options.onSpeechState?.(true);
           this.hasSpeech = true;
           this.silenceMs = 0;
         } else if (this.hasSpeech) {
@@ -210,6 +221,7 @@ export class VadMicChunker {
           this.chunks.push(pcm16k);
           this.totalSamples += pcm16k.length;
           if (this.totalSamples >= maxSamples || (this.totalSamples >= minSamples && this.silenceMs >= pauseLimit)) {
+            options.onSpeechState?.(false);
             flush();
           }
         }
@@ -227,6 +239,12 @@ export class VadMicChunker {
   }
 
   stop(): void {
+    try {
+      this.analyser?.disconnect();
+    } catch {
+      // ignore
+    }
+    this.analyser = null;
     try {
       this.processor?.disconnect();
     } catch {
@@ -246,6 +264,67 @@ export class VadMicChunker {
     this.totalSamples = 0;
     this.hasSpeech = false;
     this.silenceMs = 0;
+  }
+}
+
+/**
+ * Lightweight passive mic AnalyserNode tap used alongside Web Speech API so the
+ * live waveform visualizer works across every microphone ASR provider.
+ */
+export class MicWaveformTap {
+  private stream: MediaStream | null = null;
+  private ctx: AudioContext | null = null;
+  private analyser: AnalyserNode | null = null;
+  private stopped = false;
+
+  async start(onAnalyser: (analyser: AnalyserNode) => void): Promise<void> {
+    this.stop();
+    this.stopped = false;
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      if (this.stopped) {
+        for (const t of stream.getTracks()) t.stop();
+        return;
+      }
+      this.stream = stream;
+      const ctx = new AudioContext();
+      this.ctx = ctx;
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.72;
+      source.connect(analyser);
+      this.analyser = analyser;
+      onAnalyser(analyser);
+    } catch {
+      // Best-effort visualization only — never block Web Speech if mic tap fails
+    }
+  }
+
+  stop(): void {
+    this.stopped = true;
+    try {
+      this.analyser?.disconnect();
+    } catch {
+      // ignore
+    }
+    this.analyser = null;
+    if (this.ctx) {
+      void this.ctx.close();
+      this.ctx = null;
+    }
+    if (this.stream) {
+      for (const t of this.stream.getTracks()) t.stop();
+      this.stream = null;
+    }
   }
 }
 

@@ -197,6 +197,7 @@ export class OpenAIRealtimeTranscriber {
   private stream: MediaStream | null = null;
   private ctx: AudioContext | null = null;
   private processor: ScriptProcessorNode | null = null;
+  private analyser: AnalyserNode | null = null;
   private itemTexts = new Map<string, string>();
   private activeItemId: string | null = null;
   private preRoll: Float32Array[] = [];
@@ -219,6 +220,8 @@ export class OpenAIRealtimeTranscriber {
       audioSeconds: number,
     ) => void;
     onLevel?: (rms: number) => void;
+    onSpeechState?: (isSpeaking: boolean) => void;
+    onAnalyser?: (analyser: AnalyserNode) => void;
     onError: (msg: string) => void;
   }): Promise<void> {
     this.stop();
@@ -346,6 +349,13 @@ export class OpenAIRealtimeTranscriber {
       }
       this.ctx = ctx;
       const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.72;
+      source.connect(analyser);
+      this.analyser = analyser;
+      options.onAnalyser?.(analyser);
+
       const processor = ctx.createScriptProcessor(2048, 1, 1);
       this.processor = processor;
 
@@ -414,6 +424,7 @@ export class OpenAIRealtimeTranscriber {
             ...step.next,
             appendedSamples: step.next.appendedSamples + preSamples,
           };
+          options.onSpeechState?.(true);
           return;
         }
 
@@ -427,6 +438,7 @@ export class OpenAIRealtimeTranscriber {
         const totalSamples = this.vad.appendedSamples + pcm24k.length;
         appendPcm(pcm24k);
         this.vad = step.next;
+        options.onSpeechState?.(false);
         commitTurn(totalSamples);
       };
 
@@ -443,6 +455,12 @@ export class OpenAIRealtimeTranscriber {
 
   stop(): void {
     this.stopped = true;
+    try {
+      this.analyser?.disconnect();
+    } catch {
+      // ignore
+    }
+    this.analyser = null;
     try {
       this.processor?.disconnect();
     } catch {
