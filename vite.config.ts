@@ -152,6 +152,13 @@ function localEnvProxyPlugin(): Plugin {
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), localEnvProxyPlugin()],
+  server: {
+    headers: {
+      // Enables SharedArrayBuffer -> 4-thread SIMD WASM for GlossTrigger-v2
+      "Cross-Origin-Opener-Policy": "same-origin",
+      "Cross-Origin-Embedder-Policy": "credentialless",
+    },
+  },
   optimizeDeps: {
     exclude: ["onnxruntime-web"],
   },

@@ -56,6 +56,7 @@ export class VadMicChunker {
   private ctx: AudioContext | null = null;
   private processor: ScriptProcessorNode | null = null;
   private chunks: Float32Array[] = [];
+  private preRoll: Float32Array[] = [];
   private totalSamples = 0;
   private hasSpeech = false;
   private silenceMs = 0;
@@ -69,9 +70,9 @@ export class VadMicChunker {
     pauseMs?: number;
   }): Promise<void> {
     this.stop();
-    const minSamples = (options.minChunkSec ?? 1.2) * 16000;
-    const maxSamples = (options.maxChunkSec ?? 4.5) * 16000;
-    const pauseLimit = options.pauseMs ?? 700;
+    const minSamples = (options.minChunkSec ?? 0.7) * 16000;
+    const maxSamples = (options.maxChunkSec ?? 2.2) * 16000;
+    const pauseLimit = options.pauseMs ?? 380;
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -120,11 +121,21 @@ export class VadMicChunker {
         options.onLevel?.(rms);
 
         const frameMs = (pcm16k.length / 16000) * 1000;
-        if (rms > 0.012) {
+        if (rms > 0.008) {
+          if (!this.hasSpeech && this.preRoll.length > 0) {
+            for (const pr of this.preRoll) {
+              this.chunks.push(pr);
+              this.totalSamples += pr.length;
+            }
+            this.preRoll = [];
+          }
           this.hasSpeech = true;
           this.silenceMs = 0;
         } else if (this.hasSpeech) {
           this.silenceMs += frameMs;
+        } else {
+          this.preRoll.push(pcm16k);
+          if (this.preRoll.length > 2) this.preRoll.shift();
         }
 
         if (this.hasSpeech) {
@@ -160,6 +171,7 @@ export class VadMicChunker {
       this.stream = null;
     }
     this.chunks = [];
+    this.preRoll = [];
     this.totalSamples = 0;
     this.hasSpeech = false;
     this.silenceMs = 0;

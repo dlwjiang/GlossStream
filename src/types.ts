@@ -126,14 +126,14 @@ export const ASR_MODELS: Record<AsrProvider, { value: string; label: string }[]>
     { value: "whisper-1", label: "whisper-1 ($0.006/min)" },
   ],
   gemini: [
-    { value: "gemini-2.5-flash-lite", label: "gemini-2.5-flash-lite (Audio)" },
-    { value: "gemini-2.5-flash", label: "gemini-2.5-flash (Audio)" },
+    { value: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite (Fast Audio)" },
+    { value: "gemini-3.5-flash", label: "gemini-3.5-flash (Audio)" },
   ],
 };
 
 export const TRIGGER_MODELS: Record<TriggerProvider, { value: string; label: string }[]> = {
   "glosstrigger-v2": [
-    { value: "glosstrigger-v2-int8", label: "GlossTrigger-v2 Local ONNX ($0, <15ms)" },
+    { value: "glosstrigger-v2-int8", label: "GlossTrigger-v2 Local ONNX ($0, ~10ms)" },
   ],
   openai: [
     { value: "gpt-4.1-nano", label: "gpt-4.1-nano" },
@@ -141,20 +141,20 @@ export const TRIGGER_MODELS: Record<TriggerProvider, { value: string; label: str
     { value: "gpt-4o-mini", label: "gpt-4o-mini" },
   ],
   gemini: [
-    { value: "gemini-2.5-flash-lite", label: "gemini-2.5-flash-lite" },
-    { value: "gemini-2.5-flash", label: "gemini-2.5-flash" },
+    { value: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite" },
+    { value: "gemini-3.5-flash", label: "gemini-3.5-flash" },
   ],
   mock: [{ value: "heuristic-demo", label: "Offline Heuristic Demo ($0)" }],
 };
 
 export const GLOSSER_MODELS: Record<GlosserProvider, { value: string; label: string }[]> = {
   gemini: [
-    { value: "gemini-2.5-flash-lite", label: "gemini-2.5-flash-lite (SSE)" },
-    { value: "gemini-2.5-flash", label: "gemini-2.5-flash (SSE)" },
-    { value: "gemini-2.5-pro", label: "gemini-2.5-pro (SSE)" },
+    { value: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite (Fast SSE)" },
+    { value: "gemini-3.5-flash", label: "gemini-3.5-flash (SSE)" },
+    { value: "gemini-3-flash-preview", label: "gemini-3-flash-preview (SSE)" },
   ],
   openai: [
-    { value: "gpt-4.1-nano", label: "gpt-4.1-nano (SSE)" },
+    { value: "gpt-4.1-nano", label: "gpt-4.1-nano (Fast SSE)" },
     { value: "gpt-4.1-mini", label: "gpt-4.1-mini (SSE)" },
     { value: "gpt-4o-mini", label: "gpt-4o-mini (SSE)" },
     { value: "gpt-5-mini", label: "gpt-5-mini (SSE)" },
@@ -164,25 +164,38 @@ export const GLOSSER_MODELS: Record<GlosserProvider, { value: string; label: str
 
 export const COMBO_PRESETS: ComboPreset[] = [
   {
+    id: "recommended-realtime",
+    name: "Fast Live Mic (Hybrid)",
+    tagline: "Web Speech (~150ms interim) + Local GlossTrigger-v2 ($0) + Gemini 3.5 Flash-Lite SSE",
+    config: {
+      asrProvider: "webspeech",
+      asrModel: "zh-CN",
+      triggerProvider: "glosstrigger-v2",
+      triggerModel: "glosstrigger-v2-int8",
+      glosserProvider: "gemini",
+      glosserModel: "gemini-3.5-flash-lite",
+    },
+  },
+  {
     id: "recommended-hybrid",
-    name: "Recommended Hybrid",
-    tagline: "OpenAI Transcribe + Local GlossTrigger-v2 ($0) + Gemini Flash-Lite SSE",
+    name: "OpenAI Audio + Gemini",
+    tagline: "OpenAI Transcribe + Local GlossTrigger-v2 ($0) + Gemini 3.5 Flash-Lite SSE",
     config: {
       asrProvider: "openai",
       asrModel: "gpt-4o-mini-transcribe",
       triggerProvider: "glosstrigger-v2",
       triggerModel: "glosstrigger-v2-int8",
       glosserProvider: "gemini",
-      glosserModel: "gemini-2.5-flash-lite",
+      glosserModel: "gemini-3.5-flash-lite",
     },
   },
   {
     id: "all-openai-hybrid",
     name: "All-OpenAI Hybrid",
-    tagline: "OpenAI Transcribe + Local GlossTrigger-v2 ($0) + OpenAI 4.1-nano SSE",
+    tagline: "Web Speech + Local GlossTrigger-v2 ($0) + OpenAI 4.1-nano SSE",
     config: {
-      asrProvider: "openai",
-      asrModel: "gpt-4o-mini-transcribe",
+      asrProvider: "webspeech",
+      asrModel: "zh-CN",
       triggerProvider: "glosstrigger-v2",
       triggerModel: "glosstrigger-v2-int8",
       glosserProvider: "openai",
@@ -192,14 +205,14 @@ export const COMBO_PRESETS: ComboPreset[] = [
   {
     id: "pure-gemini-ab",
     name: "Pure Gemini A/B",
-    tagline: "Gemini Audio + Gemini Trigger + Gemini Flash-Lite (compare cost vs local trigger)",
+    tagline: "Gemini Audio + Gemini Trigger + Gemini 3.5 Flash-Lite (compare vs local trigger)",
     config: {
       asrProvider: "gemini",
-      asrModel: "gemini-2.5-flash-lite",
+      asrModel: "gemini-3.5-flash-lite",
       triggerProvider: "gemini",
-      triggerModel: "gemini-2.5-flash-lite",
+      triggerModel: "gemini-3.5-flash-lite",
       glosserProvider: "gemini",
-      glosserModel: "gemini-2.5-flash-lite",
+      glosserModel: "gemini-3.5-flash-lite",
     },
   },
   {

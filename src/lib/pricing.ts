@@ -34,6 +34,9 @@ export const PRICING_TABLE: Record<string, ModelPricing> = {
   "gpt-5-mini": { inputPerMillion: 0.25, outputPerMillion: 2.0 },
 
   // Google Gemini (text + inline audio approximation)
+  "gemini-3.5-flash-lite": { inputPerMillion: 0.1, outputPerMillion: 0.4, audioPerMinute: 0.0018 },
+  "gemini-3.5-flash": { inputPerMillion: 0.3, outputPerMillion: 2.5, audioPerMinute: 0.0045 },
+  "gemini-3-flash-preview": { inputPerMillion: 0.3, outputPerMillion: 2.5, audioPerMinute: 0.0045 },
   "gemini-2.5-flash-lite": { inputPerMillion: 0.1, outputPerMillion: 0.4, audioPerMinute: 0.0018 },
   "gemini-2.5-flash": { inputPerMillion: 0.3, outputPerMillion: 2.5, audioPerMinute: 0.0045 },
   "gemini-2.5-pro": { inputPerMillion: 1.25, outputPerMillion: 10.0 },

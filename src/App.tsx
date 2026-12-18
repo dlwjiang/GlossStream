@@ -102,6 +102,7 @@ export function App() {
   const webSpeechRef = useRef<WebSpeechStreamer | null>(null);
   const micChunkerRef = useRef<VadMicChunker | null>(null);
   const partialTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestPartialSeqRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
     configRef.current = config;
@@ -126,11 +127,13 @@ export function App() {
         const oai = Boolean(data.openaiConfigured);
         const gem = Boolean(data.geminiConfigured);
         setEnvProxy({ openai: oai, gemini: gem });
-        // If user is still on initial Zero-Key Demo mock glosser, auto-upgrade to hybrid
+        // If user is still on initial Zero-Key Demo mock glosser, auto-upgrade to Fast Live Mic Hybrid
         setConfig((prev) => {
           if (prev.glosserProvider !== "mock") return prev;
-          if (gem) return { ...COMBO_PRESETS[0].config };
-          if (oai) return { ...COMBO_PRESETS[1].config };
+          const gemPreset = COMBO_PRESETS.find((p) => p.id === "recommended-realtime")?.config;
+          const oaiPreset = COMBO_PRESETS.find((p) => p.id === "all-openai-hybrid")?.config;
+          if (gem && gemPreset) return { ...gemPreset };
+          if (oai && oaiPreset) return { ...oaiPreset };
           return prev;
         });
       })
@@ -391,8 +394,15 @@ export function App() {
         ];
       });
 
+      const seq = (latestPartialSeqRef.current.get(utteranceId) ?? 0) + 1;
+      latestPartialSeqRef.current.set(utteranceId, seq);
+
       try {
         const trig = await runStage2Trigger(cleaned, isPartial);
+        // Drop stale partial result if a newer partial or final update already arrived
+        if (isPartial && latestPartialSeqRef.current.get(utteranceId) !== seq) {
+          return;
+        }
 
         setUtterances((prev) =>
           prev.map((u) =>
@@ -427,14 +437,24 @@ export function App() {
           });
         }
 
-        // Dispatch Stage 3 glosses on finalized utterances (or high-confidence spans)
-        if (!isPartial) {
-          const activeSpans = filterSpansForThreshold(
-            trig.spans,
-            thresholdRef.current,
-            knownSetRef.current,
-          );
-          for (const sp of activeSpans) {
+        // Speculative real-time glossing:
+        // - Final utterances: dispatch every active span above threshold.
+        // - Partial utterances (with local GlossTrigger-v2): dispatch stable, already-completed
+        //   mid-sentence spans (trailing buffer >= 4 chars & conf >= 0.55) immediately so cards
+        //   stream in WHILE the speaker is still talking!
+        const activeSpans = filterSpansForThreshold(
+          trig.spans,
+          thresholdRef.current,
+          knownSetRef.current,
+        );
+        for (const sp of activeSpans) {
+          if (!isPartial) {
+            void triggerGlossForSpan(utteranceId, cleaned, trig.domain, sp);
+          } else if (
+            trig.provider === "glosstrigger-v2" &&
+            sp.end <= cleaned.length - 4 &&
+            sp.conf >= 0.55
+          ) {
             void triggerGlossForSpan(utteranceId, cleaned, trig.domain, sp);
           }
         }
@@ -574,9 +594,14 @@ export function App() {
       webSpeechRef.current.start({
         lang: cfg.asrProvider === "webspeech" ? cfg.asrModel : "zh-CN",
         onInterim: (txt) => {
-          void processUtterance(interimIdRef.current, txt, true);
+          const id = interimIdRef.current;
+          if (partialTimerRef.current) clearTimeout(partialTimerRef.current);
+          partialTimerRef.current = setTimeout(() => {
+            void processUtterance(id, txt, true);
+          }, 80);
         },
         onFinal: (txt) => {
+          if (partialTimerRef.current) clearTimeout(partialTimerRef.current);
           const id = interimIdRef.current;
           interimIdRef.current = `ws_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
           void processUtterance(id, txt, false);

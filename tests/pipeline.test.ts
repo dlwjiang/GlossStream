@@ -11,6 +11,7 @@ import {
   estimateTokenCostUsd,
 } from "../src/lib/pricing";
 import { parseGeminiSseLine } from "../src/lib/providers/gemini";
+import { migratePipelineConfig } from "../src/lib/storage";
 import { extractTermsMock } from "../src/lib/providers/mock";
 import { parseOpenAISseLine } from "../src/lib/providers/openai";
 import { detectEffectiveLang, parseCloudTriggerJson } from "../src/lib/providers/prompts";
@@ -34,7 +35,7 @@ describe("OpenAI & Gemini SSE parsers", () => {
   it("parses Gemini alt=sse streaming chunks & usageMetadata", () => {
     expect(
       parseGeminiSseLine(
-        'data: {"candidates":[{"content":{"parts":[{"text":"缓存注意力键值"}]}}],"usageMetadata":{"promptTokenCount":120,"candidatesTokenCount":14}}',
+        'data: {"candidates":[{"content":{"parts":[{"text":"internal thought","thought":true},{"text":"缓存注意力键值"}]}}],"usageMetadata":{"promptTokenCount":120,"candidatesTokenCount":14}}',
       ),
     ).toEqual({
       delta: "缓存注意力键值",
@@ -42,6 +43,18 @@ describe("OpenAI & Gemini SSE parsers", () => {
       outputTokens: 14,
     });
     expect(parseGeminiSseLine("event: message")).toEqual({});
+
+    const migrated = migratePipelineConfig({
+      asrProvider: "gemini",
+      asrModel: "gemini-2.5-flash-lite",
+      triggerProvider: "gemini",
+      triggerModel: "gemini-2.5-flash",
+      glosserProvider: "gemini",
+      glosserModel: "gemini-2.5-flash-lite",
+    });
+    expect(migrated.asrModel).toBe("gemini-3.5-flash-lite");
+    expect(migrated.triggerModel).toBe("gemini-3.5-flash-lite");
+    expect(migrated.glosserModel).toBe("gemini-3.5-flash-lite");
   });
 });
 

@@ -22,6 +22,23 @@ function buildGeminiUrl(baseUrl: string, path: string, apiKey: string, extraQuer
   return `${baseUrl}${path}${qs ? `?${qs}` : ""}`;
 }
 
+function buildGeminiGenerationConfig(
+  model: string,
+  opts: { maxOutputTokens: number; temperature?: number; responseMimeType?: string },
+): Record<string, unknown> {
+  const cfg: Record<string, unknown> = {
+    maxOutputTokens: opts.maxOutputTokens,
+  };
+  if (opts.responseMimeType) cfg.responseMimeType = opts.responseMimeType;
+  // Gemini 3 / 3.5 Flash-Lite: force MINIMAL thinking for lowest TTFT and avoid unsupported custom temperature
+  if (model.startsWith("gemini-3")) {
+    cfg.thinkingConfig = { thinkingLevel: "MINIMAL" };
+  } else if (opts.temperature !== undefined) {
+    cfg.temperature = opts.temperature;
+  }
+  return cfg;
+}
+
 /** Pure SSE line parser for Gemini streamGenerateContent?alt=sse chunks (unit-tested). */
 export function parseGeminiSseLine(line: string): {
   delta?: string;
@@ -34,11 +51,14 @@ export function parseGeminiSseLine(line: string): {
   if (!payload || payload === "[DONE]") return {};
   try {
     const obj = JSON.parse(payload) as {
-      candidates?: { content?: { parts?: { text?: string }[] } }[];
+      candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[];
       usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
     };
     const parts = obj.candidates?.[0]?.content?.parts ?? [];
-    const delta = parts.map((p) => p.text ?? "").join("");
+    const delta = parts
+      .filter((p) => !p.thought)
+      .map((p) => p.text ?? "")
+      .join("");
     return {
       delta: delta.length > 0 ? delta : undefined,
       inputTokens: obj.usageMetadata?.promptTokenCount,
@@ -93,7 +113,10 @@ export async function transcribeGemini(params: {
           ],
         },
       ],
-      generationConfig: { temperature: 0, maxOutputTokens: 256 },
+      generationConfig: buildGeminiGenerationConfig(params.model, {
+        temperature: 0,
+        maxOutputTokens: 256,
+      }),
     }),
   });
   if (!res.ok) {
@@ -101,10 +124,11 @@ export async function transcribeGemini(params: {
     throw new Error(`Gemini Audio ${res.status}: ${errText.slice(0, 220)}`);
   }
   const data = (await res.json()) as {
-    candidates?: { content?: { parts?: { text?: string }[] } }[];
+    candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[];
     usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
   };
   const text = (data.candidates?.[0]?.content?.parts ?? [])
+    .filter((p) => !p.thought)
     .map((p) => p.text ?? "")
     .join("")
     .trim();
@@ -134,11 +158,11 @@ export async function extractTermsGemini(params: {
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: TRIGGER_SYSTEM_PROMPT }] },
       contents: [{ role: "user", parts: [{ text: params.text }] }],
-      generationConfig: {
+      generationConfig: buildGeminiGenerationConfig(params.model, {
         temperature: 0,
         responseMimeType: "application/json",
         maxOutputTokens: 320,
-      },
+      }),
     }),
   });
   if (!res.ok) {
@@ -146,10 +170,13 @@ export async function extractTermsGemini(params: {
     throw new Error(`Gemini Trigger ${res.status}: ${errText.slice(0, 220)}`);
   }
   const data = (await res.json()) as {
-    candidates?: { content?: { parts?: { text?: string }[] } }[];
+    candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[];
     usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
   };
-  const content = (data.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? "").join("");
+  const content = (data.candidates?.[0]?.content?.parts ?? [])
+    .filter((p) => !p.thought)
+    .map((p) => p.text ?? "")
+    .join("");
   const parsed = parseCloudTriggerJson(content, params.text);
   return {
     spans: parsed.spans,
@@ -195,7 +222,10 @@ export async function streamGlossGemini(params: StreamGlossParams): Promise<Stre
           ],
         },
       ],
-      generationConfig: { temperature: 0.2, maxOutputTokens: 120 },
+      generationConfig: buildGeminiGenerationConfig(params.model, {
+        temperature: 0.2,
+        maxOutputTokens: 120,
+      }),
     }),
   });
   if (!res.ok) {

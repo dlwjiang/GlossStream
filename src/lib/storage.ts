@@ -12,9 +12,36 @@ export const DEFAULT_API_KEYS: ApiKeys = {
   geminiBaseUrl: "https://generativelanguage.googleapis.com/v1beta",
 };
 
+const ZERO_KEY_PRESET =
+  COMBO_PRESETS.find((p) => p.id === "zero-key-demo")?.config ?? COMBO_PRESETS[COMBO_PRESETS.length - 1].config;
+
 export const DEFAULT_PIPELINE_CONFIG: PipelineConfig = {
-  ...COMBO_PRESETS[4].config, // Zero-Key Demo works out of the box; switches seamlessly once keys are saved
+  ...ZERO_KEY_PRESET,
 };
+
+const DEPRECATED_GEMINI_MODEL_MAP: Record<string, string> = {
+  "gemini-2.5-flash-lite": "gemini-3.5-flash-lite",
+  "gemini-2.5-flash": "gemini-3.5-flash-lite",
+  "gemini-2.5-pro": "gemini-3.5-flash",
+};
+
+export function migratePipelineConfig(cfg: PipelineConfig): PipelineConfig {
+  return {
+    ...cfg,
+    asrModel:
+      cfg.asrProvider === "gemini"
+        ? (DEPRECATED_GEMINI_MODEL_MAP[cfg.asrModel] ?? cfg.asrModel)
+        : cfg.asrModel,
+    triggerModel:
+      cfg.triggerProvider === "gemini"
+        ? (DEPRECATED_GEMINI_MODEL_MAP[cfg.triggerModel] ?? cfg.triggerModel)
+        : cfg.triggerModel,
+    glosserModel:
+      cfg.glosserProvider === "gemini"
+        ? (DEPRECATED_GEMINI_MODEL_MAP[cfg.glosserModel] ?? cfg.glosserModel)
+        : cfg.glosserModel,
+  };
+}
 
 export function loadApiKeys(): ApiKeys {
   if (typeof window === "undefined") return { ...DEFAULT_API_KEYS };
@@ -43,7 +70,7 @@ export function loadPipelineConfig(): PipelineConfig {
     const raw = window.localStorage.getItem(CONFIG_STORAGE);
     if (!raw) return { ...DEFAULT_PIPELINE_CONFIG };
     const parsed = JSON.parse(raw) as Partial<PipelineConfig>;
-    return { ...DEFAULT_PIPELINE_CONFIG, ...parsed };
+    return migratePipelineConfig({ ...DEFAULT_PIPELINE_CONFIG, ...parsed });
   } catch {
     return { ...DEFAULT_PIPELINE_CONFIG };
   }

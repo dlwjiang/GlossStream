@@ -101,7 +101,7 @@ export function ApiKeyModal({ isOpen, keys, envProxy, onSave, onClose }: ApiKeyM
             <label className="flex items-center justify-between text-xs font-medium text-zinc-700">
               <span>
                 Google Gemini API Key{" "}
-                <span className="font-normal text-zinc-400">(Gemini 2.5 Flash-Lite / Flash / Pro)</span>
+                <span className="font-normal text-zinc-400">(Gemini 3.5 Flash-Lite / Flash)</span>
               </span>
               {envProxy?.gemini && !draft.geminiApiKey.trim() && (
                 <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">

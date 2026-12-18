@@ -680,6 +680,13 @@ export class GlossTriggerV2Engine {
             this.provider = "cpu";
           }
         }
+        // Warm up once so the first live spoken utterance doesn't pay WebGPU/WASM JIT compile lag
+        try {
+          const warmupIds = new BigInt64Array([2n, 10n, 1n]);
+          await this.session.run({ input_ids: new ortMod.Tensor("int64", warmupIds, [1, 3]) });
+        } catch {
+          // ignore warmup errors
+        }
         options.onProgress?.({ status: "ready", provider: this.provider ?? "wasm" });
       } catch (err) {
         this.loadPromise = null;
