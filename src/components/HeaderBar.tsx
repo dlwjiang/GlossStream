@@ -7,6 +7,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  Wand2,
 } from "lucide-react";
 import {
   getMetaPromptPreset,
@@ -35,6 +36,8 @@ interface HeaderBarProps {
   isMicActive: boolean;
   micLevel: number;
   onToggleMic: () => void;
+  liveFx: boolean;
+  onToggleLiveFx: () => void;
   onClear: () => void;
   onOpenKeys: () => void;
 }
@@ -67,6 +70,8 @@ export function HeaderBar({
   isMicActive,
   micLevel,
   onToggleMic,
+  liveFx,
+  onToggleLiveFx,
   onClear,
   onOpenKeys,
 }: HeaderBarProps) {
@@ -259,6 +264,24 @@ export function HeaderBar({
             ) : (
               <ChevronDown className="h-3 w-3 opacity-60" />
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleLiveFx}
+            title={
+              liveFx
+                ? "Live pixel animations ON (click to switch to quiet editorial mode)"
+                : "Live pixel animations OFF (click to enable scanner, throw & scribe FX)"
+            }
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition ${
+              liveFx
+                ? "border-amber-300 bg-amber-50/90 text-amber-900 hover:bg-amber-100/80"
+                : "border-[#e2dfd8] bg-white text-zinc-400 hover:border-zinc-400 hover:text-zinc-700"
+            }`}
+          >
+            <Wand2 className="h-3.5 w-3.5" />
+            <span className="hidden 2xl:inline">Live FX</span>
           </button>
 
           <button

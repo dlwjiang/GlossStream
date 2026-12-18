@@ -289,12 +289,23 @@ export interface Utterance {
   id: string;
   text: string;
   isPartial: boolean;
+  /** True while Stage 2 (Decisions / Trigger / 1-Pass) is actively scanning this clause */
+  isScanning?: boolean;
   domain: Domain;
   spans: ScoredSpan[];
   createdAt: number;
   asrLatencyMs?: number;
   triggerLatencyMs?: number;
   triggerProvider?: TriggerProvider;
+}
+
+export interface ThrowAnimationEvent {
+  id: string;
+  utteranceId: string;
+  phrase: string;
+  key: string;
+  colorIdx: number;
+  createdAt: number;
 }
 
 export interface GlossEntry {

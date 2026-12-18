@@ -10,6 +10,7 @@ import {
   type ScoredSpan,
   type Utterance,
 } from "../types";
+import { PixelListener, PixelScanner, PixelSurprise } from "./PixelCreatures";
 
 interface TranscriptPaneProps {
   utterances: Utterance[];
@@ -17,6 +18,8 @@ interface TranscriptPaneProps {
   knownKeys: Set<string>;
   phraseColorMap: Map<string, number>;
   activePhraseKey: string | null;
+  newlyCaughtKeys: Set<string>;
+  liveFx: boolean;
   metaPrompt: MetaPromptConfig;
   onSelectPhrase: (phraseKey: string) => void;
   onHoverPhrase: (phraseKey: string | null) => void;
@@ -62,10 +65,13 @@ function joinSeparator(prevText: string, nextText: string): string {
 }
 
 function renderHighlightedText(
+  utteranceId: string,
   text: string,
   spans: ScoredSpan[],
   phraseColorMap: Map<string, number>,
   activePhraseKey: string | null,
+  newlyCaughtKeys: Set<string>,
+  liveFx: boolean,
   onSelectPhrase: (key: string) => void,
   onHoverPhrase: (key: string | null) => void,
 ) {
@@ -83,11 +89,15 @@ function renderHighlightedText(
     const colorIdx = phraseColorMap.get(key) ?? i;
     const seqNum = colorIdx + 1;
     const isActive = activePhraseKey === key;
+    const isJustCaught = liveFx && newlyCaughtKeys.has(key);
     const color = getGlossColor(colorIdx);
+
     nodes.push(
       <button
         key={`s_${i}_${sp.start}`}
         type="button"
+        data-utt-span={`${utteranceId}:${key}`}
+        data-phrase-key={key}
         onClick={() => onSelectPhrase(key)}
         onMouseEnter={() => onHoverPhrase(key)}
         onMouseLeave={() => onHoverPhrase(null)}
@@ -97,8 +107,15 @@ function renderHighlightedText(
           borderBottom: `1.5px solid ${isActive ? color.ring : color.border}`,
           boxShadow: isActive ? `0 0 0 1.5px ${color.ring}` : undefined,
         }}
-        className="mx-[1px] inline-flex items-baseline gap-1 rounded-[4px] px-1.5 py-[1px] text-left font-medium text-zinc-950 transition hover:brightness-95"
+        className={`relative mx-[1px] inline-flex items-baseline gap-1 rounded-[4px] px-1.5 py-[1px] text-left font-medium text-zinc-950 transition hover:brightness-95 ${
+          isJustCaught ? "phrase-catch-pop" : ""
+        }`}
       >
+        {isJustCaught && (
+          <span className="pointer-events-none absolute -top-4 left-1/2 z-20">
+            <PixelSurprise size={16} />
+          </span>
+        )}
         <span
           className="font-mono-tabular text-[10px] font-semibold leading-none select-none"
           style={{ color: color.dot }}
@@ -123,6 +140,8 @@ export function TranscriptPane({
   knownKeys,
   phraseColorMap,
   activePhraseKey,
+  newlyCaughtKeys,
+  liveFx,
   metaPrompt,
   onSelectPhrase,
   onHoverPhrase,
@@ -135,6 +154,7 @@ export function TranscriptPane({
   const activePreset = getMetaPromptPreset(metaPrompt.modeId);
   const latestUtt = utterances.length > 0 ? utterances[utterances.length - 1] : null;
   const hasLivePartial = utterances.some((u) => u.isPartial);
+  const hasActiveScanning = utterances.some((u) => u.isScanning);
 
   // Group continuous utterances into clean paragraphs (new paragraph after >15s pause)
   const paragraphs = useMemo(() => {
@@ -186,7 +206,6 @@ export function TranscriptPane({
     setIsAutoScrollLocked(true);
   };
 
-  // Put active mode's sample first if it isn't already represented
   const quickPills = useMemo(() => {
     const pills: { label: string; text: string }[] = [
       { label: `${activePreset.shortLabel} Sample`, text: activePreset.sampleUtterance },
@@ -213,9 +232,23 @@ export function TranscriptPane({
               <span className="uppercase">{latestUtt.domain}</span>
             </span>
           )}
-          {hasLivePartial && (
-            <span className="inline-flex items-center gap-1 font-mono-tabular text-[10px] text-amber-700">
-              <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
+          {hasActiveScanning && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 font-mono-tabular text-[10px] font-medium text-indigo-700">
+              {liveFx ? (
+                <PixelScanner size={14} />
+              ) : (
+                <span className="h-1.5 w-1.5 rounded-full bg-indigo-500 animate-pulse" />
+              )}
+              <span>scanning</span>
+            </span>
+          )}
+          {hasLivePartial && !hasActiveScanning && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 font-mono-tabular text-[10px] font-medium text-amber-700">
+              {liveFx ? (
+                <PixelListener size={14} />
+              ) : (
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
+              )}
               <span>listening</span>
             </span>
           )}
@@ -240,44 +273,77 @@ export function TranscriptPane({
       {/* Continuous Paragraph Transcript — fills 100% available height */}
       <div
         ref={scrollRef}
+        data-transcript-stage="true"
         onScroll={handleScroll}
         className="editorial-scroll relative flex-1 min-h-0 overflow-y-auto px-4 py-4 pb-8 space-y-3.5"
       >
         {utterances.length === 0 ? (
           <div className="flex h-full min-h-[240px] flex-col items-center justify-center text-center px-4">
+            {liveFx && (
+              <div className="mb-2.5 flex items-center gap-3 opacity-85">
+                <PixelListener size={24} />
+                <PixelScanner size={26} />
+              </div>
+            )}
             <p className="text-sm font-medium text-zinc-700">
               Press <span className="font-semibold text-zinc-950">Start Mic</span> or test a sample below.
             </p>
             <p className="mt-1.5 max-w-xs text-xs leading-relaxed text-zinc-400">
-              Spoken EN/ZH code-switching flows here with numbered, color-matched phrases linked directly to their bilingual glosses.
+              Spoken EN/ZH code-switching flows here — watch the pixel scanner analyze clauses and toss key concepts into the bilingual board.
             </p>
           </div>
         ) : (
           paragraphs.map((group, pIdx) => (
             <p
               key={group[0].id ?? pIdx}
-              className="text-[14px] leading-[1.85] text-zinc-700 break-words"
+              className="text-[14px] leading-[1.9] text-zinc-700 break-words"
             >
               {group.map((utt, uIdx) => {
                 const visibleSpans = filterSpansForThreshold(utt.spans, threshold, knownKeys);
                 const sep = uIdx > 0 ? joinSeparator(group[uIdx - 1].text, utt.text) : "";
+                const showScanning = Boolean(utt.isScanning);
                 return (
-                  <span
-                    key={utt.id}
-                    className={utt.isPartial ? "text-zinc-500" : undefined}
-                  >
+                  <span key={utt.id}>
                     {sep}
-                    {renderHighlightedText(
-                      utt.text,
-                      visibleSpans,
-                      phraseColorMap,
-                      activePhraseKey,
-                      onSelectPhrase,
-                      onHoverPhrase,
-                    )}
-                    {utt.isPartial && (
-                      <span className="ml-0.5 inline-block h-3.5 w-0.5 align-middle bg-zinc-400 animate-pulse" />
-                    )}
+                    <span
+                      className={
+                        showScanning && liveFx
+                          ? "transcript-scanning-clause text-zinc-900"
+                          : utt.isPartial
+                            ? "text-zinc-500"
+                            : undefined
+                      }
+                    >
+                      {renderHighlightedText(
+                        utt.id,
+                        utt.text,
+                        visibleSpans,
+                        phraseColorMap,
+                        activePhraseKey,
+                        newlyCaughtKeys,
+                        liveFx,
+                        onSelectPhrase,
+                        onHoverPhrase,
+                      )}
+                      {showScanning && liveFx && (
+                        <span
+                          className="ml-1 inline-flex items-center gap-1 rounded-full bg-indigo-100/90 px-1.5 py-0.5 align-middle font-mono-tabular text-[10px] font-medium text-indigo-800"
+                          title="Stage 2 scanner analyzing this clause..."
+                        >
+                          <PixelScanner size={16} />
+                          <span>analyzing</span>
+                        </span>
+                      )}
+                      {utt.isPartial && (
+                        liveFx ? (
+                          <span className="ml-1 inline-flex items-center align-middle">
+                            <PixelListener size={16} />
+                          </span>
+                        ) : (
+                          <span className="ml-0.5 inline-block h-3.5 w-0.5 align-middle bg-zinc-400 animate-pulse" />
+                        )
+                      )}
+                    </span>
                   </span>
                 );
               })}

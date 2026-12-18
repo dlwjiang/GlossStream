@@ -27,19 +27,272 @@
   }
 }
 
+/* ==========================================================================
+   Live Pipeline Animations & Pixel Creature Choreography
+   ========================================================================== */
+
 @keyframes glossArrive {
-  from {
+  0% {
     opacity: 0;
-    transform: translateY(-4px);
+    transform: translateY(-6px) scale(0.97);
   }
-  to {
+  65% {
     opacity: 1;
-    transform: translateY(0);
+    transform: translateY(1px) scale(1.008);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
   }
 }
 
 .gloss-arrive {
-  animation: glossArrive 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: glossArrive 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Scanning sweep over an in-flight transcript clause */
+@keyframes scanSweep {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.transcript-scanning-clause {
+  background-image: linear-gradient(
+    90deg,
+    rgba(224, 231, 255, 0.25) 0%,
+    rgba(199, 210, 254, 0.72) 45%,
+    rgba(254, 243, 199, 0.78) 55%,
+    rgba(224, 231, 255, 0.25) 100%
+  );
+  background-size: 220% 100%;
+  animation: scanSweep 1.35s linear infinite;
+  border-radius: 5px;
+  padding: 1px 4px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+/* Pixel character step-frame motions */
+@keyframes pixelBob {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
+.pixel-bob {
+  animation: pixelBob 0.55s steps(2, end) infinite;
+}
+
+@keyframes pixelScanHop {
+  0%, 100% {
+    transform: translate(0, 0);
+  }
+  25% {
+    transform: translate(-2px, -1px);
+  }
+  50% {
+    transform: translate(0, 0);
+  }
+  75% {
+    transform: translate(2px, -1px);
+  }
+}
+
+.pixel-scan-hop {
+  animation: pixelScanHop 0.75s steps(2, end) infinite;
+}
+
+@keyframes pixelLensSearch {
+  0%, 100% {
+    transform: translate(0, 0);
+  }
+  50% {
+    transform: translate(1px, -1px);
+  }
+}
+
+.pixel-lens-search {
+  animation: pixelLensSearch 0.38s steps(2, end) infinite;
+}
+
+@keyframes pixelSurprisePop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.4);
+  }
+  22% {
+    opacity: 1;
+    transform: translate(-50%, -4px) scale(1.22);
+  }
+  42% {
+    opacity: 1;
+    transform: translate(-50%, -2px) scale(1);
+  }
+  80% {
+    opacity: 1;
+    transform: translate(-50%, -5px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -10px) scale(0.85);
+  }
+}
+
+.pixel-surprise-pop {
+  animation: pixelSurprisePop 850ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes phraseCatchPop {
+  0% {
+    transform: scale(0.92);
+  }
+  40% {
+    transform: scale(1.08);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.phrase-catch-pop {
+  animation: phraseCatchPop 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes pixelScribeBob {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-1.5px);
+  }
+}
+
+.pixel-scribe-bob {
+  animation: pixelScribeBob 0.42s steps(2, end) infinite;
+}
+
+@keyframes pixelQuillWrite {
+  0%, 100% {
+    transform: translate(0, 0) rotate(0deg);
+  }
+  25% {
+    transform: translate(-1px, 1px) rotate(-8deg);
+  }
+  50% {
+    transform: translate(0.5px, 0) rotate(4deg);
+  }
+  75% {
+    transform: translate(-1px, 1px) rotate(-6deg);
+  }
+}
+
+.pixel-quill-write {
+  transform-origin: 11px 10px;
+  animation: pixelQuillWrite 0.28s steps(2, end) infinite;
+}
+
+@keyframes pixelSparkBurst {
+  0% {
+    opacity: 0;
+    transform: scale(0.3) rotate(0deg);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(1.2) rotate(12deg);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.7) rotate(24deg);
+  }
+}
+
+.pixel-spark-burst {
+  animation: pixelSparkBurst 700ms ease-out forwards;
+}
+
+@keyframes pixelPulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.25;
+  }
+}
+
+.pixel-pulse-fast {
+  animation: pixelPulse 0.45s steps(2, end) infinite;
+}
+
+.pixel-pulse-slow {
+  animation: pixelPulse 0.8s steps(2, end) infinite;
+}
+
+/* Parabolic concept toss from Transcript -> Gloss Board */
+@keyframes throwArcX {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.92);
+    opacity: 0.95;
+  }
+  15% {
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(var(--throw-dx, 320px), 0, 0) scale(1);
+    opacity: 0;
+  }
+}
+
+@keyframes throwArcY {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(-3deg);
+    animation-timing-function: cubic-bezier(0.2, 0.85, 0.35, 1);
+  }
+  48% {
+    transform: translate3d(0, var(--throw-peak-y, -90px), 0) rotate(3deg);
+    animation-timing-function: cubic-bezier(0.55, 0.05, 0.8, 0.3);
+  }
+  100% {
+    transform: translate3d(0, var(--throw-dy, -120px), 0) rotate(0deg);
+  }
+}
+
+.flying-concept-x {
+  animation: throwArcX 560ms cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
+  will-change: transform, opacity;
+}
+
+.flying-concept-y {
+  animation: throwArcY 560ms linear forwards;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gloss-arrive,
+  .transcript-scanning-clause,
+  .pixel-bob,
+  .pixel-scan-hop,
+  .pixel-lens-search,
+  .pixel-surprise-pop,
+  .phrase-catch-pop,
+  .pixel-scribe-bob,
+  .pixel-quill-write,
+  .pixel-spark-burst,
+  .pixel-pulse-fast,
+  .pixel-pulse-slow,
+  .flying-concept-x,
+  .flying-concept-y {
+    animation: none !important;
+  }
 }
 
 /* Subtle custom scrollbars for split transcript/margin panes */

@@ -170,22 +170,23 @@ export function saveKnownTerms(terms: string[]): void {
   }
 }
 
-export function loadPrefs(): { threshold: number; lang: LangPref } {
-  if (typeof window === "undefined") return { threshold: 0.42, lang: "AUTO" };
+export function loadPrefs(): { threshold: number; lang: LangPref; liveFx: boolean } {
+  if (typeof window === "undefined") return { threshold: 0.42, lang: "AUTO", liveFx: true };
   try {
     const raw = window.localStorage.getItem(PREFS_STORAGE);
-    if (!raw) return { threshold: 0.42, lang: "AUTO" };
-    const parsed = JSON.parse(raw) as { threshold?: number; lang?: LangPref };
+    if (!raw) return { threshold: 0.42, lang: "AUTO", liveFx: true };
+    const parsed = JSON.parse(raw) as { threshold?: number; lang?: LangPref; liveFx?: boolean };
     return {
       threshold: typeof parsed.threshold === "number" ? parsed.threshold : 0.42,
       lang: parsed.lang === "ZH" || parsed.lang === "EN" ? parsed.lang : "AUTO",
+      liveFx: typeof parsed.liveFx === "boolean" ? parsed.liveFx : true,
     };
   } catch {
-    return { threshold: 0.42, lang: "AUTO" };
+    return { threshold: 0.42, lang: "AUTO", liveFx: true };
   }
 }
 
-export function savePrefs(prefs: { threshold: number; lang: LangPref }): void {
+export function savePrefs(prefs: { threshold: number; lang: LangPref; liveFx: boolean }): void {
   if (typeof window === "undefined") return;
   try {
     window.localStorage.setItem(PREFS_STORAGE, JSON.stringify(prefs));

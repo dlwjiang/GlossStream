@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiKeyModal } from "./components/ApiKeyModal";
+import { FlyingConceptOverlay } from "./components/FlyingConceptOverlay";
 import { GlossMarginPane } from "./components/GlossMarginPane";
 import { HeaderBar } from "./components/HeaderBar";
 import { MetaPromptPanel } from "./components/MetaPromptPanel";
@@ -57,6 +58,7 @@ import {
   type PipelineConfig,
   type ScoredSpan,
   type TelemetryEvent,
+  type ThrowAnimationEvent,
   type TriggerResult,
   type Utterance,
 } from "./types";
@@ -73,6 +75,7 @@ export function App() {
   const initialPrefs = useMemo(() => loadPrefs(), []);
   const [threshold, setThreshold] = useState<number>(initialPrefs.threshold);
   const [lang, setLang] = useState<LangPref>(initialPrefs.lang);
+  const [liveFx, setLiveFx] = useState<boolean>(initialPrefs.liveFx);
   const [refilterMs, setRefilterMs] = useState<number>(0);
 
   const [keysOpen, setKeysOpen] = useState(false);
@@ -89,6 +92,10 @@ export function App() {
   const [glosses, setGlosses] = useState<GlossEntry[]>([]);
   const [focusedPhraseKey, setFocusedPhraseKey] = useState<string | null>(null);
   const [hoveredPhraseKey, setHoveredPhraseKey] = useState<string | null>(null);
+  const [throwEvents, setThrowEvents] = useState<ThrowAnimationEvent[]>([]);
+  const [newlyCaughtKeys, setNewlyCaughtKeys] = useState<Set<string>>(() => new Set());
+  const [freshGlossIds, setFreshGlossIds] = useState<Set<string>>(() => new Set());
+  const [justFinishedGlossIds, setJustFinishedGlossIds] = useState<Set<string>>(() => new Set());
   const [telemetry, setTelemetry] = useState<TelemetryEvent[]>([]);
   const sessionStartedRef = useRef<number>(Date.now());
 
@@ -116,9 +123,12 @@ export function App() {
   const keysRef = useRef(effectiveKeys);
   const thresholdRef = useRef(threshold);
   const langRef = useRef(lang);
+  const liveFxRef = useRef(liveFx);
   const metaPromptRef = useRef(metaPrompt);
   const knownSetRef = useRef<Set<string>>(new Set(knownTerms));
   const glossedKeysRef = useRef<Set<string>>(new Set());
+  const phraseColorIndexRef = useRef<Map<string, number>>(new Map());
+  const fxTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const activeAbortRef = useRef<Set<AbortController>>(new Set());
 
   const simRef = useRef<LiveTalkSimulator | null>(null);
@@ -194,8 +204,102 @@ export function App() {
   useEffect(() => {
     thresholdRef.current = threshold;
     langRef.current = lang;
-    savePrefs({ threshold, lang });
-  }, [threshold, lang]);
+    liveFxRef.current = liveFx;
+    savePrefs({ threshold, lang, liveFx });
+  }, [threshold, lang, liveFx]);
+
+  const scheduleFxTimer = useCallback((fn: () => void, delayMs: number) => {
+    const id = setTimeout(() => {
+      fxTimersRef.current.delete(id);
+      fn();
+    }, delayMs);
+    fxTimersRef.current.add(id);
+  }, []);
+
+  const getOrAssignColorIdx = useCallback((key: string): number => {
+    const existing = phraseColorIndexRef.current.get(key);
+    if (existing !== undefined) return existing;
+    const nextIdx = phraseColorIndexRef.current.size;
+    phraseColorIndexRef.current.set(key, nextIdx);
+    return nextIdx;
+  }, []);
+
+  const emitConceptCatchFx = useCallback(
+    (utteranceId: string, phrase: string, key: string) => {
+      const colorIdx = getOrAssignColorIdx(key);
+      if (!liveFxRef.current) return;
+
+      // 1) Brief golden "!" surprise pop above the caught phrase in the transcript
+      setNewlyCaughtKeys((prev) => {
+        const next = new Set(prev);
+        next.add(key);
+        return next;
+      });
+      scheduleFxTimer(() => {
+        setNewlyCaughtKeys((prev) => {
+          if (!prev.has(key)) return prev;
+          const next = new Set(prev);
+          next.delete(key);
+          return next;
+        });
+      }, 920);
+
+      // 2) Launch a parabolic flying concept chip from Transcript -> Gloss Board
+      const throwId = `thr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      setThrowEvents((prev) => [
+        ...prev.slice(-16),
+        {
+          id: throwId,
+          utteranceId,
+          phrase,
+          key,
+          colorIdx,
+          createdAt: Date.now(),
+        },
+      ]);
+    },
+    [getOrAssignColorIdx, scheduleFxTimer],
+  );
+
+  const markGlossFreshFx = useCallback(
+    (entryId: string, durationMs = 1900) => {
+      if (!liveFxRef.current) return;
+      setFreshGlossIds((prev) => {
+        const next = new Set(prev);
+        next.add(entryId);
+        return next;
+      });
+      scheduleFxTimer(() => {
+        setFreshGlossIds((prev) => {
+          if (!prev.has(entryId)) return prev;
+          const next = new Set(prev);
+          next.delete(entryId);
+          return next;
+        });
+      }, durationMs);
+    },
+    [scheduleFxTimer],
+  );
+
+  const markGlossFinishedFx = useCallback(
+    (entryId: string) => {
+      if (!liveFxRef.current) return;
+      setJustFinishedGlossIds((prev) => {
+        const next = new Set(prev);
+        next.add(entryId);
+        return next;
+      });
+      scheduleFxTimer(() => {
+        setJustFinishedGlossIds((prev) => {
+          if (!prev.has(entryId)) return prev;
+          const next = new Set(prev);
+          next.delete(entryId);
+          return next;
+        });
+      }, 850);
+    },
+    [scheduleFxTimer],
+  );
 
   const recordTelemetry = useCallback((ev: Omit<TelemetryEvent, "timestamp">) => {
     setTelemetry((prev) => [...prev.slice(-240), { ...ev, timestamp: Date.now() }]);
@@ -394,6 +498,7 @@ export function App() {
               : g,
           ),
         );
+        markGlossFinishedFx(entryId);
 
         recordTelemetry({
           kind: "gloss",
@@ -419,7 +524,7 @@ export function App() {
         activeAbortRef.current.delete(ac);
       }
     },
-    [recordTelemetry],
+    [markGlossFinishedFx, recordTelemetry],
   );
 
   const processUtterance = useCallback(
@@ -432,7 +537,11 @@ export function App() {
       setUtterances((prev) => {
         const exists = prev.some((u) => u.id === utteranceId);
         if (exists) {
-          return prev.map((u) => (u.id === utteranceId ? { ...u, text: cleaned, isPartial } : u));
+          return prev.map((u) =>
+            u.id === utteranceId
+              ? { ...u, text: cleaned, isPartial, isScanning: !isPartial }
+              : u,
+          );
         }
         return [
           ...prev,
@@ -440,6 +549,7 @@ export function App() {
             id: utteranceId,
             text: cleaned,
             isPartial,
+            isScanning: !isPartial,
             domain: "tech",
             spans: [],
             createdAt: Date.now(),
@@ -555,6 +665,8 @@ export function App() {
               createdAt: Date.now(),
             };
             setGlosses((prev) => [entry, ...prev]);
+            emitConceptCatchFx(utteranceId, item.span.phrase, key);
+            markGlossFreshFx(entryId, 1800);
           };
 
           try {
@@ -641,6 +753,9 @@ export function App() {
             setBannerError(msg);
           } finally {
             activeAbortRef.current.delete(ac);
+            setUtterances((prev) =>
+              prev.map((u) => (u.id === utteranceId ? { ...u, isScanning: false } : u)),
+            );
           }
         };
 
@@ -663,6 +778,7 @@ export function App() {
                   ...u,
                   text: cleaned,
                   isPartial,
+                  isScanning: false,
                   domain: trig.domain,
                   spans: trig.spans,
                   triggerLatencyMs: trig.latencyMs,
@@ -700,22 +816,33 @@ export function App() {
           knownSetRef.current,
         );
         for (const sp of activeSpans) {
+          const spKey = normalizePhraseKey(sp.phrase);
+          const isNewForGloss = !glossedKeysRef.current.has(spKey) && !knownSetRef.current.has(spKey);
           if (!isPartial) {
+            if (isNewForGloss) {
+              emitConceptCatchFx(utteranceId, sp.phrase, spKey);
+            }
             void triggerGlossForSpan(utteranceId, cleaned, trig.domain, sp);
           } else if (
             trig.provider === "glosstrigger-v2" &&
             sp.end <= cleaned.length - 4 &&
             sp.conf >= 0.55
           ) {
+            if (isNewForGloss) {
+              emitConceptCatchFx(utteranceId, sp.phrase, spKey);
+            }
             void triggerGlossForSpan(utteranceId, cleaned, trig.domain, sp);
           }
         }
       } catch (err) {
+        setUtterances((prev) =>
+          prev.map((u) => (u.id === utteranceId ? { ...u, isScanning: false } : u)),
+        );
         const msg = err instanceof Error ? err.message : String(err);
         setBannerError(msg);
       }
     },
-    [recordTelemetry, runStage2Trigger, triggerGlossForSpan],
+    [emitConceptCatchFx, markGlossFreshFx, recordTelemetry, runStage2Trigger, triggerGlossForSpan],
   );
 
   const handleThresholdChange = useCallback(
@@ -948,13 +1075,20 @@ export function App() {
     realtimeAsrRef.current?.stop();
     for (const ac of activeAbortRef.current) ac.abort();
     activeAbortRef.current.clear();
+    for (const tid of fxTimersRef.current) clearTimeout(tid);
+    fxTimersRef.current.clear();
     setIsSimulating(false);
     setIsMicActive(false);
     setUtterances([]);
     setGlosses([]);
     setFocusedPhraseKey(null);
     setHoveredPhraseKey(null);
+    setThrowEvents([]);
+    setNewlyCaughtKeys(new Set());
+    setFreshGlossIds(new Set());
+    setJustFinishedGlossIds(new Set());
     glossedKeysRef.current.clear();
+    phraseColorIndexRef.current.clear();
     openaiResponseIdRef.current = null;
     recentUtterancesRef.current = [];
     singlePassQueueRef.current = Promise.resolve();
@@ -979,18 +1113,21 @@ export function App() {
       micChunkerRef.current?.stop();
       realtimeAsrRef.current?.stop();
       for (const ac of activeAbortRef.current) ac.abort();
+      for (const tid of fxTimersRef.current) clearTimeout(tid);
     };
   }, []);
 
   const knownSet = useMemo(() => new Set(knownTerms), [knownTerms]);
   const phraseColorMap = useMemo(() => {
-    const map = new Map<string, number>();
-    let nextIdx = 0;
+    const map = new Map<string, number>(phraseColorIndexRef.current);
+    let nextIdx = map.size;
     for (const utt of utterances) {
       for (const sp of utt.spans) {
         const key = normalizePhraseKey(sp.phrase);
         if (key && !map.has(key)) {
-          map.set(key, nextIdx++);
+          map.set(key, nextIdx);
+          phraseColorIndexRef.current.set(key, nextIdx);
+          nextIdx += 1;
         }
       }
     }
@@ -998,7 +1135,9 @@ export function App() {
     for (let i = glosses.length - 1; i >= 0; i--) {
       const key = glosses[i].key;
       if (key && !map.has(key)) {
-        map.set(key, nextIdx++);
+        map.set(key, nextIdx);
+        phraseColorIndexRef.current.set(key, nextIdx);
+        nextIdx += 1;
       }
     }
     return map;
@@ -1035,6 +1174,8 @@ export function App() {
         isMicActive={isMicActive}
         micLevel={micLevel}
         onToggleMic={() => void handleToggleMic()}
+        liveFx={liveFx}
+        onToggleLiveFx={() => setLiveFx((v) => !v)}
         onClear={handleClear}
         onOpenKeys={() => setKeysOpen(true)}
       />
@@ -1117,6 +1258,8 @@ export function App() {
             knownKeys={knownSet}
             phraseColorMap={phraseColorMap}
             activePhraseKey={activePhraseKey}
+            newlyCaughtKeys={newlyCaughtKeys}
+            liveFx={liveFx}
             metaPrompt={metaPrompt}
             onSelectPhrase={setFocusedPhraseKey}
             onHoverPhrase={setHoveredPhraseKey}
@@ -1131,6 +1274,9 @@ export function App() {
             phraseColorMap={phraseColorMap}
             focusedPhraseKey={focusedPhraseKey}
             activePhraseKey={activePhraseKey}
+            freshGlossIds={freshGlossIds}
+            justFinishedGlossIds={justFinishedGlossIds}
+            liveFx={liveFx}
             metaPrompt={metaPrompt}
             onMarkKnown={handleMarkKnown}
             onSelectPhrase={setFocusedPhraseKey}
@@ -1138,6 +1284,15 @@ export function App() {
           />
         </div>
       </main>
+
+      {/* Parabolic flying concept parcels (Transcript -> Gloss Board) */}
+      <FlyingConceptOverlay
+        events={throwEvents}
+        enabled={liveFx}
+        onComplete={(id) =>
+          setThrowEvents((prev) => prev.filter((item) => item.id !== id))
+        }
+      />
 
       {/* Slim Bottom Telemetry & Known-Terms Strip (~30px) */}
       <TelemetryBar
