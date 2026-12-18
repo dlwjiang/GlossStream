@@ -1,0 +1,722 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ApiKeyModal } from "./components/ApiKeyModal";
+import { GlossMarginPane } from "./components/GlossMarginPane";
+import { HeaderBar } from "./components/HeaderBar";
+import { PipelineToolbar } from "./components/PipelineToolbar";
+import { TelemetryBar } from "./components/TelemetryBar";
+import { TranscriptPane } from "./components/TranscriptPane";
+import { filterSpansForThreshold, sharedGlossTriggerEngine } from "./lib/glosstrigger";
+import {
+  aggregateTelemetry,
+  estimateAudioCostUsd,
+  estimateTokenCostUsd,
+} from "./lib/pricing";
+import { decodeAudioFileToWavChunks, VadMicChunker } from "./lib/providers/audioCapture";
+import { extractTermsGemini, streamGlossGemini, transcribeGemini } from "./lib/providers/gemini";
+import { extractTermsMock, streamGlossMock } from "./lib/providers/mock";
+import { extractTermsOpenAI, streamGlossOpenAI, transcribeOpenAI } from "./lib/providers/openai";
+import { LiveTalkSimulator, SIMULATED_TALKS } from "./lib/providers/simulator";
+import { WebSpeechStreamer } from "./lib/providers/webspeech";
+import {
+  loadApiKeys,
+  loadKnownTerms,
+  loadPipelineConfig,
+  loadPrefs,
+  saveApiKeys,
+  saveKnownTerms,
+  savePipelineConfig,
+  savePrefs,
+} from "./lib/storage";
+import {
+  levelFromThreshold,
+  normalizePhraseKey,
+  type ApiKeys,
+  type GlossEntry,
+  type LangPref,
+  type ModelLoadProgress,
+  type PipelineConfig,
+  type ScoredSpan,
+  type TelemetryEvent,
+  type TriggerResult,
+  type Utterance,
+} from "./types";
+
+export function App() {
+  const [config, setConfig] = useState<PipelineConfig>(() => loadPipelineConfig());
+  const [keys, setKeys] = useState<ApiKeys>(() => loadApiKeys());
+  const [knownTerms, setKnownTerms] = useState<string[]>(() => loadKnownTerms());
+  const initialPrefs = useMemo(() => loadPrefs(), []);
+  const [threshold, setThreshold] = useState<number>(initialPrefs.threshold);
+  const [lang, setLang] = useState<LangPref>(initialPrefs.lang);
+  const [refilterMs, setRefilterMs] = useState<number>(0);
+
+  const [keysOpen, setKeysOpen] = useState(false);
+  const [selectedTalkId, setSelectedTalkId] = useState<string>(SIMULATED_TALKS[0].id);
+  const [isSimulating, setIsSimulating] = useState(false);
+  const [isMicActive, setIsMicActive] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
+  const [bannerError, setBannerError] = useState<string | null>(null);
+
+  const [modelProgress, setModelProgress] = useState<ModelLoadProgress>({ status: "idle" });
+  const [utterances, setUtterances] = useState<Utterance[]>([]);
+  const [glosses, setGlosses] = useState<GlossEntry[]>([]);
+  const [focusedPhraseKey, setFocusedPhraseKey] = useState<string | null>(null);
+  const [telemetry, setTelemetry] = useState<TelemetryEvent[]>([]);
+  const sessionStartedRef = useRef<number>(Date.now());
+
+  // Mutable refs for async callbacks so streaming loops always read fresh settings
+  const configRef = useRef(config);
+  const keysRef = useRef(keys);
+  const thresholdRef = useRef(threshold);
+  const langRef = useRef(lang);
+  const knownSetRef = useRef<Set<string>>(new Set(knownTerms));
+  const glossedKeysRef = useRef<Set<string>>(new Set());
+  const activeAbortRef = useRef<Set<AbortController>>(new Set());
+
+  const simRef = useRef<LiveTalkSimulator | null>(null);
+  const webSpeechRef = useRef<WebSpeechStreamer | null>(null);
+  const micChunkerRef = useRef<VadMicChunker | null>(null);
+  const partialTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    configRef.current = config;
+    savePipelineConfig(config);
+  }, [config]);
+
+  useEffect(() => {
+    keysRef.current = keys;
+    saveApiKeys(keys);
+  }, [keys]);
+
+  useEffect(() => {
+    knownSetRef.current = new Set(knownTerms);
+    saveKnownTerms(knownTerms);
+  }, [knownTerms]);
+
+  useEffect(() => {
+    thresholdRef.current = threshold;
+    langRef.current = lang;
+    savePrefs({ threshold, lang });
+  }, [threshold, lang]);
+
+  const recordTelemetry = useCallback((ev: Omit<TelemetryEvent, "timestamp">) => {
+    setTelemetry((prev) => [...prev.slice(-240), { ...ev, timestamp: Date.now() }]);
+  }, []);
+
+  const loadLocalModel = useCallback(async () => {
+    setBannerError(null);
+    try {
+      await sharedGlossTriggerEngine.load({
+        onProgress: (p) => setModelProgress(p),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setBannerError(
+        `GlossTrigger-v2 load failed (${msg}). You can switch Stage 2 to OpenAI, Gemini, or Offline Demo while offline.`,
+      );
+    }
+  }, []);
+
+  // Auto-load local ONNX when selected on first mount if not yet loaded
+  useEffect(() => {
+    if (config.triggerProvider === "glosstrigger-v2" && modelProgress.status === "idle") {
+      void loadLocalModel();
+    }
+  }, [config.triggerProvider, modelProgress.status, loadLocalModel]);
+
+  const runStage2Trigger = useCallback(
+    async (text: string, isPartial: boolean): Promise<TriggerResult> => {
+      const cfg = configRef.current;
+      const k = keysRef.current;
+
+      if (cfg.triggerProvider === "glosstrigger-v2") {
+        if (!sharedGlossTriggerEngine.isReady) {
+          // Graceful fallback to offline heuristic if user starts talking before ONNX finishes downloading
+          return extractTermsMock(text);
+        }
+        const res = await sharedGlossTriggerEngine.score(text, 0.0, 0.4);
+        return {
+          spans: res.spans,
+          domain: res.domain,
+          latencyMs: res.latencyMs,
+          provider: "glosstrigger-v2",
+          model: cfg.triggerModel,
+          savedCloudCall: true,
+        };
+      }
+
+      if (cfg.triggerProvider === "mock") {
+        return extractTermsMock(text);
+      }
+
+      // Avoid burning cloud LLM calls on every 260ms interim ASR partial
+      if (isPartial) {
+        return {
+          spans: [],
+          domain: "tech",
+          latencyMs: 0,
+          provider: cfg.triggerProvider,
+          model: cfg.triggerModel,
+          savedCloudCall: true,
+        };
+      }
+
+      const ac = new AbortController();
+      activeAbortRef.current.add(ac);
+      try {
+        if (cfg.triggerProvider === "openai") {
+          return await extractTermsOpenAI({
+            text,
+            model: cfg.triggerModel,
+            apiKey: k.openaiApiKey,
+            baseUrl: k.openaiBaseUrl,
+            signal: ac.signal,
+          });
+        }
+        return await extractTermsGemini({
+          text,
+          model: cfg.triggerModel,
+          apiKey: k.geminiApiKey,
+          baseUrl: k.geminiBaseUrl,
+          signal: ac.signal,
+        });
+      } finally {
+        activeAbortRef.current.delete(ac);
+      }
+    },
+    [],
+  );
+
+  const triggerGlossForSpan = useCallback(
+    async (utteranceId: string, context: string, domain: Utterance["domain"], span: ScoredSpan) => {
+      const key = normalizePhraseKey(span.phrase);
+      if (knownSetRef.current.has(key)) {
+        recordTelemetry({
+          kind: "gloss",
+          provider: configRef.current.glosserProvider,
+          model: configRef.current.glosserModel,
+          latencyMs: 0,
+          costUsd: 0,
+          savedCall: true,
+        });
+        return;
+      }
+      if (glossedKeysRef.current.has(key)) return;
+      glossedKeysRef.current.add(key);
+
+      const cfg = configRef.current;
+      const k = keysRef.current;
+      const level = levelFromThreshold(thresholdRef.current);
+      const currentLang = langRef.current;
+      const entryId = `gl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+      const initialEntry: GlossEntry = {
+        id: entryId,
+        key,
+        phrase: span.phrase,
+        context,
+        utteranceId,
+        domain,
+        depth: span.depth,
+        level,
+        lang: currentLang,
+        gloss: "",
+        status: "streaming",
+        provider: cfg.glosserProvider,
+        model: cfg.glosserModel,
+        createdAt: Date.now(),
+      };
+      setGlosses((prev) => [initialEntry, ...prev]);
+
+      const ac = new AbortController();
+      activeAbortRef.current.add(ac);
+      try {
+        const streamFn =
+          cfg.glosserProvider === "openai"
+            ? streamGlossOpenAI
+            : cfg.glosserProvider === "gemini"
+              ? streamGlossGemini
+              : streamGlossMock;
+
+        const apiKey =
+          cfg.glosserProvider === "openai"
+            ? k.openaiApiKey
+            : cfg.glosserProvider === "gemini"
+              ? k.geminiApiKey
+              : "";
+        const baseUrl =
+          cfg.glosserProvider === "openai"
+            ? k.openaiBaseUrl
+            : cfg.glosserProvider === "gemini"
+              ? k.geminiBaseUrl
+              : undefined;
+
+        const result = await streamFn({
+          phrase: span.phrase,
+          context,
+          domain,
+          level,
+          lang: currentLang,
+          model: cfg.glosserModel,
+          apiKey,
+          baseUrl,
+          signal: ac.signal,
+          onToken: (_delta, fullText) => {
+            setGlosses((prev) =>
+              prev.map((g) => (g.id === entryId ? { ...g, gloss: fullText } : g)),
+            );
+          },
+        });
+
+        setGlosses((prev) =>
+          prev.map((g) =>
+            g.id === entryId
+              ? {
+                  ...g,
+                  gloss: result.text || g.gloss,
+                  status: "done",
+                  ttftMs: result.ttftMs,
+                  totalMs: result.totalMs,
+                  inputTokens: result.inputTokens,
+                  outputTokens: result.outputTokens,
+                }
+              : g,
+          ),
+        );
+
+        recordTelemetry({
+          kind: "gloss",
+          provider: cfg.glosserProvider,
+          model: cfg.glosserModel,
+          latencyMs: result.totalMs,
+          ttftMs: result.ttftMs,
+          inputTokens: result.inputTokens,
+          outputTokens: result.outputTokens,
+          costUsd: estimateTokenCostUsd(cfg.glosserModel, result.inputTokens, result.outputTokens),
+          savedCall: false,
+        });
+      } catch (err) {
+        if (ac.signal.aborted) return;
+        const msg = err instanceof Error ? err.message : String(err);
+        glossedKeysRef.current.delete(key);
+        setGlosses((prev) =>
+          prev.map((g) =>
+            g.id === entryId ? { ...g, status: "error", errorMessage: msg } : g,
+          ),
+        );
+      } finally {
+        activeAbortRef.current.delete(ac);
+      }
+    },
+    [recordTelemetry],
+  );
+
+  const processUtterance = useCallback(
+    async (utteranceId: string, text: string, isPartial: boolean, asrLatencyMs?: number) => {
+      const cleaned = text.trim();
+      if (!cleaned) return;
+      setBannerError(null);
+
+      // Immediately reflect utterance text so transcript feels instant
+      setUtterances((prev) => {
+        const exists = prev.some((u) => u.id === utteranceId);
+        if (exists) {
+          return prev.map((u) => (u.id === utteranceId ? { ...u, text: cleaned, isPartial } : u));
+        }
+        return [
+          ...prev,
+          {
+            id: utteranceId,
+            text: cleaned,
+            isPartial,
+            domain: "tech",
+            spans: [],
+            createdAt: Date.now(),
+            asrLatencyMs,
+          },
+        ];
+      });
+
+      try {
+        const trig = await runStage2Trigger(cleaned, isPartial);
+
+        setUtterances((prev) =>
+          prev.map((u) =>
+            u.id === utteranceId
+              ? {
+                  ...u,
+                  text: cleaned,
+                  isPartial,
+                  domain: trig.domain,
+                  spans: trig.spans,
+                  triggerLatencyMs: trig.latencyMs,
+                  triggerProvider: trig.provider,
+                }
+              : u,
+          ),
+        );
+
+        if (!isPartial || trig.provider === "glosstrigger-v2") {
+          recordTelemetry({
+            kind: "trigger",
+            provider: trig.provider,
+            model: trig.model,
+            latencyMs: trig.latencyMs,
+            inputTokens: trig.inputTokens ?? 0,
+            outputTokens: trig.outputTokens ?? 0,
+            costUsd: estimateTokenCostUsd(
+              trig.model,
+              trig.inputTokens ?? 0,
+              trig.outputTokens ?? 0,
+            ),
+            savedCall: trig.savedCloudCall,
+          });
+        }
+
+        // Dispatch Stage 3 glosses on finalized utterances (or high-confidence spans)
+        if (!isPartial) {
+          const activeSpans = filterSpansForThreshold(
+            trig.spans,
+            thresholdRef.current,
+            knownSetRef.current,
+          );
+          for (const sp of activeSpans) {
+            void triggerGlossForSpan(utteranceId, cleaned, trig.domain, sp);
+          }
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setBannerError(msg);
+      }
+    },
+    [recordTelemetry, runStage2Trigger, triggerGlossForSpan],
+  );
+
+  const handleThresholdChange = useCallback(
+    (nextThreshold: number) => {
+      const t0 = performance.now();
+      setThreshold(nextThreshold);
+      thresholdRef.current = nextThreshold;
+
+      // Any previously scored span that just crossed the lowered threshold gets glossed immediately
+      for (const utt of utterances) {
+        if (utt.isPartial) continue;
+        const newlyVisible = filterSpansForThreshold(utt.spans, nextThreshold, knownSetRef.current);
+        for (const sp of newlyVisible) {
+          if (!glossedKeysRef.current.has(normalizePhraseKey(sp.phrase))) {
+            void triggerGlossForSpan(utt.id, utt.text, utt.domain, sp);
+          }
+        }
+      }
+      setRefilterMs(Math.max(0.1, Number((performance.now() - t0).toFixed(2))));
+    },
+    [triggerGlossForSpan, utterances],
+  );
+
+  const handleToggleSimulate = useCallback(() => {
+    if (isSimulating) {
+      simRef.current?.stop();
+      setIsSimulating(false);
+      return;
+    }
+    const talk = SIMULATED_TALKS.find((t) => t.id === selectedTalkId) ?? SIMULATED_TALKS[0];
+    if (!simRef.current) simRef.current = new LiveTalkSimulator();
+    setIsSimulating(true);
+    setBannerError(null);
+
+    simRef.current.start(talk, {
+      onPartial: (id, txt) => {
+        if (partialTimerRef.current) clearTimeout(partialTimerRef.current);
+        partialTimerRef.current = setTimeout(() => {
+          void processUtterance(id, txt, true);
+        }, 30);
+      },
+      onFinal: (id, txt) => {
+        if (partialTimerRef.current) clearTimeout(partialTimerRef.current);
+        void processUtterance(id, txt, false);
+      },
+      onComplete: () => {
+        setIsSimulating(false);
+      },
+    });
+  }, [isSimulating, processUtterance, selectedTalkId]);
+
+  const transcribeAudioChunk = useCallback(
+    async (wavBlob: Blob, durationSec: number) => {
+      const cfg = configRef.current;
+      const k = keysRef.current;
+      const useGemini = cfg.asrProvider === "gemini";
+      const asrModel = useGemini
+        ? cfg.asrModel
+        : cfg.asrProvider === "openai"
+          ? cfg.asrModel
+          : "gpt-4o-mini-transcribe";
+
+      try {
+        if (useGemini) {
+          const res = await transcribeGemini({
+            audioBlob: wavBlob,
+            mimeType: "audio/wav",
+            model: asrModel,
+            apiKey: k.geminiApiKey,
+            baseUrl: k.geminiBaseUrl,
+          });
+          recordTelemetry({
+            kind: "asr",
+            provider: "gemini",
+            model: asrModel,
+            latencyMs: res.latencyMs,
+            audioSeconds: durationSec,
+            inputTokens: res.inputTokens,
+            outputTokens: res.outputTokens,
+            costUsd: estimateAudioCostUsd(asrModel, durationSec),
+          });
+          if (res.text) {
+            void processUtterance(`asr_${Date.now()}`, res.text, false, res.latencyMs);
+          }
+        } else {
+          const res = await transcribeOpenAI({
+            audioBlob: wavBlob,
+            filename: "chunk.wav",
+            model: asrModel,
+            apiKey: k.openaiApiKey,
+            baseUrl: k.openaiBaseUrl,
+          });
+          recordTelemetry({
+            kind: "asr",
+            provider: "openai",
+            model: asrModel,
+            latencyMs: res.latencyMs,
+            audioSeconds: durationSec,
+            costUsd: estimateAudioCostUsd(asrModel, durationSec),
+          });
+          if (res.text) {
+            void processUtterance(`asr_${Date.now()}`, res.text, false, res.latencyMs);
+          }
+        }
+      } catch (err) {
+        setBannerError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [processUtterance, recordTelemetry],
+  );
+
+  const handleToggleMic = useCallback(async () => {
+    if (isMicActive) {
+      webSpeechRef.current?.stop();
+      micChunkerRef.current?.stop();
+      setIsMicActive(false);
+      setMicLevel(0);
+      return;
+    }
+
+    setBannerError(null);
+    const cfg = configRef.current;
+
+    if (cfg.asrProvider === "webspeech" || cfg.asrProvider === "simulator") {
+      if (!webSpeechRef.current) webSpeechRef.current = new WebSpeechStreamer();
+      const interimIdRef = { current: `ws_${Date.now()}` };
+      setIsMicActive(true);
+      webSpeechRef.current.start({
+        lang: cfg.asrProvider === "webspeech" ? cfg.asrModel : "zh-CN",
+        onInterim: (txt) => {
+          void processUtterance(interimIdRef.current, txt, true);
+        },
+        onFinal: (txt) => {
+          const id = interimIdRef.current;
+          interimIdRef.current = `ws_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+          void processUtterance(id, txt, false);
+        },
+        onError: (msg) => {
+          setBannerError(msg);
+          setIsMicActive(false);
+        },
+      });
+      return;
+    }
+
+    if (!micChunkerRef.current) micChunkerRef.current = new VadMicChunker();
+    setIsMicActive(true);
+    await micChunkerRef.current.start({
+      onLevel: (rms) => setMicLevel(rms),
+      onChunk: (wavBlob, durationSec) => {
+        void transcribeAudioChunk(wavBlob, durationSec);
+      },
+      onError: (msg) => {
+        setBannerError(msg);
+        setIsMicActive(false);
+      },
+    });
+  }, [isMicActive, processUtterance, transcribeAudioChunk]);
+
+  const handleAudioFile = useCallback(
+    async (file: File) => {
+      setBannerError(null);
+      if (configRef.current.asrProvider !== "openai" && configRef.current.asrProvider !== "gemini") {
+        setBannerError(
+          "Switch Stage 1 (Speech / Input) to OpenAI or Gemini with an API key to transcribe uploaded audio files.",
+        );
+        return;
+      }
+      try {
+        const chunks = await decodeAudioFileToWavChunks(file, 8);
+        for (const c of chunks) {
+          await transcribeAudioChunk(c.blob, c.durationSec);
+        }
+      } catch (err) {
+        setBannerError(err instanceof Error ? err.message : "Failed to decode audio file.");
+      }
+    },
+    [transcribeAudioChunk],
+  );
+
+  const handleClear = useCallback(() => {
+    simRef.current?.stop();
+    webSpeechRef.current?.stop();
+    micChunkerRef.current?.stop();
+    for (const ac of activeAbortRef.current) ac.abort();
+    activeAbortRef.current.clear();
+    setIsSimulating(false);
+    setIsMicActive(false);
+    setUtterances([]);
+    setGlosses([]);
+    setFocusedPhraseKey(null);
+    glossedKeysRef.current.clear();
+    setTelemetry([]);
+    sessionStartedRef.current = Date.now();
+    setBannerError(null);
+  }, []);
+
+  const handleMarkKnown = useCallback((phrase: string) => {
+    const key = normalizePhraseKey(phrase);
+    setKnownTerms((prev) => (prev.includes(key) ? prev : [...prev, key]));
+  }, []);
+
+  const handleRestoreKnown = useCallback((termKey: string) => {
+    setKnownTerms((prev) => prev.filter((k) => k !== termKey));
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      simRef.current?.stop();
+      webSpeechRef.current?.stop();
+      micChunkerRef.current?.stop();
+      for (const ac of activeAbortRef.current) ac.abort();
+    };
+  }, []);
+
+  const knownSet = useMemo(() => new Set(knownTerms), [knownTerms]);
+  const stats = useMemo(
+    () => aggregateTelemetry(telemetry, sessionStartedRef.current),
+    [telemetry],
+  );
+
+  return (
+    <div className="min-h-screen bg-[#f7f6f2] text-zinc-900">
+      <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 space-y-4">
+        <HeaderBar
+          config={config}
+          keys={keys}
+          modelProgress={modelProgress}
+          onOpenKeys={() => setKeysOpen(true)}
+        />
+
+        <PipelineToolbar
+          config={config}
+          onConfigChange={setConfig}
+          threshold={threshold}
+          onThresholdChange={handleThresholdChange}
+          lang={lang}
+          onLangChange={setLang}
+          selectedTalkId={selectedTalkId}
+          onSelectTalkId={setSelectedTalkId}
+          isSimulating={isSimulating}
+          onToggleSimulate={handleToggleSimulate}
+          isMicActive={isMicActive}
+          micLevel={micLevel}
+          onToggleMic={() => void handleToggleMic()}
+          onAudioFile={(f) => void handleAudioFile(f)}
+          onClear={handleClear}
+          modelProgress={modelProgress}
+          onLoadLocalModel={() => void loadLocalModel()}
+          refilterMs={refilterMs}
+        />
+
+        {modelProgress.status === "loading" && modelProgress.totalBytes ? (
+          <div className="rounded-xl border border-[#e7e5e0] bg-white px-4 py-2.5 text-xs text-zinc-600">
+            <div className="flex items-center justify-between font-mono-tabular">
+              <span>
+                {modelProgress.stage === "cache"
+                  ? "Loading GlossTrigger-v2 from IndexedDB cache..."
+                  : "Downloading GlossTrigger-v2 INT8 ONNX from Hugging Face..."}
+              </span>
+              <span>
+                {((modelProgress.loadedBytes ?? 0) / 1048576).toFixed(1)} /{" "}
+                {(modelProgress.totalBytes / 1048576).toFixed(1)} MB
+              </span>
+            </div>
+            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-zinc-100">
+              <div
+                className="h-full rounded-full bg-zinc-900 transition-all"
+                style={{
+                  width: `${Math.min(
+                    100,
+                    Math.round(((modelProgress.loadedBytes ?? 0) / modelProgress.totalBytes) * 100),
+                  )}%`,
+                }}
+              />
+            </div>
+          </div>
+        ) : null}
+
+        {bannerError && (
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800">
+            <span>{bannerError}</span>
+            <button
+              type="button"
+              onClick={() => setBannerError(null)}
+              className="shrink-0 font-medium text-rose-700 hover:underline"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        <TelemetryBar stats={stats} />
+
+        <main className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          <div className="lg:col-span-7">
+            <TranscriptPane
+              utterances={utterances}
+              threshold={threshold}
+              knownKeys={knownSet}
+              focusedPhraseKey={focusedPhraseKey}
+              onSelectPhrase={setFocusedPhraseKey}
+              onSubmitText={(txt) => void processUtterance(`txt_${Date.now()}`, txt, false)}
+            />
+          </div>
+          <div className="lg:col-span-5">
+            <GlossMarginPane
+              glosses={glosses}
+              threshold={threshold}
+              knownTerms={knownTerms}
+              focusedPhraseKey={focusedPhraseKey}
+              onMarkKnown={handleMarkKnown}
+              onRestoreKnown={handleRestoreKnown}
+              onSelectPhrase={setFocusedPhraseKey}
+            />
+          </div>
+        </main>
+      </div>
+
+      <ApiKeyModal
+        key={keysOpen ? "open" : "closed"}
+        isOpen={keysOpen}
+        keys={keys}
+        onSave={setKeys}
+        onClose={() => setKeysOpen(false)}
+      />
+    </div>
+  );
+}
+export default App;

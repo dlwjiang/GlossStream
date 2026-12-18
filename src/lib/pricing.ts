@@ -1,0 +1,127 @@
+import type { TelemetryEvent } from "../types";
+
+export interface ModelPricing {
+  /** USD per 1M input tokens */
+  inputPerMillion?: number;
+  /** USD per 1M output tokens */
+  outputPerMillion?: number;
+  /** USD per minute of audio */
+  audioPerMinute?: number;
+}
+
+/**
+ * Transparent reference pricing table (USD) for live session burn-rate estimation.
+ * Local GlossTrigger-v2 ONNX, Web Speech, Simulator, and Offline Mock are $0.
+ */
+export const PRICING_TABLE: Record<string, ModelPricing> = {
+  // Local / free
+  "glosstrigger-v2-int8": { inputPerMillion: 0, outputPerMillion: 0 },
+  "builtin-talks": { audioPerMinute: 0 },
+  "zh-CN": { audioPerMinute: 0 },
+  "en-US": { audioPerMinute: 0 },
+  "heuristic-demo": { inputPerMillion: 0, outputPerMillion: 0 },
+  "offline-sse-demo": { inputPerMillion: 0, outputPerMillion: 0 },
+
+  // OpenAI Audio
+  "gpt-4o-mini-transcribe": { audioPerMinute: 0.003 },
+  "gpt-4o-transcribe": { audioPerMinute: 0.006 },
+  "whisper-1": { audioPerMinute: 0.006 },
+
+  // OpenAI Text
+  "gpt-4.1-nano": { inputPerMillion: 0.1, outputPerMillion: 0.4 },
+  "gpt-4.1-mini": { inputPerMillion: 0.4, outputPerMillion: 1.6 },
+  "gpt-4o-mini": { inputPerMillion: 0.15, outputPerMillion: 0.6 },
+  "gpt-5-mini": { inputPerMillion: 0.25, outputPerMillion: 2.0 },
+
+  // Google Gemini (text + inline audio approximation)
+  "gemini-2.5-flash-lite": { inputPerMillion: 0.1, outputPerMillion: 0.4, audioPerMinute: 0.0018 },
+  "gemini-2.5-flash": { inputPerMillion: 0.3, outputPerMillion: 2.5, audioPerMinute: 0.0045 },
+  "gemini-2.5-pro": { inputPerMillion: 1.25, outputPerMillion: 10.0 },
+};
+
+export function estimateTokenCostUsd(
+  model: string,
+  inputTokens: number,
+  outputTokens: number,
+): number {
+  const p = PRICING_TABLE[model];
+  if (!p) return 0;
+  const inCost = ((p.inputPerMillion ?? 0) * Math.max(0, inputTokens)) / 1_000_000;
+  const outCost = ((p.outputPerMillion ?? 0) * Math.max(0, outputTokens)) / 1_000_000;
+  return inCost + outCost;
+}
+
+export function estimateAudioCostUsd(model: string, audioSeconds: number): number {
+  const p = PRICING_TABLE[model];
+  if (!p || !p.audioPerMinute) return 0;
+  return (p.audioPerMinute * Math.max(0, audioSeconds)) / 60;
+}
+
+export interface AggregatedTelemetry {
+  avgAsrMs: number | null;
+  avgTriggerMs: number | null;
+  avgGlossTtftMs: number | null;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  totalCostUsd: number;
+  estimatedHourlyUsd: number;
+  triggerEvaluations: number;
+  cloudCallsSaved: number;
+  savedPct: number;
+}
+
+export function aggregateTelemetry(
+  events: TelemetryEvent[],
+  sessionStartedAt: number,
+  nowMs: number = Date.now(),
+): AggregatedTelemetry {
+  const asrLat: number[] = [];
+  const trigLat: number[] = [];
+  const glossTtft: number[] = [];
+  let totalInputTokens = 0;
+  let totalOutputTokens = 0;
+  let totalCostUsd = 0;
+  let triggerEvaluations = 0;
+  let cloudCallsSaved = 0;
+
+  for (const ev of events) {
+    totalCostUsd += ev.costUsd;
+    totalInputTokens += ev.inputTokens ?? 0;
+    totalOutputTokens += ev.outputTokens ?? 0;
+    if (ev.kind === "asr") {
+      asrLat.push(ev.latencyMs);
+    } else if (ev.kind === "trigger") {
+      trigLat.push(ev.latencyMs);
+      triggerEvaluations += 1;
+      if (ev.savedCall) cloudCallsSaved += 1;
+    } else if (ev.kind === "gloss") {
+      if (ev.ttftMs !== undefined) glossTtft.push(ev.ttftMs);
+      if (ev.savedCall) cloudCallsSaved += 1;
+    }
+  }
+
+  const avg = (arr: number[]) =>
+    arr.length ? Math.round(arr.reduce((a, b) => a + b, 0) / arr.length) : null;
+
+  // Extrapolate burn rate smoothly after at least 15s of active session
+  const elapsedSec = Math.max(15, (nowMs - sessionStartedAt) / 1000);
+  const estimatedHourlyUsd = (totalCostUsd / elapsedSec) * 3600;
+  const totalTriggerAndSkipped = triggerEvaluations + events.filter((e) => e.kind === "gloss" && e.savedCall).length;
+  const savedPct =
+    totalTriggerAndSkipped > 0
+      ? Math.round((cloudCallsSaved / totalTriggerAndSkipped) * 100)
+      : 0;
+
+  return {
+    avgAsrMs: avg(asrLat),
+    avgTriggerMs: avg(trigLat),
+    avgGlossTtftMs: avg(glossTtft),
+    totalInputTokens,
+    totalOutputTokens,
+    totalCostUsd,
+    estimatedHourlyUsd,
+    triggerEvaluations,
+    cloudCallsSaved,
+    savedPct,
+  };
+}

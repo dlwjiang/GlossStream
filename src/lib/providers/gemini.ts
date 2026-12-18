@@ -1,0 +1,241 @@
+import type { TriggerResult } from "../../types";
+import {
+  buildGlossUserPrompt,
+  GLOSSER_SYSTEM_PROMPT,
+  parseCloudTriggerJson,
+  TRIGGER_SYSTEM_PROMPT,
+} from "./prompts";
+import type { StreamGlossParams, StreamGlossResult } from "./openai";
+
+function normalizeGeminiBase(baseUrl?: string): string {
+  return (baseUrl || "https://generativelanguage.googleapis.com/v1beta").trim().replace(/\/+$/, "");
+}
+
+function buildGeminiUrl(baseUrl: string, path: string, apiKey: string, extraQuery = ""): string {
+  const key = apiKey.trim();
+  if (!key && baseUrl.includes("googleapis.com")) {
+    throw new Error("Gemini API key required (open API Keys to add your key or use Zero-Key Demo).");
+  }
+  const params = new URLSearchParams(extraQuery);
+  if (key) params.set("key", key);
+  const qs = params.toString();
+  return `${baseUrl}${path}${qs ? `?${qs}` : ""}`;
+}
+
+/** Pure SSE line parser for Gemini streamGenerateContent?alt=sse chunks (unit-tested). */
+export function parseGeminiSseLine(line: string): {
+  delta?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+} {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("data:")) return {};
+  const payload = trimmed.slice(5).trim();
+  if (!payload || payload === "[DONE]") return {};
+  try {
+    const obj = JSON.parse(payload) as {
+      candidates?: { content?: { parts?: { text?: string }[] } }[];
+      usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
+    };
+    const parts = obj.candidates?.[0]?.content?.parts ?? [];
+    const delta = parts.map((p) => p.text ?? "").join("");
+    return {
+      delta: delta.length > 0 ? delta : undefined,
+      inputTokens: obj.usageMetadata?.promptTokenCount,
+      outputTokens: obj.usageMetadata?.candidatesTokenCount,
+    };
+  } catch {
+    return {};
+  }
+}
+
+async function blobToBase64(blob: Blob): Promise<string> {
+  const buf = new Uint8Array(await blob.arrayBuffer());
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < buf.length; i += chunk) {
+    binary += String.fromCharCode(...buf.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+export async function transcribeGemini(params: {
+  audioBlob: Blob;
+  mimeType?: string;
+  model: string;
+  apiKey: string;
+  baseUrl?: string;
+  signal?: AbortSignal;
+}): Promise<{ text: string; latencyMs: number; inputTokens?: number; outputTokens?: number }> {
+  const t0 = performance.now();
+  const base = normalizeGeminiBase(params.baseUrl);
+  const url = buildGeminiUrl(base, `/models/${encodeURIComponent(params.model)}:generateContent`, params.apiKey);
+  const audioB64 = await blobToBase64(params.audioBlob);
+
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    signal: params.signal,
+    body: JSON.stringify({
+      contents: [
+        {
+          role: "user",
+          parts: [
+            {
+              text: "Transcribe this spoken audio verbatim. Preserve exact English/Mandarin Chinese code-switching and technical terms (e.g. KV cache, INT4, FlashAttention, yield curve). Output ONLY the transcript text with punctuation, or empty string if silent.",
+            },
+            {
+              inlineData: {
+                mimeType: params.mimeType || params.audioBlob.type || "audio/wav",
+                data: audioB64,
+              },
+            },
+          ],
+        },
+      ],
+      generationConfig: { temperature: 0, maxOutputTokens: 256 },
+    }),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => res.statusText);
+    throw new Error(`Gemini Audio ${res.status}: ${errText.slice(0, 220)}`);
+  }
+  const data = (await res.json()) as {
+    candidates?: { content?: { parts?: { text?: string }[] } }[];
+    usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
+  };
+  const text = (data.candidates?.[0]?.content?.parts ?? [])
+    .map((p) => p.text ?? "")
+    .join("")
+    .trim();
+  return {
+    text,
+    latencyMs: Number((performance.now() - t0).toFixed(1)),
+    inputTokens: data.usageMetadata?.promptTokenCount,
+    outputTokens: data.usageMetadata?.candidatesTokenCount,
+  };
+}
+
+export async function extractTermsGemini(params: {
+  text: string;
+  model: string;
+  apiKey: string;
+  baseUrl?: string;
+  signal?: AbortSignal;
+}): Promise<TriggerResult> {
+  const t0 = performance.now();
+  const base = normalizeGeminiBase(params.baseUrl);
+  const url = buildGeminiUrl(base, `/models/${encodeURIComponent(params.model)}:generateContent`, params.apiKey);
+
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    signal: params.signal,
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: TRIGGER_SYSTEM_PROMPT }] },
+      contents: [{ role: "user", parts: [{ text: params.text }] }],
+      generationConfig: {
+        temperature: 0,
+        responseMimeType: "application/json",
+        maxOutputTokens: 320,
+      },
+    }),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => res.statusText);
+    throw new Error(`Gemini Trigger ${res.status}: ${errText.slice(0, 220)}`);
+  }
+  const data = (await res.json()) as {
+    candidates?: { content?: { parts?: { text?: string }[] } }[];
+    usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
+  };
+  const content = (data.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? "").join("");
+  const parsed = parseCloudTriggerJson(content, params.text);
+  return {
+    spans: parsed.spans,
+    domain: parsed.domain,
+    latencyMs: Number((performance.now() - t0).toFixed(1)),
+    provider: "gemini",
+    model: params.model,
+    inputTokens: data.usageMetadata?.promptTokenCount ?? Math.ceil(params.text.length / 3) + 120,
+    outputTokens: data.usageMetadata?.candidatesTokenCount ?? Math.ceil(content.length / 4),
+    savedCloudCall: false,
+  };
+}
+
+export async function streamGlossGemini(params: StreamGlossParams): Promise<StreamGlossResult> {
+  const t0 = performance.now();
+  const base = normalizeGeminiBase(params.baseUrl);
+  const url = buildGeminiUrl(
+    base,
+    `/models/${encodeURIComponent(params.model)}:streamGenerateContent`,
+    params.apiKey,
+    "alt=sse",
+  );
+
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    signal: params.signal,
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: GLOSSER_SYSTEM_PROMPT }] },
+      contents: [
+        {
+          role: "user",
+          parts: [
+            {
+              text: buildGlossUserPrompt({
+                phrase: params.phrase,
+                context: params.context,
+                domain: params.domain,
+                level: params.level,
+                lang: params.lang,
+              }),
+            },
+          ],
+        },
+      ],
+      generationConfig: { temperature: 0.2, maxOutputTokens: 120 },
+    }),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => res.statusText);
+    throw new Error(`Gemini Stream ${res.status}: ${errText.slice(0, 220)}`);
+  }
+  if (!res.body) throw new Error("Gemini stream returned empty body");
+
+  const reader = res.body.getReader();
+  const dec = new TextDecoder("utf-8");
+  let buffer = "";
+  let fullText = "";
+  let ttftMs = 0;
+  let inputTokens = 0;
+  let outputTokens = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += dec.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      const ev = parseGeminiSseLine(line);
+      if (ev.inputTokens !== undefined) inputTokens = ev.inputTokens;
+      if (ev.outputTokens !== undefined) outputTokens = ev.outputTokens;
+      if (ev.delta) {
+        if (!ttftMs) ttftMs = Number((performance.now() - t0).toFixed(1));
+        fullText += ev.delta;
+        params.onToken(ev.delta, fullText);
+      }
+    }
+  }
+
+  const totalMs = Number((performance.now() - t0).toFixed(1));
+  return {
+    text: fullText.trim(),
+    ttftMs: ttftMs || totalMs,
+    totalMs,
+    inputTokens: inputTokens || Math.ceil((params.context.length + params.phrase.length) / 3) + 140,
+    outputTokens: outputTokens || Math.max(12, Math.ceil(fullText.length / 3)),
+  };
+}
