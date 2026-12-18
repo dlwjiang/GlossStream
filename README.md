@@ -21,26 +21,14 @@ Real-time bilingual (**English / Mandarin Chinese code-switching**) technical ta
 ## Quick Start
 
 ```bash
+cp .env.example .env   # optional: add OPENAI_API_KEY and/or GEMINI_API_KEY
 npm install
 npm run dev
 ```
 
-- Works immediately in **Zero-Key Demo** mode (no API keys required).
-- Click **API Keys** in the header to paste your **OpenAI** and/or **Gemini** API keys (`localStorage`-only in your browser) and switch between **Recommended Hybrid**, **All-OpenAI Hybrid**, **Pure Gemini A/B**, and **Pure OpenAI A/B** presets — or mix any Stage 1 / 2 / 3 providers independently.
-
-### Optional Server-Side Key Proxy
-
-If you prefer keeping API keys in `.env` instead of browser `localStorage`:
-
-```bash
-cp .env.example .env
-# add OPENAI_API_KEY and/or GEMINI_API_KEY to .env
-npm run proxy
-```
-
-Then open **API Keys → Show custom base URLs** and set:
-- OpenAI Base URL: `http://localhost:8787/openai/v1`
-- Gemini Base URL: `http://localhost:8787/gemini/v1beta`
+- **One command (`npm run dev`):** Automatically proxies any `OPENAI_API_KEY` / `GEMINI_API_KEY` found in `.env` (or `.env.local`) without needing a second terminal or exposing keys in browser `localStorage`.
+- **Or paste in UI:** Leave `.env` blank and click **API Keys** in the header to save keys in `localStorage` (works on static deployments too).
+- **Or Zero-Key Demo:** Works immediately with no keys at all.
 
 ## Verification & Tests
 

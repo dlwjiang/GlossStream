@@ -18,6 +18,7 @@ import { extractTermsOpenAI, streamGlossOpenAI, transcribeOpenAI } from "./lib/p
 import { LiveTalkSimulator, SIMULATED_TALKS } from "./lib/providers/simulator";
 import { WebSpeechStreamer } from "./lib/providers/webspeech";
 import {
+  DEFAULT_API_KEYS,
   loadApiKeys,
   loadKnownTerms,
   loadPipelineConfig,
@@ -28,6 +29,7 @@ import {
   savePrefs,
 } from "./lib/storage";
 import {
+  COMBO_PRESETS,
   levelFromThreshold,
   normalizePhraseKey,
   type ApiKeys,
@@ -44,6 +46,10 @@ import {
 export function App() {
   const [config, setConfig] = useState<PipelineConfig>(() => loadPipelineConfig());
   const [keys, setKeys] = useState<ApiKeys>(() => loadApiKeys());
+  const [envProxy, setEnvProxy] = useState<{ openai: boolean; gemini: boolean }>({
+    openai: false,
+    gemini: false,
+  });
   const [knownTerms, setKnownTerms] = useState<string[]>(() => loadKnownTerms());
   const initialPrefs = useMemo(() => loadPrefs(), []);
   const [threshold, setThreshold] = useState<number>(initialPrefs.threshold);
@@ -64,9 +70,28 @@ export function App() {
   const [telemetry, setTelemetry] = useState<TelemetryEvent[]>([]);
   const sessionStartedRef = useRef<number>(Date.now());
 
+  const effectiveKeys = useMemo<ApiKeys>(() => {
+    const next = { ...keys };
+    if (
+      !next.openaiApiKey.trim() &&
+      next.openaiBaseUrl === DEFAULT_API_KEYS.openaiBaseUrl &&
+      envProxy.openai
+    ) {
+      next.openaiBaseUrl = "/__gloss_proxy/openai/v1";
+    }
+    if (
+      !next.geminiApiKey.trim() &&
+      next.geminiBaseUrl === DEFAULT_API_KEYS.geminiBaseUrl &&
+      envProxy.gemini
+    ) {
+      next.geminiBaseUrl = "/__gloss_proxy/gemini/v1beta";
+    }
+    return next;
+  }, [keys, envProxy]);
+
   // Mutable refs for async callbacks so streaming loops always read fresh settings
   const configRef = useRef(config);
-  const keysRef = useRef(keys);
+  const keysRef = useRef(effectiveKeys);
   const thresholdRef = useRef(threshold);
   const langRef = useRef(lang);
   const knownSetRef = useRef<Set<string>>(new Set(knownTerms));
@@ -84,9 +109,38 @@ export function App() {
   }, [config]);
 
   useEffect(() => {
-    keysRef.current = keys;
+    keysRef.current = effectiveKeys;
+  }, [effectiveKeys]);
+
+  useEffect(() => {
     saveApiKeys(keys);
   }, [keys]);
+
+  // Auto-detect keys loaded from .env by `npm run dev` (built-in Vite proxy — zero second terminal)
+  useEffect(() => {
+    let cancelled = false;
+    void fetch("/__gloss_proxy/health")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { openaiConfigured?: boolean; geminiConfigured?: boolean } | null) => {
+        if (cancelled || !data) return;
+        const oai = Boolean(data.openaiConfigured);
+        const gem = Boolean(data.geminiConfigured);
+        setEnvProxy({ openai: oai, gemini: gem });
+        // If user is still on initial Zero-Key Demo mock glosser, auto-upgrade to hybrid
+        setConfig((prev) => {
+          if (prev.glosserProvider !== "mock") return prev;
+          if (gem) return { ...COMBO_PRESETS[0].config };
+          if (oai) return { ...COMBO_PRESETS[1].config };
+          return prev;
+        });
+      })
+      .catch(() => {
+        // Static deployment without Vite dev proxy: ignore silently
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     knownSetRef.current = new Set(knownTerms);
@@ -616,7 +670,7 @@ export function App() {
       <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 space-y-4">
         <HeaderBar
           config={config}
-          keys={keys}
+          keys={effectiveKeys}
           modelProgress={modelProgress}
           onOpenKeys={() => setKeysOpen(true)}
         />
@@ -713,6 +767,7 @@ export function App() {
         key={keysOpen ? "open" : "closed"}
         isOpen={keysOpen}
         keys={keys}
+        envProxy={envProxy}
         onSave={setKeys}
         onClose={() => setKeysOpen(false)}
       />

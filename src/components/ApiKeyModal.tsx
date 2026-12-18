@@ -6,11 +6,12 @@ import type { ApiKeys } from "../types";
 interface ApiKeyModalProps {
   isOpen: boolean;
   keys: ApiKeys;
+  envProxy?: { openai: boolean; gemini: boolean };
   onSave: (next: ApiKeys) => void;
   onClose: () => void;
 }
 
-export function ApiKeyModal({ isOpen, keys, onSave, onClose }: ApiKeyModalProps) {
+export function ApiKeyModal({ isOpen, keys, envProxy, onSave, onClose }: ApiKeyModalProps) {
   const [draft, setDraft] = useState<ApiKeys>(keys);
   const [showOai, setShowOai] = useState(false);
   const [showGem, setShowGem] = useState(false);
@@ -66,8 +67,15 @@ export function ApiKeyModal({ isOpen, keys, onSave, onClose }: ApiKeyModalProps)
         <div className="mt-4 space-y-4">
           {/* OpenAI */}
           <div>
-            <label className="block text-xs font-medium text-zinc-700">
-              OpenAI API Key <span className="font-normal text-zinc-400">(ChatGPT / Transcribe)</span>
+            <label className="flex items-center justify-between text-xs font-medium text-zinc-700">
+              <span>
+                OpenAI API Key <span className="font-normal text-zinc-400">(ChatGPT / Transcribe)</span>
+              </span>
+              {envProxy?.openai && !draft.openaiApiKey.trim() && (
+                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
+                  Loaded from .env
+                </span>
+              )}
             </label>
             <div className="mt-1 flex gap-1.5">
               <input
@@ -90,9 +98,16 @@ export function ApiKeyModal({ isOpen, keys, onSave, onClose }: ApiKeyModalProps)
 
           {/* Gemini */}
           <div>
-            <label className="block text-xs font-medium text-zinc-700">
-              Google Gemini API Key{" "}
-              <span className="font-normal text-zinc-400">(Gemini 2.5 Flash-Lite / Flash / Pro)</span>
+            <label className="flex items-center justify-between text-xs font-medium text-zinc-700">
+              <span>
+                Google Gemini API Key{" "}
+                <span className="font-normal text-zinc-400">(Gemini 2.5 Flash-Lite / Flash / Pro)</span>
+              </span>
+              {envProxy?.gemini && !draft.geminiApiKey.trim() && (
+                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
+                  Loaded from .env
+                </span>
+              )}
             </label>
             <div className="mt-1 flex gap-1.5">
               <input
@@ -147,9 +162,9 @@ export function ApiKeyModal({ isOpen, keys, onSave, onClose }: ApiKeyModalProps)
                   />
                 </div>
                 <p className="text-[11px] text-zinc-500">
-                  To keep keys server-side, run <code className="rounded bg-white px-1">npm run proxy</code>{" "}
-                  and point OpenAI to <code className="rounded bg-white px-1">http://localhost:8787/openai/v1</code>{" "}
-                  and Gemini to <code className="rounded bg-white px-1">http://localhost:8787/gemini/v1beta</code>.
+                  In local dev, keys in <code className="rounded bg-white px-1">.env</code> are automatically proxied by{" "}
+                  <code className="rounded bg-white px-1">npm run dev</code> (no second terminal needed). Only override
+                  these URLs if you deploy behind a custom gateway.
                 </p>
               </div>
             )}
