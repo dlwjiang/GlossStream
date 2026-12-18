@@ -1,9 +1,14 @@
 import type { AudienceLevel, Domain, LangPref, TriggerResult } from "../../types";
 import {
   buildGlossUserPrompt,
+  buildSinglePassUserPrompt,
+  consumeStreamingJsonObjects,
   GLOSSER_SYSTEM_PROMPT,
   parseCloudTriggerJson,
+  parseSinglePassObject,
+  SINGLE_PASS_SYSTEM_PROMPT,
   TRIGGER_SYSTEM_PROMPT,
+  type SinglePassGlossItem,
 } from "./prompts";
 
 export interface StreamGlossParams {
@@ -278,5 +283,236 @@ export async function streamGlossOpenAI(params: StreamGlossParams): Promise<Stre
     totalMs,
     inputTokens: inputTokens || Math.ceil((params.context.length + params.phrase.length) / 3) + 140,
     outputTokens: outputTokens || Math.max(12, Math.ceil(fullText.length / 3)),
+  };
+}
+
+// =============================================================================
+// SINGLE-PASS OPENAI RESPONSES API (/v1/responses, stateful previous_response_id)
+// =============================================================================
+export interface SinglePassParams {
+  utterance: string;
+  recentContext?: string[];
+  skipTerms?: string[];
+  level: AudienceLevel;
+  lang: LangPref;
+  model: string;
+  apiKey: string;
+  baseUrl?: string;
+  previousResponseId?: string | null;
+  signal?: AbortSignal;
+  onDomain?: (domain: Domain) => void;
+  onItem?: (item: SinglePassGlossItem, meta: { ttftMs: number; elapsedMs: number }) => void;
+}
+
+export interface SinglePassResult {
+  responseId?: string;
+  domain: Domain;
+  items: SinglePassGlossItem[];
+  ttftMs: number;
+  totalMs: number;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+/** Pure SSE line parser for OpenAI Responses API (/v1/responses stream=true). */
+export function parseOpenAIResponsesSseLine(line: string): {
+  delta?: string;
+  responseId?: string;
+  done?: boolean;
+  inputTokens?: number;
+  outputTokens?: number;
+  errorMessage?: string;
+} {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("data:")) return {};
+  const payload = trimmed.slice(5).trim();
+  if (!payload || payload === "[DONE]") return { done: payload === "[DONE]" };
+  try {
+    const obj = JSON.parse(payload) as {
+      type?: string;
+      delta?: string;
+      response?: {
+        id?: string;
+        usage?: { input_tokens?: number; output_tokens?: number };
+        error?: { message?: string };
+      };
+      error?: { message?: string };
+    };
+    if (obj.type === "response.output_text.delta" && typeof obj.delta === "string") {
+      return { delta: obj.delta };
+    }
+    if (obj.type === "response.created" && obj.response?.id) {
+      return { responseId: obj.response.id };
+    }
+    if (obj.type === "response.completed") {
+      return {
+        done: true,
+        responseId: obj.response?.id,
+        inputTokens: obj.response?.usage?.input_tokens,
+        outputTokens: obj.response?.usage?.output_tokens,
+      };
+    }
+    if (obj.type === "response.failed" || obj.type === "error") {
+      return {
+        done: true,
+        errorMessage: obj.response?.error?.message || obj.error?.message || "OpenAI Responses stream failed",
+      };
+    }
+    return {};
+  } catch {
+    return {};
+  }
+}
+
+export function buildOpenAIResponsesBody(params: {
+  model: string;
+  instructions: string;
+  input: string;
+  maxOutputTokens: number;
+  previousResponseId?: string | null;
+}): Record<string, unknown> {
+  const isNextGenReasoning = /^gpt-[5-9]|^o[1-9]/i.test(params.model);
+  const body: Record<string, unknown> = {
+    model: params.model,
+    instructions: params.instructions,
+    input: params.input,
+    stream: true,
+    store: true,
+    max_output_tokens: params.maxOutputTokens,
+  };
+  if (params.previousResponseId) {
+    body.previous_response_id = params.previousResponseId;
+  }
+  if (isNextGenReasoning) {
+    if (/^gpt-[5-9]/i.test(params.model)) {
+      body.reasoning = { effort: "none" };
+    }
+  } else {
+    body.temperature = 0.1;
+  }
+  return body;
+}
+
+export async function streamSinglePassOpenAIResponses(
+  params: SinglePassParams,
+): Promise<SinglePassResult> {
+  const t0 = performance.now();
+  const base = normalizeBaseUrl(params.baseUrl);
+  const headers = {
+    ...buildAuthHeaders(params.apiKey, base),
+    "Content-Type": "application/json",
+  };
+
+  const makeRequest = async (prevId: string | null | undefined) => {
+    const input = buildSinglePassUserPrompt({
+      utterance: params.utterance,
+      // When chaining via previous_response_id, OpenAI already has prior turns; include recentContext only on fresh threads
+      recentContext: prevId ? undefined : params.recentContext,
+      skipTerms: params.skipTerms,
+      level: params.level,
+      lang: params.lang,
+    });
+    const body = buildOpenAIResponsesBody({
+      model: params.model,
+      instructions: SINGLE_PASS_SYSTEM_PROMPT,
+      input,
+      maxOutputTokens: 420,
+      previousResponseId: prevId,
+    });
+    return fetch(`${base}/responses`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      signal: params.signal,
+    });
+  };
+
+  let res = await makeRequest(params.previousResponseId);
+  if (!res.ok && params.previousResponseId && (res.status === 400 || res.status === 404)) {
+    // Graceful recovery if a chained previous_response_id expired or mismatched
+    res = await makeRequest(null);
+  }
+  if (!res.ok) {
+    const errText = await res.text().catch(() => res.statusText);
+    throw new Error(`OpenAI Responses ${res.status}: ${errText.slice(0, 240)}`);
+  }
+  if (!res.body) throw new Error("OpenAI Responses returned empty body");
+
+  const reader = res.body.getReader();
+  const dec = new TextDecoder("utf-8");
+  let sseBuf = "";
+  let textBuf = "";
+  let rawOutputLen = 0;
+  let responseId: string | undefined;
+  let domain: Domain = "tech";
+  let ttftMs = 0;
+  let inputTokens = 0;
+  let outputTokens = 0;
+  const occupied: [number, number][] = [];
+  const items: SinglePassGlossItem[] = [];
+
+  const handleObjects = (objs: Record<string, unknown>[]) => {
+    const nowMs = Number((performance.now() - t0).toFixed(1));
+    for (const obj of objs) {
+      const parsed = parseSinglePassObject(obj, params.utterance, occupied, params.lang);
+      if (parsed.domain) {
+        domain = parsed.domain;
+        params.onDomain?.(domain);
+      }
+      if (parsed.item) {
+        items.push(parsed.item);
+        params.onItem?.(parsed.item, {
+          ttftMs: ttftMs || nowMs,
+          elapsedMs: nowMs,
+        });
+      }
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    sseBuf += dec.decode(value, { stream: true });
+    const lines = sseBuf.split("\n");
+    sseBuf = lines.pop() ?? "";
+    for (const line of lines) {
+      const ev = parseOpenAIResponsesSseLine(line);
+      if (ev.errorMessage) throw new Error(ev.errorMessage);
+      if (ev.responseId) responseId = ev.responseId;
+      if (ev.inputTokens !== undefined) inputTokens = ev.inputTokens;
+      if (ev.outputTokens !== undefined) outputTokens = ev.outputTokens;
+      if (ev.delta) {
+        if (!ttftMs) ttftMs = Number((performance.now() - t0).toFixed(1));
+        rawOutputLen += ev.delta.length;
+        textBuf += ev.delta;
+        const { objects, remainder } = consumeStreamingJsonObjects(textBuf);
+        textBuf = remainder;
+        if (objects.length > 0) handleObjects(objects);
+      }
+    }
+  }
+
+  // Flush any trailing SSE line / buffered JSON
+  if (sseBuf.trim()) {
+    const ev = parseOpenAIResponsesSseLine(sseBuf);
+    if (ev.responseId) responseId = ev.responseId;
+    if (ev.inputTokens !== undefined) inputTokens = ev.inputTokens;
+    if (ev.outputTokens !== undefined) outputTokens = ev.outputTokens;
+    if (ev.delta) textBuf += ev.delta;
+  }
+  if (textBuf.trim()) {
+    const { objects } = consumeStreamingJsonObjects(textBuf);
+    if (objects.length > 0) handleObjects(objects);
+  }
+
+  const totalMs = Number((performance.now() - t0).toFixed(1));
+  return {
+    responseId,
+    domain,
+    items,
+    ttftMs: ttftMs || totalMs,
+    totalMs,
+    inputTokens: inputTokens || Math.ceil(params.utterance.length / 3) + 220,
+    outputTokens: outputTokens || Math.max(8, Math.ceil(rawOutputLen / 3)),
   };
 }

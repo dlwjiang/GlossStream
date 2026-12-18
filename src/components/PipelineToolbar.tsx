@@ -4,6 +4,7 @@ import {
   ASR_MODELS,
   COMBO_PRESETS,
   GLOSSER_MODELS,
+  isSinglePassTrigger,
   levelFromThreshold,
   TRIGGER_MODELS,
   type AsrProvider,
@@ -80,12 +81,55 @@ export function PipelineToolbar({
   };
 
   const setTriggerProvider = (triggerProvider: TriggerProvider) => {
+    const nextTriggerModel = TRIGGER_MODELS[triggerProvider][0].value;
+    if (triggerProvider === "openai-responses") {
+      onConfigChange({
+        ...config,
+        triggerProvider,
+        triggerModel: nextTriggerModel,
+        glosserProvider: "openai",
+        glosserModel: nextTriggerModel,
+      });
+      return;
+    }
+    if (triggerProvider === "gemini-singlepass") {
+      onConfigChange({
+        ...config,
+        triggerProvider,
+        triggerModel: nextTriggerModel,
+        glosserProvider: "gemini",
+        glosserModel: nextTriggerModel,
+      });
+      return;
+    }
     onConfigChange({
       ...config,
       triggerProvider,
-      triggerModel: TRIGGER_MODELS[triggerProvider][0].value,
+      triggerModel: nextTriggerModel,
     });
   };
+
+  const setTriggerModel = (triggerModel: string) => {
+    if (isSinglePassTrigger(config.triggerProvider)) {
+      const glosserProvider: GlosserProvider =
+        config.triggerProvider === "openai-responses" ? "openai" : "gemini";
+      const validGlosserModel = GLOSSER_MODELS[glosserProvider].some(
+        (m) => m.value === triggerModel,
+      )
+        ? triggerModel
+        : GLOSSER_MODELS[glosserProvider][0].value;
+      onConfigChange({
+        ...config,
+        triggerModel,
+        glosserProvider,
+        glosserModel: validGlosserModel,
+      });
+      return;
+    }
+    onConfigChange({ ...config, triggerModel });
+  };
+
+  const singlePassActive = isSinglePassTrigger(config.triggerProvider);
 
   const setGlosserProvider = (glosserProvider: GlosserProvider) => {
     onConfigChange({
@@ -159,14 +203,20 @@ export function PipelineToolbar({
           </div>
         </div>
 
-        {/* Stage 2: Trigger */}
+        {/* Stage 2: Trigger (or Unified 1-Pass) */}
         <div className="rounded-lg border border-[#efede8] bg-[#fcfbf9] p-2.5">
           <div className="flex items-center justify-between mb-1.5">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-              2 · Phrase Trigger &amp; Depth
+              {singlePassActive ? "2 · 1-Pass Extract + Gloss" : "2 · Phrase Trigger & Depth"}
             </span>
             <span className="font-mono-tabular text-[10px] text-emerald-700">
-              {config.triggerProvider === "glosstrigger-v2" ? "$0 Local ONNX" : "Cloud A/B"}
+              {config.triggerProvider === "openai-responses"
+                ? "Stateful Responses API"
+                : config.triggerProvider === "gemini-singlepass"
+                  ? "1-Pass SSE Stream"
+                  : config.triggerProvider === "glosstrigger-v2"
+                    ? "$0 Local ONNX"
+                    : "Cloud A/B"}
             </span>
           </div>
           <div className="flex gap-1.5">
@@ -176,15 +226,17 @@ export function PipelineToolbar({
               onChange={(e) => setTriggerProvider(e.target.value as TriggerProvider)}
               className="w-[45%] rounded-md border border-[#e2dfd8] bg-white px-2 py-1.5 text-xs font-medium text-zinc-800 focus:border-zinc-500 focus:outline-none"
             >
+              <option value="openai-responses">OpenAI Responses (1-Pass)</option>
+              <option value="gemini-singlepass">Gemini (1-Pass)</option>
               <option value="glosstrigger-v2">GlossTrigger-v2</option>
-              <option value="openai">OpenAI</option>
-              <option value="gemini">Gemini</option>
+              <option value="openai">OpenAI (Trigger Only)</option>
+              <option value="gemini">Gemini (Trigger Only)</option>
               <option value="mock">Offline Demo</option>
             </select>
             <select
               aria-label="Trigger Model"
               value={config.triggerModel}
-              onChange={(e) => onConfigChange({ ...config, triggerModel: e.target.value })}
+              onChange={(e) => setTriggerModel(e.target.value)}
               className="w-[55%] rounded-md border border-[#e2dfd8] bg-white px-2 py-1.5 text-xs text-zinc-700 focus:border-zinc-500 focus:outline-none"
             >
               {TRIGGER_MODELS[config.triggerProvider].map((m) => (
@@ -197,37 +249,49 @@ export function PipelineToolbar({
         </div>
 
         {/* Stage 3: Glosser */}
-        <div className="rounded-lg border border-[#efede8] bg-[#fcfbf9] p-2.5">
+        <div
+          className={`rounded-lg border border-[#efede8] bg-[#fcfbf9] p-2.5 transition ${
+            singlePassActive ? "opacity-55" : ""
+          }`}
+        >
           <div className="flex items-center justify-between mb-1.5">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
               3 · 1-Sentence Glosser
             </span>
-            <span className="font-mono-tabular text-[10px] text-zinc-400">SSE Stream</span>
+            <span className="font-mono-tabular text-[10px] text-zinc-400">
+              {singlePassActive ? "Unified in Stage 2" : "SSE Stream"}
+            </span>
           </div>
-          <div className="flex gap-1.5">
-            <select
-              aria-label="Glosser Provider"
-              value={config.glosserProvider}
-              onChange={(e) => setGlosserProvider(e.target.value as GlosserProvider)}
-              className="w-[42%] rounded-md border border-[#e2dfd8] bg-white px-2 py-1.5 text-xs font-medium text-zinc-800 focus:border-zinc-500 focus:outline-none"
-            >
-              <option value="gemini">Gemini</option>
-              <option value="openai">OpenAI</option>
-              <option value="mock">Offline Demo</option>
-            </select>
-            <select
-              aria-label="Glosser Model"
-              value={config.glosserModel}
-              onChange={(e) => onConfigChange({ ...config, glosserModel: e.target.value })}
-              className="w-[58%] rounded-md border border-[#e2dfd8] bg-white px-2 py-1.5 text-xs text-zinc-700 focus:border-zinc-500 focus:outline-none"
-            >
-              {GLOSSER_MODELS[config.glosserProvider].map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-          </div>
+          {singlePassActive ? (
+            <div className="flex items-center h-[30px] rounded-md border border-dashed border-[#e2dfd8] bg-white/70 px-2.5 text-[11px] text-zinc-500">
+              Handled in 1 streaming pass by Stage 2
+            </div>
+          ) : (
+            <div className="flex gap-1.5">
+              <select
+                aria-label="Glosser Provider"
+                value={config.glosserProvider}
+                onChange={(e) => setGlosserProvider(e.target.value as GlosserProvider)}
+                className="w-[42%] rounded-md border border-[#e2dfd8] bg-white px-2 py-1.5 text-xs font-medium text-zinc-800 focus:border-zinc-500 focus:outline-none"
+              >
+                <option value="gemini">Gemini</option>
+                <option value="openai">OpenAI</option>
+                <option value="mock">Offline Demo</option>
+              </select>
+              <select
+                aria-label="Glosser Model"
+                value={config.glosserModel}
+                onChange={(e) => onConfigChange({ ...config, glosserModel: e.target.value })}
+                className="w-[58%] rounded-md border border-[#e2dfd8] bg-white px-2 py-1.5 text-xs text-zinc-700 focus:border-zinc-500 focus:outline-none"
+              >
+                {GLOSSER_MODELS[config.glosserProvider].map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
       </div>
 

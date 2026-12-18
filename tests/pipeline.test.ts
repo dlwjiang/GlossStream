@@ -13,16 +13,24 @@ import {
 import { parseGeminiSseLine } from "../src/lib/providers/gemini";
 import { migratePipelineConfig } from "../src/lib/storage";
 import { extractTermsMock } from "../src/lib/providers/mock";
-import { buildOpenAIChatBody, parseOpenAISseLine } from "../src/lib/providers/openai";
+import {
+  buildOpenAIChatBody,
+  buildOpenAIResponsesBody,
+  parseOpenAIResponsesSseLine,
+  parseOpenAISseLine,
+} from "../src/lib/providers/openai";
 import {
   parseOpenAIRealtimeEvent,
   resolveOpenAIRealtimeTarget,
 } from "../src/lib/providers/openaiRealtime";
 import {
   buildGlossUserPrompt,
+  buildSinglePassUserPrompt,
+  consumeStreamingJsonObjects,
   detectEffectiveLang,
   parseBilingualGloss,
   parseCloudTriggerJson,
+  parseSinglePassObject,
 } from "../src/lib/providers/prompts";
 import { tokenizeStreamingSteps } from "../src/lib/providers/simulator";
 import { levelFromThreshold, normalizePhraseKey } from "../src/types";
@@ -193,6 +201,110 @@ describe("Prompt helpers & cloud JSON trigger parser", () => {
     expect(parsed.spans.map((s) => s.phrase)).toEqual(["distributed lock", "tail latency"]);
     expect(utt.slice(parsed.spans[0].start, parsed.spans[0].end)).toBe("distributed lock");
     expect(utt.slice(parsed.spans[1].start, parsed.spans[1].end)).toBe("tail latency");
+  });
+
+  it("parses OpenAI Responses API SSE events and builds stateful low-TTFT request bodies", () => {
+    const body = buildOpenAIResponsesBody({
+      model: "gpt-5.4-nano",
+      instructions: "System prompt",
+      input: "Utterance: test",
+      maxOutputTokens: 420,
+      previousResponseId: "resp_abc123",
+    });
+    expect(body.model).toBe("gpt-5.4-nano");
+    expect(body.stream).toBe(true);
+    expect(body.store).toBe(true);
+    expect(body.previous_response_id).toBe("resp_abc123");
+    expect(body.reasoning).toEqual({ effort: "none" });
+    expect(body.max_output_tokens).toBe(420);
+
+    expect(
+      parseOpenAIResponsesSseLine(
+        'data: {"type":"response.created","response":{"id":"resp_001"}}',
+      ),
+    ).toEqual({ responseId: "resp_001" });
+
+    expect(
+      parseOpenAIResponsesSseLine(
+        'data: {"type":"response.output_text.delta","delta":"{\\"domain\\":\\"science\\"}\\n"}',
+      ),
+    ).toEqual({ delta: '{"domain":"science"}\n' });
+
+    expect(
+      parseOpenAIResponsesSseLine(
+        'data: {"type":"response.completed","response":{"id":"resp_001","usage":{"input_tokens":210,"output_tokens":95}}}',
+      ),
+    ).toEqual({ done: true, responseId: "resp_001", inputTokens: 210, outputTokens: 95 });
+
+    expect(
+      parseOpenAIResponsesSseLine(
+        'data: {"type":"response.failed","response":{"error":{"message":"Context expired"}}}',
+      ),
+    ).toEqual({ done: true, errorMessage: "Context expired" });
+  });
+
+  it("incrementally streams NDJSON single-pass glosses and catches glued EN/ZH ASR terms", () => {
+    const noisyAsr =
+      "Hey everyone, concept of标准差 and median The mean and dispersion of Various effects.";
+    const prompt = buildSinglePassUserPrompt({
+      utterance: noisyAsr,
+      recentContext: ["Today we cover basic probability."],
+      skipTerms: ["statistics"],
+      level: "L1",
+      lang: "AUTO",
+    });
+    expect(prompt).toContain("Recent talk:");
+    expect(prompt).toContain("Skip");
+    expect(prompt).toContain("BOTH");
+
+    const chunks = [
+      '{"domain":"sci',
+      'ence"}\n{"phrase":"标准差","depth":0.52,"en":"How far values spread around the average.","zh":"衡量数据偏离平均值的离散程度。"}\n{"phrase":"medi',
+      'an","depth":0.40,"en":"The middle value in a sorted dataset.","zh":"排序后位于正中间的数值。"}\n{"phrase":"mean","depth":0.38,"en":"Arithmetic average of all values.","zh":"所有数值的算术平均数。"}\n{"phrase":"dispersion","depth":0.49,"en":"How widely values are spread out.","zh":"数据分布的离散范围。"}',
+    ];
+
+    let buf = "";
+    const occupied: [number, number][] = [];
+    const domains: string[] = [];
+    const items: ReturnType<typeof parseSinglePassObject>["item"][] = [];
+
+    for (const c of chunks) {
+      buf += c;
+      const { objects, remainder } = consumeStreamingJsonObjects(buf);
+      buf = remainder;
+      for (const obj of objects) {
+        const parsed = parseSinglePassObject(obj, noisyAsr, occupied, "AUTO");
+        if (parsed.domain) domains.push(parsed.domain);
+        if (parsed.item) items.push(parsed.item);
+      }
+    }
+
+    expect(domains).toEqual(["science"]);
+    expect(items.map((it) => it?.span.phrase)).toEqual([
+      "标准差",
+      "median",
+      "mean",
+      "dispersion",
+    ]);
+    // Verify exact UTF-16 verbatim slices even when glued ("of标准差")
+    for (const it of items) {
+      expect(it).toBeDefined();
+      if (!it) continue;
+      expect(noisyAsr.slice(it.span.start, it.span.end)).toBe(it.span.phrase);
+      expect(it.formattedGloss).toContain("EN: ");
+      expect(it.formattedGloss).toContain("\nZH: ");
+    }
+
+    const migratedSinglePass = migratePipelineConfig({
+      asrProvider: "openai",
+      asrModel: "gpt-live-transcribe",
+      triggerProvider: "openai-responses",
+      triggerModel: "gpt-4.1-mini",
+      glosserProvider: "openai",
+      glosserModel: "gpt-5.4-nano",
+    });
+    expect(migratedSinglePass.triggerProvider).toBe("openai-responses");
+    expect(migratedSinglePass.triggerModel).toBe("gpt-5.4-nano");
   });
 });
 

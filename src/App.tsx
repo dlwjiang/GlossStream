@@ -12,9 +12,20 @@ import {
   estimateTokenCostUsd,
 } from "./lib/pricing";
 import { decodeAudioFileToWavChunks, VadMicChunker } from "./lib/providers/audioCapture";
-import { extractTermsGemini, streamGlossGemini, transcribeGemini } from "./lib/providers/gemini";
+import {
+  extractTermsGemini,
+  streamGlossGemini,
+  streamSinglePassGemini,
+  transcribeGemini,
+} from "./lib/providers/gemini";
 import { extractTermsMock, streamGlossMock } from "./lib/providers/mock";
-import { extractTermsOpenAI, streamGlossOpenAI, transcribeOpenAI } from "./lib/providers/openai";
+import {
+  extractTermsOpenAI,
+  streamGlossOpenAI,
+  streamSinglePassOpenAIResponses,
+  transcribeOpenAI,
+} from "./lib/providers/openai";
+import type { SinglePassGlossItem } from "./lib/providers/prompts";
 import { OpenAIRealtimeTranscriber } from "./lib/providers/openaiRealtime";
 import { LiveTalkSimulator, SIMULATED_TALKS } from "./lib/providers/simulator";
 import { WebSpeechStreamer } from "./lib/providers/webspeech";
@@ -31,6 +42,7 @@ import {
 } from "./lib/storage";
 import {
   COMBO_PRESETS,
+  isSinglePassTrigger,
   levelFromThreshold,
   normalizePhraseKey,
   type ApiKeys,
@@ -105,11 +117,19 @@ export function App() {
   const realtimeAsrRef = useRef<OpenAIRealtimeTranscriber | null>(null);
   const partialTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestPartialSeqRef = useRef<Map<string, number>>(new Map());
+  const openaiResponseIdRef = useRef<string | null>(null);
+  const singlePassQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const recentUtterancesRef = useRef<string[]>([]);
 
   useEffect(() => {
     configRef.current = config;
     savePipelineConfig(config);
   }, [config]);
+
+  // Reset stateful OpenAI Responses chain when switching trigger provider or model
+  useEffect(() => {
+    openaiResponseIdRef.current = null;
+  }, [config.triggerProvider, config.triggerModel]);
 
   useEffect(() => {
     keysRef.current = effectiveKeys;
@@ -132,12 +152,10 @@ export function App() {
         // If user is still on initial Zero-Key Demo mock glosser, auto-upgrade to best live preset
         setConfig((prev) => {
           if (prev.glosserProvider !== "mock") return prev;
-          const oaiLiveGem = COMBO_PRESETS.find((p) => p.id === "openai-live-gemini")?.config;
-          const oaiLiveLuna = COMBO_PRESETS.find((p) => p.id === "openai-live-hybrid")?.config;
-          const gemPreset = COMBO_PRESETS.find((p) => p.id === "recommended-realtime")?.config;
-          if (oai && gem && oaiLiveGem) return { ...oaiLiveGem };
-          if (oai && oaiLiveLuna) return { ...oaiLiveLuna };
-          if (gem && gemPreset) return { ...gemPreset };
+          const oaiResponses = COMBO_PRESETS.find((p) => p.id === "openai-responses-realtime")?.config;
+          const gemSinglePass = COMBO_PRESETS.find((p) => p.id === "gemini-singlepass-realtime")?.config;
+          if (oai && oaiResponses) return { ...oaiResponses };
+          if (gem && gemSinglePass) return { ...gemSinglePass };
           return prev;
         });
       })
@@ -401,6 +419,189 @@ export function App() {
       const seq = (latestPartialSeqRef.current.get(utteranceId) ?? 0) + 1;
       latestPartialSeqRef.current.set(utteranceId, seq);
 
+      // Single-Pass Streaming Mode (OpenAI /v1/responses stateful OR Gemini Single-Pass)
+      if (isSinglePassTrigger(configRef.current.triggerProvider)) {
+        if (isPartial) {
+          // Live transcript updates immediately above; wait for finalized clause before calling cloud 1-pass
+          return;
+        }
+
+        const runSinglePass = async () => {
+          const cfg = configRef.current;
+          if (!isSinglePassTrigger(cfg.triggerProvider)) return;
+          const k = keysRef.current;
+          const level = levelFromThreshold(thresholdRef.current);
+          const currentLang = langRef.current;
+          const ac = new AbortController();
+          activeAbortRef.current.add(ac);
+
+          const skipTerms = Array.from(
+            new Set([...knownSetRef.current, ...glossedKeysRef.current]),
+          );
+          const recentContext = recentUtterancesRef.current.slice(-3);
+          recentUtterancesRef.current = [...recentUtterancesRef.current.slice(-4), cleaned];
+
+          let currentDomain: Utterance["domain"] = "tech";
+          const glosserProvider: "openai" | "gemini" =
+            cfg.triggerProvider === "openai-responses" ? "openai" : "gemini";
+
+          const onDomain = (d: Utterance["domain"]) => {
+            currentDomain = d;
+            setUtterances((prev) =>
+              prev.map((u) => (u.id === utteranceId ? { ...u, domain: d } : u)),
+            );
+          };
+
+          const onItem = (
+            item: SinglePassGlossItem,
+            meta: { ttftMs: number; elapsedMs: number },
+          ) => {
+            const key = normalizePhraseKey(item.span.phrase);
+            if (knownSetRef.current.has(key)) {
+              recordTelemetry({
+                kind: "gloss",
+                provider: glosserProvider,
+                model: cfg.triggerModel,
+                latencyMs: 0,
+                costUsd: 0,
+                savedCall: true,
+              });
+              return;
+            }
+
+            // Attach verbatim span to utterance so color-matched inline highlight appears immediately
+            setUtterances((prev) =>
+              prev.map((u) => {
+                if (u.id !== utteranceId) return u;
+                const alreadyHas = u.spans.some(
+                  (s) => s.start === item.span.start && s.end === item.span.end,
+                );
+                if (alreadyHas) return u;
+                const nextSpans = [...u.spans, item.span].sort((a, b) => a.start - b.start);
+                return {
+                  ...u,
+                  domain: currentDomain,
+                  spans: nextSpans,
+                  triggerProvider: cfg.triggerProvider,
+                };
+              }),
+            );
+
+            if (glossedKeysRef.current.has(key)) return;
+            glossedKeysRef.current.add(key);
+
+            const entryId = `gl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+            const entry: GlossEntry = {
+              id: entryId,
+              key,
+              phrase: item.span.phrase,
+              context: cleaned,
+              utteranceId,
+              domain: currentDomain,
+              depth: item.span.depth,
+              level,
+              lang: currentLang,
+              gloss: item.formattedGloss,
+              status: "done",
+              provider: glosserProvider,
+              model: cfg.triggerModel,
+              ttftMs: meta.ttftMs,
+              totalMs: meta.elapsedMs,
+              createdAt: Date.now(),
+            };
+            setGlosses((prev) => [entry, ...prev]);
+          };
+
+          try {
+            const res =
+              cfg.triggerProvider === "openai-responses"
+                ? await streamSinglePassOpenAIResponses({
+                    utterance: cleaned,
+                    recentContext,
+                    skipTerms,
+                    level,
+                    lang: currentLang,
+                    model: cfg.triggerModel,
+                    apiKey: k.openaiApiKey,
+                    baseUrl: k.openaiBaseUrl,
+                    previousResponseId: openaiResponseIdRef.current,
+                    signal: ac.signal,
+                    onDomain,
+                    onItem,
+                  })
+                : await streamSinglePassGemini({
+                    utterance: cleaned,
+                    recentContext,
+                    skipTerms,
+                    level,
+                    lang: currentLang,
+                    model: cfg.triggerModel,
+                    apiKey: k.geminiApiKey,
+                    baseUrl: k.geminiBaseUrl,
+                    signal: ac.signal,
+                    onDomain,
+                    onItem,
+                  });
+
+            if (cfg.triggerProvider === "openai-responses" && res.responseId) {
+              openaiResponseIdRef.current = res.responseId;
+            }
+
+            setUtterances((prev) =>
+              prev.map((u) =>
+                u.id === utteranceId
+                  ? {
+                      ...u,
+                      domain: res.domain,
+                      triggerLatencyMs: res.ttftMs,
+                      triggerProvider: cfg.triggerProvider,
+                    }
+                  : u,
+              ),
+            );
+
+            const callCostUsd = estimateTokenCostUsd(
+              cfg.triggerModel,
+              res.inputTokens,
+              res.outputTokens,
+            );
+            recordTelemetry({
+              kind: "trigger",
+              provider: cfg.triggerProvider,
+              model: cfg.triggerModel,
+              latencyMs: res.totalMs,
+              ttftMs: res.ttftMs,
+              inputTokens: res.inputTokens,
+              outputTokens: res.outputTokens,
+              costUsd: callCostUsd,
+              savedCall: false,
+            });
+            if (res.items.length > 0) {
+              // Record TTFT for the Gloss TTFT readout without double-counting cost or tokens
+              recordTelemetry({
+                kind: "gloss",
+                provider: glosserProvider,
+                model: cfg.triggerModel,
+                latencyMs: res.totalMs,
+                ttftMs: res.ttftMs,
+                costUsd: 0,
+                savedCall: false,
+              });
+            }
+          } catch (err) {
+            if (ac.signal.aborted) return;
+            const msg = err instanceof Error ? err.message : String(err);
+            setBannerError(msg);
+          } finally {
+            activeAbortRef.current.delete(ac);
+          }
+        };
+
+        // Serialize finalized utterances so OpenAI previous_response_id chains strictly in order
+        singlePassQueueRef.current = singlePassQueueRef.current.then(runSinglePass, runSinglePass);
+        return;
+      }
+
       try {
         const trig = await runStage2Trigger(cleaned, isPartial);
         // Drop stale partial result if a newer partial or final update already arrived
@@ -477,12 +678,14 @@ export function App() {
       thresholdRef.current = nextThreshold;
 
       // Any previously scored span that just crossed the lowered threshold gets glossed immediately
-      for (const utt of utterances) {
-        if (utt.isPartial) continue;
-        const newlyVisible = filterSpansForThreshold(utt.spans, nextThreshold, knownSetRef.current);
-        for (const sp of newlyVisible) {
-          if (!glossedKeysRef.current.has(normalizePhraseKey(sp.phrase))) {
-            void triggerGlossForSpan(utt.id, utt.text, utt.domain, sp);
+      if (!isSinglePassTrigger(configRef.current.triggerProvider)) {
+        for (const utt of utterances) {
+          if (utt.isPartial) continue;
+          const newlyVisible = filterSpansForThreshold(utt.spans, nextThreshold, knownSetRef.current);
+          for (const sp of newlyVisible) {
+            if (!glossedKeysRef.current.has(normalizePhraseKey(sp.phrase))) {
+              void triggerGlossForSpan(utt.id, utt.text, utt.domain, sp);
+            }
           }
         }
       }
@@ -704,6 +907,9 @@ export function App() {
     setGlosses([]);
     setFocusedPhraseKey(null);
     glossedKeysRef.current.clear();
+    openaiResponseIdRef.current = null;
+    recentUtterancesRef.current = [];
+    singlePassQueueRef.current = Promise.resolve();
     setTelemetry([]);
     sessionStartedRef.current = Date.now();
     setBannerError(null);

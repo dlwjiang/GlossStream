@@ -1,11 +1,16 @@
-import type { TriggerResult } from "../../types";
+import type { Domain, TriggerResult } from "../../types";
 import {
   buildGlossUserPrompt,
+  buildSinglePassUserPrompt,
+  consumeStreamingJsonObjects,
   GLOSSER_SYSTEM_PROMPT,
   parseCloudTriggerJson,
+  parseSinglePassObject,
+  SINGLE_PASS_SYSTEM_PROMPT,
   TRIGGER_SYSTEM_PROMPT,
+  type SinglePassGlossItem,
 } from "./prompts";
-import type { StreamGlossParams, StreamGlossResult } from "./openai";
+import type { SinglePassParams, SinglePassResult, StreamGlossParams, StreamGlossResult } from "./openai";
 
 function normalizeGeminiBase(baseUrl?: string): string {
   return (baseUrl || "https://generativelanguage.googleapis.com/v1beta").trim().replace(/\/+$/, "");
@@ -267,5 +272,111 @@ export async function streamGlossGemini(params: StreamGlossParams): Promise<Stre
     totalMs,
     inputTokens: inputTokens || Math.ceil((params.context.length + params.phrase.length) / 3) + 140,
     outputTokens: outputTokens || Math.max(12, Math.ceil(fullText.length / 3)),
+  };
+}
+
+export async function streamSinglePassGemini(
+  params: SinglePassParams,
+): Promise<SinglePassResult> {
+  const t0 = performance.now();
+  const base = normalizeGeminiBase(params.baseUrl);
+  const url = buildGeminiUrl(
+    base,
+    `/models/${encodeURIComponent(params.model)}:streamGenerateContent`,
+    params.apiKey,
+    "alt=sse",
+  );
+
+  const userPrompt = buildSinglePassUserPrompt({
+    utterance: params.utterance,
+    recentContext: params.recentContext,
+    skipTerms: params.skipTerms,
+    level: params.level,
+    lang: params.lang,
+  });
+
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    signal: params.signal,
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: SINGLE_PASS_SYSTEM_PROMPT }] },
+      contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+      generationConfig: buildGeminiGenerationConfig(params.model, {
+        temperature: 0.1,
+        maxOutputTokens: 480,
+      }),
+    }),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => res.statusText);
+    throw new Error(`Gemini Single-Pass ${res.status}: ${errText.slice(0, 240)}`);
+  }
+  if (!res.body) throw new Error("Gemini Single-Pass returned empty body");
+
+  const reader = res.body.getReader();
+  const dec = new TextDecoder("utf-8");
+  let sseBuf = "";
+  let textBuf = "";
+  let rawOutputLen = 0;
+  let domain: Domain = "tech";
+  let ttftMs = 0;
+  let inputTokens = 0;
+  let outputTokens = 0;
+  const occupied: [number, number][] = [];
+  const items: SinglePassGlossItem[] = [];
+
+  const handleObjects = (objs: Record<string, unknown>[]) => {
+    const nowMs = Number((performance.now() - t0).toFixed(1));
+    for (const obj of objs) {
+      const parsed = parseSinglePassObject(obj, params.utterance, occupied, params.lang);
+      if (parsed.domain) {
+        domain = parsed.domain;
+        params.onDomain?.(domain);
+      }
+      if (parsed.item) {
+        items.push(parsed.item);
+        params.onItem?.(parsed.item, {
+          ttftMs: ttftMs || nowMs,
+          elapsedMs: nowMs,
+        });
+      }
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    sseBuf += dec.decode(value, { stream: true });
+    const lines = sseBuf.split("\n");
+    sseBuf = lines.pop() ?? "";
+    for (const line of lines) {
+      const ev = parseGeminiSseLine(line);
+      if (ev.inputTokens !== undefined) inputTokens = ev.inputTokens;
+      if (ev.outputTokens !== undefined) outputTokens = ev.outputTokens;
+      if (ev.delta) {
+        if (!ttftMs) ttftMs = Number((performance.now() - t0).toFixed(1));
+        rawOutputLen += ev.delta.length;
+        textBuf += ev.delta;
+        const { objects, remainder } = consumeStreamingJsonObjects(textBuf);
+        textBuf = remainder;
+        if (objects.length > 0) handleObjects(objects);
+      }
+    }
+  }
+
+  if (textBuf.trim()) {
+    const { objects } = consumeStreamingJsonObjects(textBuf);
+    if (objects.length > 0) handleObjects(objects);
+  }
+
+  const totalMs = Number((performance.now() - t0).toFixed(1));
+  return {
+    domain,
+    items,
+    ttftMs: ttftMs || totalMs,
+    totalMs,
+    inputTokens: inputTokens || Math.ceil(params.utterance.length / 3) + 220,
+    outputTokens: outputTokens || Math.max(8, Math.ceil(rawOutputLen / 3)),
   };
 }

@@ -1,4 +1,12 @@
-import { COMBO_PRESETS, type ApiKeys, type LangPref, type PipelineConfig } from "../types";
+import {
+  ASR_MODELS,
+  COMBO_PRESETS,
+  GLOSSER_MODELS,
+  TRIGGER_MODELS,
+  type ApiKeys,
+  type LangPref,
+  type PipelineConfig,
+} from "../types";
 
 const KEYS_STORAGE = "glossstream_v2_api_keys";
 const CONFIG_STORAGE = "glossstream_v2_pipeline_config";
@@ -41,31 +49,53 @@ const DEPRECATED_OPENAI_TEXT_MAP: Record<string, string> = {
 };
 
 export function migratePipelineConfig(cfg: PipelineConfig): PipelineConfig {
-  const asrModel =
-    cfg.asrProvider === "gemini"
+  const asrProvider = cfg.asrProvider in ASR_MODELS ? cfg.asrProvider : DEFAULT_PIPELINE_CONFIG.asrProvider;
+  const triggerProvider =
+    cfg.triggerProvider in TRIGGER_MODELS
+      ? cfg.triggerProvider
+      : DEFAULT_PIPELINE_CONFIG.triggerProvider;
+  const glosserProvider =
+    cfg.glosserProvider in GLOSSER_MODELS
+      ? cfg.glosserProvider
+      : DEFAULT_PIPELINE_CONFIG.glosserProvider;
+
+  const mappedAsrModel =
+    asrProvider === "gemini"
       ? (DEPRECATED_GEMINI_MODEL_MAP[cfg.asrModel] ?? cfg.asrModel)
-      : cfg.asrProvider === "openai"
+      : asrProvider === "openai"
         ? (DEPRECATED_OPENAI_ASR_MAP[cfg.asrModel] ?? cfg.asrModel)
         : cfg.asrModel;
 
-  const triggerModel =
-    cfg.triggerProvider === "gemini"
+  const mappedTriggerModel =
+    triggerProvider === "gemini" || triggerProvider === "gemini-singlepass"
       ? (DEPRECATED_GEMINI_MODEL_MAP[cfg.triggerModel] ?? cfg.triggerModel)
-      : cfg.triggerProvider === "openai"
+      : triggerProvider === "openai" || triggerProvider === "openai-responses"
         ? (DEPRECATED_OPENAI_TEXT_MAP[cfg.triggerModel] ?? cfg.triggerModel)
         : cfg.triggerModel;
 
-  const glosserModel =
-    cfg.glosserProvider === "gemini"
+  const mappedGlosserModel =
+    glosserProvider === "gemini"
       ? (DEPRECATED_GEMINI_MODEL_MAP[cfg.glosserModel] ?? cfg.glosserModel)
-      : cfg.glosserProvider === "openai"
+      : glosserProvider === "openai"
         ? (DEPRECATED_OPENAI_TEXT_MAP[cfg.glosserModel] ?? cfg.glosserModel)
         : cfg.glosserModel;
 
+  const asrModel = ASR_MODELS[asrProvider].some((m) => m.value === mappedAsrModel)
+    ? mappedAsrModel
+    : ASR_MODELS[asrProvider][0].value;
+  const triggerModel = TRIGGER_MODELS[triggerProvider].some((m) => m.value === mappedTriggerModel)
+    ? mappedTriggerModel
+    : TRIGGER_MODELS[triggerProvider][0].value;
+  const glosserModel = GLOSSER_MODELS[glosserProvider].some((m) => m.value === mappedGlosserModel)
+    ? mappedGlosserModel
+    : GLOSSER_MODELS[glosserProvider][0].value;
+
   return {
-    ...cfg,
+    asrProvider,
     asrModel,
+    triggerProvider,
     triggerModel,
+    glosserProvider,
     glosserModel,
   };
 }

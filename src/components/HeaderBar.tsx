@@ -1,5 +1,10 @@
 import { KeyRound } from "lucide-react";
-import type { ApiKeys, ModelLoadProgress, PipelineConfig } from "../types";
+import {
+  isSinglePassTrigger,
+  type ApiKeys,
+  type ModelLoadProgress,
+  type PipelineConfig,
+} from "../types";
 
 interface HeaderBarProps {
   config: PipelineConfig;
@@ -35,6 +40,8 @@ export function HeaderBar({ config, keys, modelProgress, onOpenKeys }: HeaderBar
           : "warn"
         : "ready";
 
+  const singlePass = isSinglePassTrigger(config.triggerProvider);
+
   const triggerState: "ready" | "loading" | "warn" | "idle" =
     config.triggerProvider === "glosstrigger-v2"
       ? modelProgress.status === "ready"
@@ -44,11 +51,11 @@ export function HeaderBar({ config, keys, modelProgress, onOpenKeys }: HeaderBar
           : modelProgress.status === "error"
             ? "warn"
             : "idle"
-      : config.triggerProvider === "openai"
+      : config.triggerProvider === "openai" || config.triggerProvider === "openai-responses"
         ? hasOpenAI
           ? "ready"
           : "warn"
-        : config.triggerProvider === "gemini"
+        : config.triggerProvider === "gemini" || config.triggerProvider === "gemini-singlepass"
           ? hasGemini
             ? "ready"
             : "warn"
@@ -76,7 +83,11 @@ export function HeaderBar({ config, keys, modelProgress, onOpenKeys }: HeaderBar
                 : "..."
             }`
           : "GlossTrigger-v2 · not loaded"
-      : `${config.triggerProvider} · ${config.triggerModel}`;
+      : config.triggerProvider === "openai-responses"
+        ? `Responses 1-Pass · ${config.triggerModel}`
+        : config.triggerProvider === "gemini-singlepass"
+          ? `Gemini 1-Pass · ${config.triggerModel}`
+          : `${config.triggerProvider} · ${config.triggerModel}`;
 
   return (
     <header className="flex flex-wrap items-center justify-between gap-4 pb-4">
@@ -98,10 +109,12 @@ export function HeaderBar({ config, keys, modelProgress, onOpenKeys }: HeaderBar
           <StatusDot state={triggerState} />
           <span>{triggerLabel}</span>
         </div>
-        <div className="flex items-center gap-1.5 rounded-full border border-[#e7e5e0] bg-white px-2.5 py-1 text-[11px] font-mono-tabular text-zinc-600">
-          <StatusDot state={glosserState} />
-          <span>Gloss: {config.glosserProvider}</span>
-        </div>
+        {!singlePass && (
+          <div className="flex items-center gap-1.5 rounded-full border border-[#e7e5e0] bg-white px-2.5 py-1 text-[11px] font-mono-tabular text-zinc-600">
+            <StatusDot state={glosserState} />
+            <span>Gloss: {config.glosserProvider}</span>
+          </div>
+        )}
         <button
           type="button"
           onClick={onOpenKeys}
@@ -110,7 +123,7 @@ export function HeaderBar({ config, keys, modelProgress, onOpenKeys }: HeaderBar
           <KeyRound className="h-3.5 w-3.5 text-zinc-600" />
           <span>API Keys</span>
           <span className="font-mono-tabular text-[10px] text-zinc-500">
-            {[keys.openaiApiKey.trim() ? "OAI" : null, keys.geminiApiKey.trim() ? "GEM" : null]
+            {[hasOpenAI ? "OAI" : null, hasGemini ? "GEM" : null]
               .filter(Boolean)
               .join("+") || "none"}
           </span>
