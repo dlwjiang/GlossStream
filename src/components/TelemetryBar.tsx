@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronUp, RotateCcw } from "lucide-react";
 import type { AggregatedTelemetry } from "../lib/pricing";
+import { Button, PillBadge, StatusDot } from "./ui/DesignPrimitives";
 
 interface TelemetryBarProps {
   stats: AggregatedTelemetry;
@@ -11,57 +12,66 @@ interface TelemetryBarProps {
 export function TelemetryBar({ stats, knownTerms, onRestoreKnown }: TelemetryBarProps) {
   const [knownOpen, setKnownOpen] = useState(false);
 
+  useEffect(() => {
+    if (!knownOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setKnownOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [knownOpen]);
+
   return (
-    <footer className="relative shrink-0 border-t border-[#e7e5e0] bg-[#fcfbf9] px-3 py-1.5 sm:px-4">
+    <footer className="relative shrink-0 border-t border-[var(--gs-border-subtle)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 sm:px-5">
       {/* Popover for Suppressed Known Terms */}
       {knownOpen && knownTerms.length > 0 && (
-        <div className="absolute bottom-full right-3 z-30 mb-1.5 w-80 max-w-[calc(100vw-24px)] rounded-xl border border-[#dedad2] bg-white p-3 shadow-[0_8px_28px_rgba(0,0,0,0.10)]">
-          <div className="flex items-center justify-between border-b border-[#f0eee9] pb-1.5">
-            <span className="text-[11px] font-semibold text-zinc-700">
+        <div className="absolute bottom-full right-3 z-30 mb-2 w-80 max-w-[calc(100vw-24px)] rounded-[var(--gs-radius-lg)] border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3.5 shadow-[var(--gs-shadow-md)]">
+          <div className="flex items-center justify-between border-b border-[var(--gs-border-subtle)] pb-2">
+            <span className="text-[11.5px] font-semibold text-[var(--gs-ink-1)]">
               Suppressed Known Terms ({knownTerms.length})
             </span>
-            <span className="font-mono-tabular text-[10px] text-emerald-700">$0 skipped</span>
+            <PillBadge tone="ok">$0 skipped</PillBadge>
           </div>
-          <div className="mt-2 flex max-h-40 flex-wrap gap-1.5 overflow-y-auto">
+          <div className="editorial-scroll mt-2.5 flex max-h-40 flex-wrap gap-1.5 overflow-y-auto">
             {knownTerms.map((term) => (
               <button
                 key={term}
                 type="button"
                 onClick={() => onRestoreKnown(term)}
                 title="Click to restore explanations for this term"
-                className="inline-flex items-center gap-1 rounded-full border border-[#e2dfd8] bg-[#faf9f6] px-2 py-0.5 text-[11px] text-zinc-700 transition hover:border-zinc-400 hover:bg-white hover:text-zinc-950"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-0.5 text-[11px] text-[var(--gs-ink-2)] transition hover:border-[var(--gs-border-strong)] hover:bg-[var(--gs-surface)] hover:text-[var(--gs-ink-1)]"
               >
                 <span>{term}</span>
-                <RotateCcw className="h-2.5 w-2.5 text-zinc-400" />
+                <RotateCcw className="h-2.5 w-2.5 text-[var(--gs-ink-4)]" />
               </button>
             ))}
           </div>
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] text-zinc-500">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] text-[var(--gs-ink-3)]">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 font-mono-tabular">
           <span>
-            <span className="text-zinc-400">ASR</span>{" "}
-            <strong className="font-medium text-zinc-700">
+            <span className="text-[var(--gs-ink-4)]">ASR</span>{" "}
+            <strong className="font-medium text-[var(--gs-ink-2)]">
               {stats.avgAsrMs !== null ? `${stats.avgAsrMs}ms` : "—"}
             </strong>
           </span>
           <span>
-            <span className="text-zinc-400">Trigger</span>{" "}
-            <strong className="font-medium text-zinc-700">
+            <span className="text-[var(--gs-ink-4)]">Extract</span>{" "}
+            <strong className="font-medium text-[var(--gs-ink-2)]">
               {stats.avgTriggerMs !== null ? `${stats.avgTriggerMs}ms` : "—"}
             </strong>
           </span>
           <span>
-            <span className="text-zinc-400">Gloss TTFT</span>{" "}
-            <strong className="font-medium text-zinc-700">
+            <span className="text-[var(--gs-ink-4)]">Gloss TTFT</span>{" "}
+            <strong className="font-medium text-[var(--gs-ink-2)]">
               {stats.avgGlossTtftMs !== null ? `${stats.avgGlossTtftMs}ms` : "—"}
             </strong>
           </span>
           <span className="hidden sm:inline">
-            <span className="text-zinc-400">Tokens</span>{" "}
-            <strong className="font-medium text-zinc-700">
+            <span className="text-[var(--gs-ink-4)]">Tokens</span>{" "}
+            <strong className="font-medium text-[var(--gs-ink-2)]">
               {stats.totalInputTokens.toLocaleString()} in /{" "}
               {stats.totalOutputTokens.toLocaleString()} out
             </strong>
@@ -70,30 +80,33 @@ export function TelemetryBar({ stats, knownTerms, onRestoreKnown }: TelemetryBar
 
         <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono-tabular">
           <span>
-            <span className="text-zinc-400">Session</span>{" "}
-            <strong className="font-medium text-zinc-700">${stats.totalCostUsd.toFixed(4)}</strong>
-            <span className="text-zinc-400"> · </span>
-            <strong className="font-medium text-zinc-700">
+            <span className="text-[var(--gs-ink-4)]">Session</span>{" "}
+            <strong className="font-medium text-[var(--gs-ink-2)]">
+              ${stats.totalCostUsd.toFixed(4)}
+            </strong>
+            <span className="text-[var(--gs-ink-4)]"> · </span>
+            <strong className="font-medium text-[var(--gs-ink-2)]">
               ${stats.estimatedHourlyUsd.toFixed(2)}/hr
             </strong>
           </span>
-          <span className="hidden items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] text-emerald-800 md:inline-flex">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+          <PillBadge tone="ok" className="hidden md:inline-flex py-0">
+            <StatusDot state="ready" />
             <span>
               {stats.savedPct}% saved ({stats.cloudCallsSaved})
             </span>
-          </span>
+          </PillBadge>
           {knownTerms.length > 0 && (
-            <button
-              type="button"
+            <Button
+              variant="secondary"
+              size="xs"
               onClick={() => setKnownOpen((v) => !v)}
-              className="inline-flex items-center gap-1 rounded-md border border-[#e2dfd8] bg-white px-2 py-0.5 text-[10px] font-medium text-zinc-600 transition hover:border-zinc-400 hover:text-zinc-900"
+              className="h-6 px-2 text-[10.5px]"
             >
               <span>Known ({knownTerms.length})</span>
               <ChevronUp
                 className={`h-3 w-3 transition-transform ${knownOpen ? "rotate-180" : ""}`}
               />
-            </button>
+            </Button>
           )}
         </div>
       </div>

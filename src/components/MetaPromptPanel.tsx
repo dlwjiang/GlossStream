@@ -6,6 +6,7 @@ import {
   type GlossModeId,
   type MetaPromptConfig,
 } from "../types";
+import { Button } from "./ui/DesignPrimitives";
 
 interface MetaPromptPanelProps {
   isOpen: boolean;
@@ -57,34 +58,36 @@ export function MetaPromptPanel({
       ref={panelRef}
       role="dialog"
       aria-label="Glossing Meta-Prompt Tuning"
-      className="absolute left-3 right-3 top-[54px] z-40 mx-auto max-w-3xl rounded-xl border border-[#dedad2] bg-white p-4 shadow-[0_12px_36px_rgba(0,0,0,0.10)] sm:left-4 sm:right-auto sm:w-[660px]"
+      className="absolute left-3 right-3 top-[58px] z-40 mx-auto max-w-3xl rounded-[var(--gs-radius-xl)] border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 shadow-[var(--gs-shadow-lg)] sm:left-4 sm:right-auto sm:w-[660px]"
     >
       <div className="flex items-start justify-between gap-3">
         <div>
           <div className="flex items-center gap-1.5">
-            <Sparkles className="h-3.5 w-3.5 text-zinc-700" />
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-800">
+            <Sparkles className="h-3.5 w-3.5 text-[var(--gs-accent)]" />
+            <h2 className="font-mono-tabular text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[var(--gs-ink-1)]">
               Meta-Prompt &amp; Listening Mode
             </h2>
           </div>
-          <p className="mt-0.5 text-[11px] text-zinc-500">
-            Steers both <span className="font-medium text-zinc-700">what phrases get caught</span>{" "}
-            (Decisions / Trigger) and{" "}
-            <span className="font-medium text-zinc-700">how they are explained</span> (Bilingual Glosser).
+          <p className="mt-1 text-[11.5px] text-[var(--gs-ink-3)]">
+            Steers both{" "}
+            <span className="font-medium text-[var(--gs-ink-1)]">what phrases get caught</span>{" "}
+            (Extractor) and{" "}
+            <span className="font-medium text-[var(--gs-ink-1)]">how they are explained</span>{" "}
+            (Bilingual Glosser).
           </p>
         </div>
         <button
           type="button"
           onClick={onClose}
           aria-label="Close Meta-Prompt panel"
-          className="rounded-md p-1 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-700"
+          className="cursor-pointer rounded-[var(--gs-radius-sm)] p-1 text-[var(--gs-ink-3)] transition hover:bg-[var(--gs-surface-muted)] hover:text-[var(--gs-ink-1)]"
         >
           <X className="h-4 w-4" />
         </button>
       </div>
 
       {/* Mode Preset Cards */}
-      <div className="mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-5">
+      <div className="mt-3.5 grid grid-cols-2 gap-1.5 sm:grid-cols-5">
         {META_PROMPT_PRESETS.map((preset) => {
           const isSelected = preset.id === metaPrompt.modeId;
           return (
@@ -92,16 +95,16 @@ export function MetaPromptPanel({
               key={preset.id}
               type="button"
               onClick={() => selectMode(preset.id)}
-              className={`rounded-lg border px-2.5 py-2 text-left transition ${
+              className={`cursor-pointer rounded-[var(--gs-radius-md)] border px-2.5 py-2 text-left transition ${
                 isSelected
-                  ? "border-zinc-900 bg-zinc-900 text-white"
-                  : "border-[#e7e5e0] bg-[#faf9f6] text-zinc-800 hover:border-zinc-300 hover:bg-zinc-100"
+                  ? "border-[var(--gs-ink-1)] bg-[var(--gs-ink-1)] text-white shadow-[var(--gs-shadow-xs)]"
+                  : "border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[var(--gs-ink-1)] hover:border-[var(--gs-border-strong)] hover:bg-[var(--gs-surface-muted)]/60"
               }`}
             >
-              <div className="text-xs font-semibold leading-tight">{preset.shortLabel}</div>
+              <div className="text-[12px] font-semibold leading-tight">{preset.shortLabel}</div>
               <div
                 className={`mt-0.5 line-clamp-2 text-[10px] leading-snug ${
-                  isSelected ? "text-zinc-300" : "text-zinc-500"
+                  isSelected ? "text-white/75" : "text-[var(--gs-ink-3)]"
                 }`}
               >
                 {preset.tagline}
@@ -112,13 +115,13 @@ export function MetaPromptPanel({
       </div>
 
       {/* Active Preset Rubric Preview */}
-      <div className="mt-3 rounded-lg border border-[#efede8] bg-[#fcfbf9] px-3 py-2 text-[11px] leading-relaxed text-zinc-600">
+      <div className="mt-3 rounded-[var(--gs-radius-md)] border border-[var(--gs-border-subtle)] bg-[var(--gs-surface-subtle)] px-3 py-2.5 text-[11.5px] leading-relaxed text-[var(--gs-ink-2)]">
         <div>
-          <span className="font-semibold text-zinc-800">Catching: </span>
+          <span className="font-semibold text-[var(--gs-ink-1)]">Catching: </span>
           {activePreset.extractionDirective}
         </div>
         <div className="mt-1">
-          <span className="font-semibold text-zinc-800">Explaining: </span>
+          <span className="font-semibold text-[var(--gs-ink-1)]">Explaining: </span>
           {activePreset.explanationDirective}
         </div>
       </div>
@@ -128,7 +131,7 @@ export function MetaPromptPanel({
         <div className="flex items-center justify-between">
           <label
             htmlFor="meta-prompt-textarea"
-            className="text-[11px] font-semibold uppercase tracking-wider text-zinc-600"
+            className="font-mono-tabular text-[10px] font-semibold uppercase tracking-[0.09em] text-[var(--gs-ink-3)]"
           >
             Custom Meta-Prompt {metaPrompt.modeId === "custom" ? "(Required)" : "(Optional Steering)"}
           </label>
@@ -136,7 +139,7 @@ export function MetaPromptPanel({
             <button
               type="button"
               onClick={() => onChange({ ...metaPrompt, customPrompt: "" })}
-              className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-zinc-900"
+              className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-[var(--gs-ink-3)] transition hover:text-[var(--gs-ink-1)]"
             >
               <RotateCcw className="h-3 w-3" />
               <span>Clear custom text</span>
@@ -149,41 +152,38 @@ export function MetaPromptPanel({
           value={metaPrompt.customPrompt}
           onChange={(e) => onChange({ ...metaPrompt, customPrompt: e.target.value })}
           placeholder={activePreset.placeholder}
-          className="mt-1.5 w-full resize-none rounded-lg border border-[#e2dfd8] bg-white px-3 py-2 text-xs leading-relaxed text-zinc-800 placeholder:text-zinc-400 focus:border-zinc-600 focus:outline-none"
+          className="mt-1.5 w-full resize-none rounded-[var(--gs-radius-md)] border border-[var(--gs-border)] bg-[var(--gs-surface)] px-3 py-2 text-[12px] leading-relaxed text-[var(--gs-ink-1)] placeholder:text-[var(--gs-ink-4)] focus:border-[var(--gs-border-strong)] focus:outline-none"
         />
         {metaPrompt.modeId === "custom" && !metaPrompt.customPrompt.trim() && (
-          <p className="mt-1.5 text-[11px] text-amber-700">
-            Custom prompt is empty — using <span className="font-semibold">Technical &amp; Ideas</span>{" "}
-            defaults until you enter guidance above.
+          <p className="mt-1.5 text-[11px] text-[var(--gs-warn)]">
+            Custom prompt is empty — using{" "}
+            <span className="font-semibold">Technical &amp; Ideas</span> defaults until you enter
+            guidance above.
           </p>
         )}
       </div>
 
       {/* Footer Actions */}
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#f0eee9] pt-2.5">
-        <button
-          type="button"
+      <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--gs-border-subtle)] pt-3">
+        <Button
+          variant="secondary"
+          size="xs"
           onClick={() => {
             onTestSample(activePreset.sampleUtterance);
             onClose();
           }}
-          className="inline-flex items-center gap-1.5 rounded-md border border-[#e2dfd8] bg-[#faf9f6] px-2.5 py-1 text-xs font-medium text-zinc-700 transition hover:border-zinc-400 hover:bg-zinc-100 hover:text-zinc-900"
         >
           <Play className="h-3 w-3" />
           <span>Test with {activePreset.shortLabel} sample</span>
-        </button>
+        </Button>
 
-        <div className="flex items-center gap-2">
-          <span className="font-mono-tabular text-[10px] text-zinc-400">
+        <div className="flex items-center gap-2.5">
+          <span className="font-mono-tabular text-[10px] text-[var(--gs-ink-4)]">
             Applies live to next utterance
           </span>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-md bg-zinc-900 px-3 py-1 text-xs font-medium text-white transition hover:bg-zinc-800"
-          >
+          <Button variant="primary" size="xs" onClick={onClose}>
             Done
-          </button>
+          </Button>
         </div>
       </div>
     </div>

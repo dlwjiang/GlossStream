@@ -1,5 +1,51 @@
 @import "tailwindcss";
 
+:root {
+  /* Surfaces — Warm Archival Paper */
+  --gs-canvas: #f6f4ee;
+  --gs-surface: #ffffff;
+  --gs-surface-subtle: #faf8f4;
+  --gs-surface-muted: #efece5;
+
+  /* Ink Hierarchy — Warm Sumi Charcoal */
+  --gs-ink-1: #181715;
+  --gs-ink-2: #4a4640;
+  --gs-ink-3: #7a746b;
+  --gs-ink-4: #a6a096;
+
+  /* Hairlines & Borders */
+  --gs-border-subtle: #eae6de;
+  --gs-border: #dfd9ce;
+  --gs-border-strong: #c5beb2;
+
+  /* Brand & Semantic Signals */
+  --gs-accent: #b84a27;
+  --gs-accent-soft: #fbf1ec;
+  --gs-accent-border: #e8c5b8;
+  --gs-live: #c8372d;
+  --gs-live-hover: #ad2c23;
+  --gs-live-soft: #fdf0ef;
+  --gs-live-border: #f0c2be;
+  --gs-ok: #1e7a55;
+  --gs-ok-soft: #edf7f2;
+  --gs-ok-border: #c5e3d4;
+  --gs-warn: #b06a14;
+  --gs-warn-soft: #fcf6ea;
+  --gs-warn-border: #ebd7b3;
+
+  /* Geometry */
+  --gs-radius-sm: 6px;
+  --gs-radius-md: 9px;
+  --gs-radius-lg: 14px;
+  --gs-radius-xl: 18px;
+
+  /* Elevation — Warm-charcoal tinted shadows */
+  --gs-shadow-xs: 0 1px 2px rgba(24, 23, 21, 0.055);
+  --gs-shadow-sm: 0 2px 10px rgba(24, 23, 21, 0.045);
+  --gs-shadow-md: 0 8px 26px rgba(24, 23, 21, 0.085);
+  --gs-shadow-lg: 0 22px 54px rgba(24, 23, 21, 0.14);
+}
+
 @layer base {
   html,
   body,
@@ -11,20 +57,46 @@
   }
 
   body {
-    font-family: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
-    background-color: #f7f6f2;
-    color: #18181b;
+    font-family:
+      "Inter",
+      -apple-system,
+      BlinkMacSystemFont,
+      "PingFang SC",
+      "Hiragino Sans GB",
+      "Noto Sans SC",
+      sans-serif;
+    background-color: var(--gs-canvas);
+    color: var(--gs-ink-1);
     -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
   }
 
   .font-editorial {
-    font-family: "Instrument Serif", Georgia, "Songti SC", serif;
+    font-family: "Instrument Serif", Georgia, "Songti SC", "STSong", serif;
   }
 
   .font-mono-tabular {
     font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
     font-variant-numeric: tabular-nums;
   }
+
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid rgba(184, 74, 39, 0.45);
+    outline-offset: 1px;
+  }
+}
+
+/* Subtle archival studio paper canvas radial light (imperceptible at a glance, adds depth) */
+.gs-stage-paper {
+  background-color: var(--gs-canvas);
+  background-image: radial-gradient(
+    ellipse 78% 58% at 50% 48%,
+    rgba(255, 255, 255, 0.44) 0%,
+    rgba(246, 244, 238, 0) 72%
+  );
 }
 
 /* ==========================================================================
@@ -644,12 +716,12 @@
 }
 
 .editorial-scroll::-webkit-scrollbar-thumb {
-  background: #dedad2;
+  background: var(--gs-border);
   border-radius: 9999px;
 }
 
 .editorial-scroll::-webkit-scrollbar-thumb:hover {
-  background: #c5bfb4;
+  background: var(--gs-border-strong);
 }
 
 .editorial-scroll-quiet::-webkit-scrollbar {
@@ -668,5 +740,5 @@
 }
 
 .editorial-scroll-quiet:hover::-webkit-scrollbar-thumb {
-  background: rgba(180, 174, 162, 0.55);
+  background: rgba(166, 160, 150, 0.48);
 }

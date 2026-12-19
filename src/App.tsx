@@ -1516,8 +1516,8 @@ export function App() {
   const activePhraseKey = hoveredPhraseKey ?? focusedPhraseKey;
 
   return (
-    <div className="relative flex min-h-dvh w-screen flex-col bg-[#f7f6f2] text-zinc-900 lg:h-dvh lg:overflow-hidden">
-      {/* Slim Top Command Bar (~48px) */}
+    <div className="relative flex min-h-dvh w-screen flex-col bg-[var(--gs-canvas)] text-[var(--gs-ink-1)] lg:h-dvh lg:overflow-hidden">
+      {/* Slim Top Command Bar (52px) */}
       <HeaderBar
         config={config}
         keys={effectiveKeys}
@@ -1535,8 +1535,11 @@ export function App() {
         }}
         threshold={threshold}
         onThresholdChange={handleThresholdChange}
+        displayLang={lang}
+        onDisplayLangChange={setLang}
         isMicActive={isMicActive}
         micLevel={micLevel}
+        hasContent={utterances.length > 0 || glosses.length > 0}
         onToggleMic={() => void handleToggleMic()}
         onClear={handleClear}
         onOpenKeys={() => setKeysOpen(true)}
@@ -1559,6 +1562,8 @@ export function App() {
           onConfigChange={setConfig}
           threshold={threshold}
           onThresholdChange={handleThresholdChange}
+          displayLang={lang}
+          onDisplayLangChange={setLang}
           selectedTalkId={selectedTalkId}
           onSelectTalkId={setSelectedTalkId}
           isSimulating={isSimulating}
@@ -1573,7 +1578,7 @@ export function App() {
 
       {/* Slim transient banners (only shown when actively loading ONNX or on error) */}
       {modelProgress.status === "loading" && modelProgress.totalBytes ? (
-        <div className="shrink-0 border-b border-[#e7e5e0] bg-white px-4 py-1.5 text-[11px] text-zinc-600">
+        <div className="shrink-0 border-b border-[var(--gs-border)] bg-[var(--gs-surface)] px-4 py-1.5 text-[11px] text-[var(--gs-ink-2)]">
           <div className="flex items-center justify-between font-mono-tabular">
             <span>
               {modelProgress.stage === "cache"
@@ -1585,9 +1590,9 @@ export function App() {
               {(modelProgress.totalBytes / 1048576).toFixed(1)} MB
             </span>
           </div>
-          <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-zinc-100">
+          <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-[var(--gs-surface-muted)]">
             <div
-              className="h-full rounded-full bg-zinc-900 transition-all"
+              className="h-full rounded-full bg-[var(--gs-ink-1)] transition-all"
               style={{
                 width: `${Math.min(
                   100,
@@ -1600,12 +1605,12 @@ export function App() {
       ) : null}
 
       {bannerError && (
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-rose-200 bg-rose-50 px-4 py-1.5 text-xs text-rose-800">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--gs-live-border)] bg-[var(--gs-live-soft)] px-4 py-1.5 text-[12px] text-[var(--gs-live)]">
           <span>{bannerError}</span>
           <button
             type="button"
             onClick={() => setBannerError(null)}
-            className="shrink-0 font-medium text-rose-700 hover:underline"
+            className="shrink-0 cursor-pointer font-medium text-[var(--gs-live)] hover:underline"
           >
             Dismiss
           </button>
@@ -1629,7 +1634,6 @@ export function App() {
           isMicActive={isMicActive}
           isDemoStreaming={isDemoStreaming}
           audioSignalRef={audioSignalRef}
-          onDisplayLangChange={setLang}
           onShowAllTerms={() => handleThresholdChange(0.34)}
           onToggleMic={() => void handleToggleMic()}
           onLoadTechDemo={handleLoadTechDemo}

@@ -10,17 +10,21 @@ import {
   TRIGGER_MODELS,
   type AsrProvider,
   type GlosserProvider,
+  type LangPref,
   type ModelLoadProgress,
   type PipelineConfig,
   type TriggerProvider,
 } from "../types";
 import { SIMULATED_TALKS } from "../lib/providers/simulator";
+import { Button, SegmentedControl, type SegmentedOption } from "./ui/DesignPrimitives";
 
 interface PipelineToolbarProps {
   config: PipelineConfig;
   onConfigChange: (next: PipelineConfig) => void;
   threshold: number;
   onThresholdChange: (next: number) => void;
+  displayLang: LangPref;
+  onDisplayLangChange: (next: LangPref) => void;
   selectedTalkId: string;
   onSelectTalkId: (id: string) => void;
   isSimulating: boolean;
@@ -32,11 +36,22 @@ interface PipelineToolbarProps {
   onClose: () => void;
 }
 
+const MOBILE_LANG_OPTIONS: readonly SegmentedOption<LangPref>[] = [
+  { value: "AUTO", label: "Both" },
+  { value: "EN", label: "EN" },
+  { value: "ZH", label: "中文" },
+];
+
+const SELECT_CLASS =
+  "rounded-[var(--gs-radius-sm)] border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 py-1 text-[12px] text-[var(--gs-ink-1)] focus:border-[var(--gs-border-strong)] focus:bg-[var(--gs-surface)] focus:outline-none";
+
 export function PipelineToolbar({
   config,
   onConfigChange,
   threshold,
   onThresholdChange,
+  displayLang,
+  onDisplayLangChange,
   selectedTalkId,
   onSelectTalkId,
   isSimulating,
@@ -49,6 +64,12 @@ export function PipelineToolbar({
 }: PipelineToolbarProps) {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const activeSensitivity = sensitivityFromThreshold(threshold);
+
+  const depthOptions: SegmentedOption<string>[] = CATCH_SENSITIVITY_PRESETS.map((p) => ({
+    value: p.id,
+    label: p.label,
+    title: p.description,
+  }));
 
   const activePresetId =
     COMBO_PRESETS.find(
@@ -129,11 +150,11 @@ export function PipelineToolbar({
   };
 
   return (
-    <section className="shrink-0 border-b border-[#e5e2db] bg-[#fcfbf9] px-3 py-3 sm:px-4 shadow-[0_6px_20px_rgba(0,0,0,0.05)]">
+    <section className="shrink-0 border-b border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-3 shadow-[var(--gs-shadow-sm)] sm:px-5">
       {/* Row 1: One-Click Presets + Simulator + Audio Upload */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#efede8]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--gs-border-subtle)] pb-2.5">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 mr-1">
+          <span className="mr-1 font-mono-tabular text-[10px] font-semibold uppercase tracking-[0.09em] text-[var(--gs-ink-3)]">
             Presets
           </span>
           {COMBO_PRESETS.map((preset) => {
@@ -144,10 +165,10 @@ export function PipelineToolbar({
                 type="button"
                 title={preset.tagline}
                 onClick={() => onConfigChange({ ...preset.config })}
-                className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
                   isActive
-                    ? "bg-zinc-900 text-white"
-                    : "border border-[#e2dfd8] bg-white text-zinc-700 hover:border-zinc-400 hover:bg-zinc-50"
+                    ? "bg-[var(--gs-ink-1)] text-white shadow-[var(--gs-shadow-xs)]"
+                    : "border border-[var(--gs-border)] bg-[var(--gs-surface)] text-[var(--gs-ink-2)] hover:border-[var(--gs-border-strong)] hover:text-[var(--gs-ink-1)]"
                 }`}
               >
                 {preset.name}
@@ -158,26 +179,26 @@ export function PipelineToolbar({
 
         <div className="flex flex-wrap items-center gap-1.5">
           {config.triggerProvider === "glosstrigger-v2" && modelProgress.status !== "ready" && (
-            <button
-              type="button"
+            <Button
+              variant="primary"
+              size="xs"
               disabled={modelProgress.status === "loading"}
               onClick={onLoadLocalModel}
-              className="inline-flex items-center gap-1 rounded-md bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-zinc-800 disabled:opacity-50"
             >
               <Cpu className="h-3 w-3" />
               <span>
                 {modelProgress.status === "loading" ? "Loading ONNX..." : "Load Local ONNX"}
               </span>
-            </button>
+            </Button>
           )}
 
           {/* Simulated Live Talk picker + button */}
-          <div className="inline-flex items-center rounded-md border border-[#e2dfd8] bg-white p-0.5">
+          <div className="inline-flex h-7 items-center rounded-[var(--gs-radius-sm)] border border-[var(--gs-border)] bg-[var(--gs-surface)] p-0.5">
             <select
               aria-label="Simulated Talk"
               value={selectedTalkId}
               onChange={(e) => onSelectTalkId(e.target.value)}
-              className="bg-transparent px-1.5 py-0.5 text-[11px] text-zinc-700 focus:outline-none"
+              className="bg-transparent px-1.5 text-[11px] text-[var(--gs-ink-2)] focus:outline-none"
             >
               {SIMULATED_TALKS.map((t) => (
                 <option key={t.id} value={t.id}>
@@ -188,10 +209,10 @@ export function PipelineToolbar({
             <button
               type="button"
               onClick={onToggleSimulate}
-              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium transition ${
+              className={`inline-flex h-full cursor-pointer items-center gap-1 rounded-[4px] px-2 text-[11px] font-medium transition ${
                 isSimulating
-                  ? "bg-rose-600 text-white hover:bg-rose-700"
-                  : "bg-zinc-900 text-white hover:bg-zinc-800"
+                  ? "bg-[var(--gs-live)] text-white hover:bg-[var(--gs-live-hover)]"
+                  : "bg-[var(--gs-ink-1)] text-white hover:bg-[#2c2a27]"
               }`}
             >
               {isSimulating ? <Square className="h-2.5 w-2.5" /> : <Play className="h-2.5 w-2.5" />}
@@ -199,14 +220,10 @@ export function PipelineToolbar({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => fileRef.current?.click()}
-            className="inline-flex items-center gap-1 rounded-md border border-[#e2dfd8] bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-700 transition hover:border-zinc-400 hover:bg-zinc-50"
-          >
+          <Button variant="secondary" size="xs" onClick={() => fileRef.current?.click()}>
             <Upload className="h-3 w-3" />
             <span>Drop Audio</span>
-          </button>
+          </Button>
           <input
             ref={fileRef}
             type="file"
@@ -223,7 +240,7 @@ export function PipelineToolbar({
             type="button"
             onClick={onClose}
             aria-label="Collapse Pipeline panel"
-            className="rounded-md p-1 text-zinc-400 transition hover:bg-zinc-200/70 hover:text-zinc-800"
+            className="cursor-pointer rounded-[var(--gs-radius-sm)] p-1 text-[var(--gs-ink-3)] transition hover:bg-[var(--gs-surface-muted)] hover:text-[var(--gs-ink-1)]"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -233,19 +250,19 @@ export function PipelineToolbar({
       {/* Row 2: Per-Module Provider & Model Toggles */}
       <div className="grid grid-cols-1 gap-2.5 pt-2.5 md:grid-cols-3">
         {/* Stage 1: ASR */}
-        <div className="rounded-lg border border-[#e7e5e0] bg-white p-2">
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+        <div className="rounded-[var(--gs-radius-md)] border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2.5">
+          <div className="mb-1.5 flex items-center justify-between">
+            <span className="font-mono-tabular text-[10px] font-semibold uppercase tracking-[0.07em] text-[var(--gs-ink-3)]">
               1 · Speech / Input
             </span>
-            <span className="font-mono-tabular text-[10px] text-zinc-400">ASR</span>
+            <span className="font-mono-tabular text-[10px] text-[var(--gs-ink-4)]">ASR</span>
           </div>
           <div className="flex gap-1.5">
             <select
               aria-label="ASR Provider"
               value={config.asrProvider}
               onChange={(e) => setAsrProvider(e.target.value as AsrProvider)}
-              className="w-[42%] rounded-md border border-[#e2dfd8] bg-[#faf9f6] px-2 py-1 text-xs font-medium text-zinc-800 focus:border-zinc-500 focus:outline-none"
+              className={`w-[42%] font-medium ${SELECT_CLASS}`}
             >
               <option value="simulator">Simulator</option>
               <option value="webspeech">Web Speech</option>
@@ -256,7 +273,7 @@ export function PipelineToolbar({
               aria-label="ASR Model"
               value={config.asrModel}
               onChange={(e) => onConfigChange({ ...config, asrModel: e.target.value })}
-              className="w-[58%] rounded-md border border-[#e2dfd8] bg-[#faf9f6] px-2 py-1 text-xs text-zinc-700 focus:border-zinc-500 focus:outline-none"
+              className={`w-[58%] ${SELECT_CLASS}`}
             >
               {ASR_MODELS[config.asrProvider].map((m) => (
                 <option key={m.value} value={m.value}>
@@ -268,12 +285,12 @@ export function PipelineToolbar({
         </div>
 
         {/* Stage 2: Trigger (or Unified 1-Pass) */}
-        <div className="rounded-lg border border-[#e7e5e0] bg-white p-2">
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+        <div className="rounded-[var(--gs-radius-md)] border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2.5">
+          <div className="mb-1.5 flex items-center justify-between">
+            <span className="font-mono-tabular text-[10px] font-semibold uppercase tracking-[0.07em] text-[var(--gs-ink-3)]">
               {singlePassActive ? "2 · 1-Pass Extract + Gloss" : "2 · Phrase Trigger & Depth"}
             </span>
-            <span className="font-mono-tabular text-[10px] text-emerald-700">
+            <span className="font-mono-tabular text-[10px] font-medium text-[var(--gs-ok)]">
               {config.triggerProvider === "openai-discourse" ||
               config.triggerProvider === "gemini-discourse"
                 ? "Overlapping Window"
@@ -293,7 +310,7 @@ export function PipelineToolbar({
               aria-label="Trigger Provider"
               value={config.triggerProvider}
               onChange={(e) => setTriggerProvider(e.target.value as TriggerProvider)}
-              className="w-[46%] rounded-md border border-[#e2dfd8] bg-[#faf9f6] px-2 py-1 text-xs font-medium text-zinc-800 focus:border-zinc-500 focus:outline-none"
+              className={`w-[46%] font-medium ${SELECT_CLASS}`}
             >
               <option value="openai-discourse">OpenAI Discourse (Recommended)</option>
               <option value="gemini-discourse">Gemini Discourse</option>
@@ -309,7 +326,7 @@ export function PipelineToolbar({
               aria-label="Trigger Model"
               value={config.triggerModel}
               onChange={(e) => setTriggerModel(e.target.value)}
-              className="w-[54%] rounded-md border border-[#e2dfd8] bg-[#faf9f6] px-2 py-1 text-xs text-zinc-700 focus:border-zinc-500 focus:outline-none"
+              className={`w-[54%] ${SELECT_CLASS}`}
             >
               {TRIGGER_MODELS[config.triggerProvider].map((m) => (
                 <option key={m.value} value={m.value}>
@@ -322,20 +339,20 @@ export function PipelineToolbar({
 
         {/* Stage 3: Glosser */}
         <div
-          className={`rounded-lg border border-[#e7e5e0] bg-white p-2 transition ${
-            singlePassActive ? "opacity-55" : ""
+          className={`rounded-[var(--gs-radius-md)] border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2.5 transition ${
+            singlePassActive ? "opacity-60" : ""
           }`}
         >
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+          <div className="mb-1.5 flex items-center justify-between">
+            <span className="font-mono-tabular text-[10px] font-semibold uppercase tracking-[0.07em] text-[var(--gs-ink-3)]">
               3 · Bilingual Glosser
             </span>
-            <span className="font-mono-tabular text-[10px] text-zinc-400">
+            <span className="font-mono-tabular text-[10px] text-[var(--gs-ink-4)]">
               {singlePassActive ? "Unified in Stage 2" : "SSE Stream"}
             </span>
           </div>
           {singlePassActive ? (
-            <div className="flex items-center h-[28px] rounded-md border border-dashed border-[#e2dfd8] bg-[#faf9f6] px-2 text-[11px] text-zinc-500">
+            <div className="flex h-[28px] items-center rounded-[var(--gs-radius-sm)] border border-dashed border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 text-[11px] text-[var(--gs-ink-3)]">
               Handled in 1 streaming pass by Stage 2
             </div>
           ) : (
@@ -344,7 +361,7 @@ export function PipelineToolbar({
                 aria-label="Glosser Provider"
                 value={config.glosserProvider}
                 onChange={(e) => setGlosserProvider(e.target.value as GlosserProvider)}
-                className="w-[42%] rounded-md border border-[#e2dfd8] bg-[#faf9f6] px-2 py-1 text-xs font-medium text-zinc-800 focus:border-zinc-500 focus:outline-none"
+                className={`w-[42%] font-medium ${SELECT_CLASS}`}
               >
                 <option value="openai">OpenAI</option>
                 <option value="gemini">Gemini</option>
@@ -354,7 +371,7 @@ export function PipelineToolbar({
                 aria-label="Glosser Model"
                 value={config.glosserModel}
                 onChange={(e) => onConfigChange({ ...config, glosserModel: e.target.value })}
-                className="w-[58%] rounded-md border border-[#e2dfd8] bg-[#faf9f6] px-2 py-1 text-xs text-zinc-700 focus:border-zinc-500 focus:outline-none"
+                className={`w-[58%] ${SELECT_CLASS}`}
               >
                 {GLOSSER_MODELS[config.glosserProvider].map((m) => (
                   <option key={m.value} value={m.value}>
@@ -367,26 +384,34 @@ export function PipelineToolbar({
         </div>
       </div>
 
-      {/* Mobile-only Term Filter control */}
-      <div className="mt-2.5 flex items-center justify-between gap-3 border-t border-[#efede8] pt-2 md:hidden">
-        <span className="text-[11px] font-medium text-zinc-700">
-          Show Terms ({refilterMs.toFixed(1)} ms)
-        </span>
-        <div className="inline-flex rounded-lg border border-[#e2dfd8] bg-[#faf9f6] p-0.5 text-[11px]">
-          {CATCH_SENSITIVITY_PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              onClick={() => onThresholdChange(preset.threshold)}
-              className={`rounded-md px-2 py-0.5 font-medium transition ${
-                activeSensitivity === preset.id
-                  ? "bg-white text-zinc-900 shadow-xs"
-                  : "text-zinc-500 hover:text-zinc-800"
-              }`}
-            >
-              {preset.label}
-            </button>
-          ))}
+      {/* Mobile-only Depth + Notes Language controls */}
+      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2.5 border-t border-[var(--gs-border-subtle)] pt-2.5 md:hidden">
+        <div className="flex items-center gap-2">
+          <span className="font-mono-tabular text-[10.5px] font-medium text-[var(--gs-ink-3)]">
+            Depth ({refilterMs.toFixed(1)} ms)
+          </span>
+          <SegmentedControl
+            size="xs"
+            ariaLabel="Filter term difficulty"
+            options={depthOptions}
+            value={activeSensitivity}
+            onChange={(id) => {
+              const preset = CATCH_SENSITIVITY_PRESETS.find((p) => p.id === id);
+              if (preset) onThresholdChange(preset.threshold);
+            }}
+          />
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="font-mono-tabular text-[10.5px] font-medium text-[var(--gs-ink-3)]">
+            Notes
+          </span>
+          <SegmentedControl
+            size="xs"
+            ariaLabel="Annotation language"
+            options={MOBILE_LANG_OPTIONS}
+            value={displayLang}
+            onChange={onDisplayLangChange}
+          />
         </div>
       </div>
     </section>

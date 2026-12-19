@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { Square } from "lucide-react";
+import { Button, StatusDot } from "./ui/DesignPrimitives";
 
 export interface LiveAudioSignal {
   analyser: AnalyserNode | null;
@@ -216,8 +217,8 @@ export function LiveWaveformBar({
       const midY = cssHeight / 2;
       const maxBarH = Math.max(20, cssHeight - 8);
 
-      // Subtle hairline center guide
-      ctx.fillStyle = "rgba(161, 161, 170, 0.2)";
+      // Subtle hairline center guide (warm archival stone)
+      ctx.fillStyle = "rgba(166, 160, 150, 0.28)";
       ctx.fillRect(0, Math.round(midY) - 0.5, cssWidth, 1);
 
       const visibleBars = Math.max(12, Math.min(128, Math.floor((cssWidth - 4) / BAR_STEP)));
@@ -281,19 +282,19 @@ export function LiveWaveformBar({
         const energy = Math.max(delayedAmp, nextH * 0.7);
 
         if (delayedVoiced < 0.15 && energy < 0.11 && (!isVoiced || headGlow < 0.25)) {
-          ctx.fillStyle = `rgba(161, 161, 170, ${((0.36 + nextH * 0.45) * edgeFade).toFixed(3)})`;
+          ctx.fillStyle = `rgba(166, 160, 150, ${((0.36 + nextH * 0.44) * edgeFade).toFixed(3)})`;
         } else if (headGlow > 0.22 && (isVoiced || delayedVoiced > 0.35)) {
-          // Live leading wave in crisp rose-crimson blending smoothly into editorial ink
+          // Live leading wave in studio cinnabar-crimson (#C8372D) blending smoothly into sumi ink (#181715)
           const redMix = Math.min(1, headGlow * 1.15);
-          const rCh = Math.round(39 + (225 - 39) * redMix);
-          const gCh = Math.round(39 + (29 - 39) * redMix);
-          const bCh = Math.round(42 + (72 - 42) * redMix);
-          const alphaVal = (0.64 + nextH * 0.34) * edgeFade;
+          const rCh = Math.round(24 + (200 - 24) * redMix);
+          const gCh = Math.round(23 + (55 - 23) * redMix);
+          const bCh = Math.round(21 + (45 - 21) * redMix);
+          const alphaVal = (0.66 + nextH * 0.32) * edgeFade;
           ctx.fillStyle = `rgba(${rCh}, ${gCh}, ${bCh}, ${alphaVal.toFixed(3)})`;
         } else {
-          // Staggered spoken wave in clean editorial charcoal ink
+          // Staggered spoken wave in warm sumi charcoal ink
           const alphaVal = (0.48 + nextH * 0.44) * edgeFade;
-          ctx.fillStyle = `rgba(39, 39, 42, ${alphaVal.toFixed(3)})`;
+          ctx.fillStyle = `rgba(24, 23, 21, ${alphaVal.toFixed(3)})`;
         }
 
         ctx.beginPath();
@@ -319,16 +320,12 @@ export function LiveWaveformBar({
       aria-label="Live microphone waveform"
       className={
         className ??
-        "flex shrink-0 items-center gap-3 border-t border-[#e5e2da] bg-[#faf9f6] px-4 py-2.5"
+        "flex shrink-0 items-center gap-3 border-t border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-4 py-2.5"
       }
     >
-      <div className="flex shrink-0 items-center gap-1.5">
-        <span
-          className={`inline-block h-2 w-2 rounded-full transition-colors ${
-            speakingLabel ? "bg-rose-600 animate-pulse" : "bg-emerald-500"
-          }`}
-        />
-        <span className="font-mono-tabular text-[10px] font-bold uppercase tracking-wider text-zinc-600 w-[64px]">
+      <div className="flex shrink-0 items-center gap-2">
+        <StatusDot state={speakingLabel ? "live" : "ready"} className="h-2 w-2" />
+        <span className="w-[66px] font-mono-tabular text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--gs-ink-2)]">
           {speakingLabel ? "Speaking" : "Listening"}
         </span>
       </div>
@@ -338,16 +335,16 @@ export function LiveWaveformBar({
       </div>
 
       {onStop && (
-        <button
-          type="button"
+        <Button
+          variant="live"
+          size="sm"
           onClick={onStop}
           aria-label="Stop microphone"
           title="Stop microphone"
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-rose-700 active:scale-[0.98]"
         >
           <Square className="h-3 w-3 fill-current" />
           <span>Stop</span>
-        </button>
+        </Button>
       )}
     </div>
   );

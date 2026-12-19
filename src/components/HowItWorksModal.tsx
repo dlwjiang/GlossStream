@@ -1,5 +1,4 @@
-import { useEffect } from "react";
-import { X } from "lucide-react";
+import { Button, ModalShell } from "./ui/DesignPrimitives";
 
 interface HowItWorksModalProps {
   isOpen: boolean;
@@ -33,7 +32,7 @@ const PIPELINE_STEPS = [
     tag: "Live Attention Stage",
     title: "Built for a live audience, not a static article",
     body: "What was just said anchors at mid-center with calm blank space below. Older speech, leader lines, and cards crawl smoothly upward, softening in contrast and scale until they dissolve — while hovering or clicking any card brings it back to 100% focus.",
-    dot: "bg-amber-600",
+    dot: "bg-[var(--gs-accent)]",
   },
 ];
 
@@ -60,140 +59,211 @@ const BEFORE_AFTER_ROWS = [
   },
 ];
 
-export function HowItWorksModal({ isOpen, onClose }: HowItWorksModalProps) {
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isOpen, onClose]);
-
-  if (!isOpen) return null;
-
+function FocalStageDiagram() {
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="how-it-works-title"
-      onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/35 p-4 backdrop-blur-xs"
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#e3e0d7] bg-[#f7f6f2] shadow-2xl"
+    <div className="overflow-hidden rounded-[var(--gs-radius-lg)] border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4">
+      <div className="flex items-center justify-between gap-2 pb-2.5">
+        <span className="font-mono-tabular text-[10px] font-semibold uppercase tracking-[0.1em] text-[var(--gs-ink-3)]">
+          Stage Ergonomics · Mid-Center Focal Horizon
+        </span>
+        <span className="font-mono-tabular text-[10px] text-[var(--gs-ink-4)]">
+          Top recedes · Center holds Now · Bottom stays calm
+        </span>
+      </div>
+      <svg
+        viewBox="0 0 600 176"
+        className="h-auto w-full rounded-[var(--gs-radius-md)] border border-[var(--gs-border-subtle)] bg-[var(--gs-canvas)]"
+        role="img"
+        aria-label="Diagram of GlossStream mid-center focal horizon with receding top speech, live center band, and calm blank lower half"
       >
-        {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-[#e5e2da] bg-white px-6 py-4">
-          <div>
-            <p className="font-mono-tabular text-[10px] font-medium uppercase tracking-[0.12em] text-zinc-400">
-              Architecture · GlossStream 语注流
-            </p>
-            <h2
-              id="how-it-works-title"
-              className="mt-1 font-editorial text-[26px] leading-tight tracking-tight text-zinc-950"
+        {/* Top Receding Band */}
+        <rect x="0" y="0" width="600" height="58" fill="#F6F4EE" />
+        <text x="16" y="20" fill="#A0998E" fontSize="9" fontFamily="JetBrains Mono, monospace">
+          RECEDING HISTORY
+        </text>
+        {/* Faded top prose lines */}
+        <rect x="210" y="16" width="160" height="6" rx="3" fill="#181715" fillOpacity="0.14" />
+        <rect x="210" y="30" width="178" height="6" rx="3" fill="#181715" fillOpacity="0.22" />
+        <rect x="210" y="44" width="146" height="6" rx="3" fill="#181715" fillOpacity="0.32" />
+        {/* Faded wing card */}
+        <rect
+          x="44"
+          y="26"
+          width="118"
+          height="26"
+          rx="6"
+          fill="#FFFFFF"
+          fillOpacity="0.55"
+          stroke="#DFD9CE"
+          strokeOpacity="0.6"
+        />
+        <rect x="54" y="34" width="52" height="4" rx="2" fill="#181715" fillOpacity="0.28" />
+        <rect x="54" y="42" width="84" height="3.5" rx="1.75" fill="#181715" fillOpacity="0.16" />
+        <path
+          d="M 210 33 C 184 33, 182 39, 162 39"
+          fill="none"
+          stroke="#C8BFAE"
+          strokeWidth="1"
+          strokeOpacity="0.55"
+        />
+
+        {/* Mid-Center NOW Focal Horizon */}
+        <line
+          x1="0"
+          y1="62"
+          x2="600"
+          y2="62"
+          stroke="#DFD9CE"
+          strokeDasharray="3 3"
+          strokeWidth="1"
+        />
+        <rect x="0" y="62" width="600" height="58" fill="#FFFFFF" fillOpacity="0.6" />
+        <line
+          x1="0"
+          y1="120"
+          x2="600"
+          y2="120"
+          stroke="#DFD9CE"
+          strokeDasharray="3 3"
+          strokeWidth="1"
+        />
+        <circle cx="20" cy="80" r="3" fill="#B84A27" />
+        <text x="29" y="83" fill="#B84A27" fontSize="9.5" fontWeight="600" fontFamily="JetBrains Mono, monospace">
+          NOW · FOCAL BAND
+        </text>
+        {/* Active live speech lines */}
+        <rect x="210" y="75" width="70" height="7" rx="3.5" fill="#181715" />
+        <rect x="286" y="72" width="76" height="13" rx="3" fill="#B84A27" fillOpacity="0.14" />
+        <line x1="286" y1="85" x2="362" y2="85" stroke="#B84A27" strokeWidth="1.75" />
+        <rect x="292" y="75.5" width="64" height="6" rx="3" fill="#181715" />
+        <rect x="210" y="96" width="164" height="7" rx="3.5" fill="#181715" fillOpacity="0.88" />
+        {/* Active crisp leader + right wing card */}
+        <path
+          d="M 362 85 C 396 85, 404 90, 434 90"
+          fill="none"
+          stroke="#B84A27"
+          strokeWidth="1.6"
+        />
+        <circle cx="362" cy="85" r="2.6" fill="#B84A27" />
+        <circle cx="434" cy="90" r="2.6" fill="#B84A27" />
+        <rect
+          x="434"
+          y="71"
+          width="136"
+          height="38"
+          rx="8"
+          fill="#FFFFFF"
+          stroke="#C8BFAE"
+          strokeWidth="1.2"
+        />
+        <rect x="444" y="81" width="66" height="5.5" rx="2.5" fill="#181715" />
+        <rect x="444" y="92" width="110" height="4" rx="2" fill="#4E4A44" fillOpacity="0.65" />
+        <rect x="444" y="99" width="84" height="4" rx="2" fill="#7D766C" fillOpacity="0.55" />
+
+        {/* Calm Lower Half */}
+        <text x="208" y="152" fill="#A0998E" fontSize="9.5" fontFamily="JetBrains Mono, monospace">
+          INTENTIONAL BLANK SPACE BELOW · ZERO EYE HUNTING
+        </text>
+      </svg>
+    </div>
+  );
+}
+
+export function HowItWorksModal({ isOpen, onClose }: HowItWorksModalProps) {
+  return (
+    <ModalShell
+      isOpen={isOpen}
+      onClose={onClose}
+      titleId="how-it-works-title"
+      showBrandMark
+      eyebrow="Architecture · GlossStream 语注流"
+      title="How GlossStream works in real time"
+      subtitle="Live bilingual marginalia designed for an audience following a speaker in real time."
+      footer={
+        <>
+          <span className="font-mono-tabular text-[10.5px] text-[var(--gs-ink-3)]">
+            Hover or click any receding card to restore 100% focus
+          </span>
+          <Button variant="primary" size="sm" onClick={onClose}>
+            Back to stage
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-5">
+        <FocalStageDiagram />
+
+        {/* 4-Stage Pipeline Grid */}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {PIPELINE_STEPS.map((step) => (
+            <div
+              key={step.index}
+              className="rounded-[var(--gs-radius-lg)] border border-[var(--gs-border)] bg-[var(--gs-surface)] px-4 py-3.5"
             >
-              How GlossStream works in real time
-            </h2>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close How it works"
-            className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900"
-          >
-            <X className="h-4 w-4" />
-          </button>
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-mono-tabular text-[10px] font-medium uppercase tracking-[0.07em] text-[var(--gs-ink-3)]">
+                  <span className={`inline-block h-1.5 w-1.5 rounded-full ${step.dot}`} />
+                  {step.tag}
+                </span>
+                <span className="font-mono-tabular text-[10.5px] font-semibold text-[var(--gs-ink-4)]">
+                  {step.index}
+                </span>
+              </div>
+              <h3 className="mt-2 text-[13.5px] font-semibold leading-snug tracking-[-0.01em] text-[var(--gs-ink-1)]">
+                {step.title}
+              </h3>
+              <p className="mt-1.5 text-[12.5px] leading-relaxed text-[var(--gs-ink-2)]">
+                {step.body}
+              </p>
+            </div>
+          ))}
         </div>
 
-        {/* Scrollable Body */}
-        <div className="editorial-scroll flex-1 space-y-6 overflow-y-auto px-6 py-5">
-          <p className="text-[13.5px] leading-relaxed text-zinc-600">
-            GlossStream listens to live bilingual talks (English &amp; 中文) and surfaces concise,
-            connected definitions right beside the words being spoken — designed for an audience
-            watching in real time rather than reading a post-hoc transcript.
-          </p>
-
-          {/* 4-Stage Pipeline Grid */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {PIPELINE_STEPS.map((step) => (
+        {/* Before vs After Summary */}
+        <div className="overflow-hidden rounded-[var(--gs-radius-lg)] border border-[var(--gs-border)] bg-[var(--gs-surface)]">
+          <div className="border-b border-[var(--gs-border-subtle)] bg-[var(--gs-surface-subtle)] px-4 py-2.5">
+            <h3 className="font-mono-tabular text-[10px] font-semibold uppercase tracking-[0.09em] text-[var(--gs-ink-3)]">
+              What changed: Before vs. Now
+            </h3>
+          </div>
+          <div className="divide-y divide-[var(--gs-border-subtle)]">
+            {BEFORE_AFTER_ROWS.map((row) => (
               <div
-                key={step.index}
-                className="rounded-xl border border-[#e5e2da] bg-white px-4 py-3.5"
+                key={row.dimension}
+                className="grid grid-cols-1 gap-2 px-4 py-3 sm:grid-cols-[124px_1fr_1fr] sm:gap-3"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 font-mono-tabular text-[10.5px] font-medium uppercase tracking-[0.06em] text-zinc-500">
-                    <span className={`inline-block h-1.5 w-1.5 rounded-full ${step.dot}`} />
-                    {step.tag}
-                  </span>
-                  <span className="font-mono-tabular text-[11px] font-semibold text-zinc-300">
-                    {step.index}
-                  </span>
+                <div className="font-mono-tabular text-[11px] font-semibold text-[var(--gs-ink-1)]">
+                  {row.dimension}
                 </div>
-                <h3 className="mt-2 text-[13.5px] font-semibold leading-snug text-zinc-950">
-                  {step.title}
-                </h3>
-                <p className="mt-1.5 text-[12.5px] leading-relaxed text-zinc-600">{step.body}</p>
+                <div className="text-[12px] leading-relaxed text-[var(--gs-ink-3)]">
+                  <span className="mr-1 font-mono-tabular text-[10px] uppercase text-[var(--gs-ink-4)]">
+                    Before:
+                  </span>
+                  {row.before}
+                </div>
+                <div className="text-[12px] leading-relaxed text-[var(--gs-ink-1)]">
+                  <span className="mr-1 font-mono-tabular text-[10px] font-medium uppercase text-[var(--gs-ok)]">
+                    Now:
+                  </span>
+                  {row.after}
+                </div>
               </div>
             ))}
           </div>
-
-          {/* Before vs After Summary */}
-          <div className="overflow-hidden rounded-xl border border-[#e5e2da] bg-white">
-            <div className="border-b border-[#efede7] px-4 py-2.5">
-              <h3 className="font-mono-tabular text-[10.5px] font-semibold uppercase tracking-[0.08em] text-zinc-500">
-                What changed: Before vs. Now
-              </h3>
-            </div>
-            <div className="divide-y divide-[#efede7]">
-              {BEFORE_AFTER_ROWS.map((row) => (
-                <div
-                  key={row.dimension}
-                  className="grid grid-cols-1 gap-2 px-4 py-3 sm:grid-cols-[120px_1fr_1fr] sm:gap-3"
-                >
-                  <div className="font-mono-tabular text-[11px] font-semibold text-zinc-800">
-                    {row.dimension}
-                  </div>
-                  <div className="text-[12px] leading-relaxed text-zinc-500">
-                    <span className="mr-1 font-mono-tabular text-[10px] uppercase text-zinc-400">
-                      Before:
-                    </span>
-                    {row.before}
-                  </div>
-                  <div className="text-[12px] leading-relaxed text-zinc-900">
-                    <span className="mr-1 font-mono-tabular text-[10px] uppercase text-emerald-700">
-                      Now:
-                    </span>
-                    {row.after}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Live Stage Controls Hint */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#e5e2da] bg-[#faf9f5] px-4 py-3 text-[12px] text-zinc-600">
-            <span>
-              <strong className="font-medium text-zinc-900">Tip:</strong> Hover or click any fading
-              card to bring it back to full contrast, or open{" "}
-              <span className="font-mono-tabular text-[11px] text-zinc-800">+N earlier</span> in the
-              top-left to review retired concepts.
-            </span>
-          </div>
         </div>
 
-        {/* Footer */}
-        <div className="flex items-center justify-end border-t border-[#e5e2da] bg-white px-6 py-3">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg bg-zinc-900 px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-zinc-800"
-          >
-            Back to stage
-          </button>
+        {/* Live Stage Tip */}
+        <div className="rounded-[var(--gs-radius-lg)] border border-[var(--gs-border-subtle)] bg-[var(--gs-surface-subtle)] px-4 py-3 text-[12px] text-[var(--gs-ink-2)]">
+          <strong className="font-semibold text-[var(--gs-ink-1)]">Tip:</strong> Use{" "}
+          <span className="font-mono-tabular text-[11px] text-[var(--gs-ink-1)]">
+            Both / EN / 中文
+          </span>{" "}
+          in the top bar to switch card languages instantaneously (&lt;1 ms) without re-querying any
+          model, or click{" "}
+          <span className="font-mono-tabular text-[11px] text-[var(--gs-ink-1)]">+N earlier</span>{" "}
+          in the top-left to review retired notes.
         </div>
       </div>
-    </div>
+    </ModalShell>
   );
 }

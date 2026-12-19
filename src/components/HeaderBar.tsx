@@ -1,7 +1,7 @@
 import {
+  BookOpen,
   ChevronDown,
   ChevronUp,
-  HelpCircle,
   KeyRound,
   Mic,
   MicOff,
@@ -15,10 +15,19 @@ import {
   isSinglePassTrigger,
   sensitivityFromThreshold,
   type ApiKeys,
+  type LangPref,
   type MetaPromptConfig,
   type ModelLoadProgress,
   type PipelineConfig,
 } from "../types";
+import { BrandLockup } from "./BrandMark";
+import {
+  Button,
+  HairlineDivider,
+  SegmentedControl,
+  StatusDot,
+  type SegmentedOption,
+} from "./ui/DesignPrimitives";
 
 interface HeaderBarProps {
   config: PipelineConfig;
@@ -31,25 +40,22 @@ interface HeaderBarProps {
   onTogglePipeline: () => void;
   threshold: number;
   onThresholdChange: (next: number) => void;
+  displayLang: LangPref;
+  onDisplayLangChange: (next: LangPref) => void;
   isMicActive: boolean;
   micLevel: number;
+  hasContent: boolean;
   onToggleMic: () => void;
   onClear: () => void;
   onOpenKeys: () => void;
   onOpenHowItWorks: () => void;
 }
 
-function StatusDot({ state }: { state: "ready" | "loading" | "warn" | "idle" }) {
-  const cls =
-    state === "ready"
-      ? "bg-emerald-500"
-      : state === "loading"
-        ? "bg-amber-500 animate-pulse"
-        : state === "warn"
-          ? "bg-rose-500"
-          : "bg-zinc-300";
-  return <span className={`inline-block h-1.5 w-1.5 rounded-full ${cls}`} />;
-}
+const DISPLAY_LANG_OPTIONS: readonly SegmentedOption<LangPref>[] = [
+  { value: "AUTO", label: "Both", title: "Show English & 中文 definitions together" },
+  { value: "EN", label: "EN", title: "Show English definitions only" },
+  { value: "ZH", label: "中文", title: "Show Chinese definitions only" },
+];
 
 export function HeaderBar({
   config,
@@ -62,15 +68,20 @@ export function HeaderBar({
   onTogglePipeline,
   threshold,
   onThresholdChange,
+  displayLang,
+  onDisplayLangChange,
   isMicActive,
   micLevel,
+  hasContent,
   onToggleMic,
   onClear,
   onOpenKeys,
   onOpenHowItWorks,
 }: HeaderBarProps) {
-  const hasOpenAI = Boolean(keys.openaiApiKey.trim()) || !keys.openaiBaseUrl.includes("api.openai.com");
-  const hasGemini = Boolean(keys.geminiApiKey.trim()) || !keys.geminiBaseUrl.includes("googleapis.com");
+  const hasOpenAI =
+    Boolean(keys.openaiApiKey.trim()) || !keys.openaiBaseUrl.includes("api.openai.com");
+  const hasGemini =
+    Boolean(keys.geminiApiKey.trim()) || !keys.geminiBaseUrl.includes("googleapis.com");
 
   const asrState: "ready" | "warn" =
     config.asrProvider === "openai"
@@ -148,56 +159,58 @@ export function HeaderBar({
   const isCustomEmpty = metaPrompt.modeId === "custom" && !hasCustomPrompt;
   const activeSensitivity = sensitivityFromThreshold(threshold);
 
-  return (
-    <header className="shrink-0 border-b border-[#e7e5e0] bg-white px-3 py-1.5 sm:px-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        {/* Left: Brand + Live Mic + Meta-Prompt Mode */}
-        <div className="flex items-center gap-2 sm:gap-2.5">
-          <div className="flex items-baseline gap-1.5 pr-1">
-            <h1 className="font-editorial text-[22px] leading-none tracking-tight text-zinc-900">
-              GlossStream
-            </h1>
-            <span className="hidden text-xs text-zinc-400 sm:inline">语注流</span>
-          </div>
+  const depthOptions: SegmentedOption<string>[] = CATCH_SENSITIVITY_PRESETS.map((preset) => ({
+    value: preset.id,
+    label: preset.id === "deep" ? "Rare" : preset.label,
+    title: preset.description,
+  }));
 
-          <button
-            type="button"
+  const handleDepthSelect = (presetId: string) => {
+    const found = CATCH_SENSITIVITY_PRESETS.find((p) => p.id === presetId);
+    if (found) onThresholdChange(found.threshold);
+  };
+
+  return (
+    <header className="shrink-0 border-b border-[var(--gs-border-subtle)] bg-[var(--gs-surface)]/92 px-3 py-2 backdrop-blur-md sm:px-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {/* Left: Brand Lockup + Mic Transport + Listening Mode */}
+        <div className="flex items-center gap-2 sm:gap-2.5">
+          <BrandLockup />
+
+          <HairlineDivider className="hidden sm:inline-block mx-0.5" />
+
+          <Button
+            variant={isMicActive ? "live" : "primary"}
+            size="sm"
             onClick={onToggleMic}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
-              isMicActive
-                ? "bg-rose-600 text-white hover:bg-rose-700"
-                : "bg-zinc-900 text-white hover:bg-zinc-800"
-            }`}
+            title={isMicActive ? "Stop live microphone" : "Start live bilingual microphone"}
           >
             {isMicActive ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
             <span>{isMicActive ? "Stop Mic" : "Start Mic"}</span>
             {isMicActive && (
               <span
-                className="inline-block h-2 w-2 rounded-full bg-white transition-transform"
-                style={{ transform: `scale(${0.85 + Math.min(0.8, micLevel * 12)})` }}
+                className="inline-block h-1.5 w-1.5 rounded-full bg-white/95 transition-transform"
+                style={{ transform: `scale(${0.85 + Math.min(0.85, micLevel * 12)})` }}
               />
             )}
-          </button>
+          </Button>
 
-          <button
-            type="button"
+          <Button
+            variant="secondary"
+            size="sm"
+            active={metaPromptOpen}
             data-metaprompt-toggle="true"
             onClick={onToggleMetaPrompt}
             title="Tune extraction & explanation meta-prompt"
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-              metaPromptOpen
-                ? "border-zinc-900 bg-zinc-900 text-white"
-                : "border-[#e2dfd8] bg-[#faf9f6] text-zinc-800 hover:border-zinc-400 hover:bg-white"
-            }`}
           >
-            <Sparkles className="h-3.5 w-3.5 opacity-80" />
+            <Sparkles className="h-3.5 w-3.5 opacity-75" />
             <span>{activeMode.shortLabel}</span>
             {isCustomEmpty && (
               <span
                 className={`text-[10px] font-medium ${
-                  metaPromptOpen ? "text-amber-300" : "text-amber-600"
+                  metaPromptOpen ? "text-amber-300" : "text-[var(--gs-warn)]"
                 }`}
-                title="Custom prompt is empty — using Technical & Ideas defaults"
+                title="Custom prompt is empty — using Technical defaults"
               >
                 (default)
               </span>
@@ -205,100 +218,102 @@ export function HeaderBar({
             {hasCustomPrompt && (
               <span
                 className={`inline-block h-1.5 w-1.5 rounded-full ${
-                  metaPromptOpen ? "bg-amber-300" : "bg-amber-500"
+                  metaPromptOpen ? "bg-[#E07A58]" : "bg-[var(--gs-accent)]"
                 }`}
                 title="Custom meta-prompt active"
               />
             )}
-            <ChevronDown className="h-3 w-3 opacity-60" />
-          </button>
+            <ChevronDown className="h-3 w-3 opacity-55" />
+          </Button>
         </div>
 
-        {/* Center: Term Filter (All / Core / Rare Only) */}
-        <div className="flex items-center gap-2.5">
-          <div
-            className="hidden items-center gap-1.5 md:flex"
-            title="Filter which caught terms appear on screen: All shows every concept, Core skips basic terms, Rare Only shows advanced jargon"
-          >
-            <span className="hidden text-[10px] font-medium uppercase tracking-wider text-zinc-400 xl:inline">
-              Show
+        {/* Center: Unified Depth + Language Segmented Controls */}
+        <div className="hidden items-center gap-2.5 md:flex">
+          <div className="flex items-center gap-1.5">
+            <span className="hidden font-mono-tabular text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--gs-ink-4)] xl:inline">
+              Depth
             </span>
-            <div className="inline-flex rounded-lg border border-[#e2dfd8] bg-[#faf9f6] p-0.5 text-[11px]">
-              {CATCH_SENSITIVITY_PRESETS.map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  title={preset.description}
-                  onClick={() => onThresholdChange(preset.threshold)}
-                  className={`rounded-md px-2.5 py-0.5 font-medium transition ${
-                    activeSensitivity === preset.id
-                      ? "bg-white text-zinc-900 shadow-xs"
-                      : "text-zinc-500 hover:text-zinc-800"
-                  }`}
-                >
-                  {preset.label}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              ariaLabel="Term depth filter"
+              options={depthOptions}
+              value={activeSensitivity}
+              onChange={handleDepthSelect}
+              size="xs"
+            />
+          </div>
+
+          <HairlineDivider />
+
+          <div className="flex items-center gap-1.5">
+            <span className="hidden font-mono-tabular text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--gs-ink-4)] xl:inline">
+              Notes
+            </span>
+            <SegmentedControl
+              ariaLabel="Gloss display language"
+              options={DISPLAY_LANG_OPTIONS}
+              value={displayLang}
+              onChange={onDisplayLangChange}
+              size="xs"
+            />
           </div>
         </div>
 
-        {/* Right: How it works + Pipeline Drawer Toggle + API Keys + Clear */}
+        {/* Right: How It Works + Pipeline + API Keys + Clear */}
         <div className="flex items-center gap-1.5">
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="sm"
             onClick={onOpenHowItWorks}
             title="See how GlossStream listens, merges concepts, and manages live attention"
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-600 transition hover:bg-[#f4f2ec] hover:text-zinc-950"
           >
-            <HelpCircle className="h-3.5 w-3.5 text-zinc-400" />
+            <BookOpen className="h-3.5 w-3.5 text-[var(--gs-ink-3)]" />
             <span className="hidden sm:inline">How it works</span>
-          </button>
+          </Button>
 
-          <button
-            type="button"
+          <Button
+            variant="secondary"
+            size="sm"
+            active={pipelineOpen}
             onClick={onTogglePipeline}
-            title="Configure ASR, Decisions / Trigger, Glosser, Simulator & Audio Upload"
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-              pipelineOpen
-                ? "border-zinc-900 bg-zinc-900 text-white"
-                : "border-[#e2dfd8] bg-white text-zinc-700 hover:border-zinc-400 hover:bg-[#faf9f6]"
-            }`}
+            title="Configure ASR, Discourse Extractor, Glosser, Simulator & Audio Upload"
           >
             <StatusDot state={overallState} />
-            <SlidersHorizontal className="h-3 w-3 opacity-75" />
+            <SlidersHorizontal className="h-3 w-3 opacity-70" />
             <span className="hidden font-mono-tabular text-[11px] sm:inline">
               {pipelineSummary}
             </span>
             {pipelineOpen ? (
-              <ChevronUp className="h-3 w-3 opacity-60" />
+              <ChevronUp className="h-3 w-3 opacity-55" />
             ) : (
-              <ChevronDown className="h-3 w-3 opacity-60" />
+              <ChevronDown className="h-3 w-3 opacity-55" />
             )}
-          </button>
+          </Button>
 
-          <button
-            type="button"
+          <Button
+            variant="secondary"
+            size="sm"
             onClick={onOpenKeys}
-            className="inline-flex items-center gap-1 rounded-lg border border-[#e2dfd8] bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-700 transition hover:border-zinc-400 hover:bg-[#faf9f6]"
+            title="Manage OpenAI & Google Gemini API keys"
           >
-            <KeyRound className="h-3.5 w-3.5 text-zinc-500" />
+            <KeyRound className="h-3.5 w-3.5 text-[var(--gs-ink-3)]" />
             <span className="hidden sm:inline">Keys</span>
-            <span className="font-mono-tabular text-[10px] text-zinc-400">
+            <span className="font-mono-tabular text-[10px] text-[var(--gs-ink-3)]">
               {[hasOpenAI ? "OAI" : null, hasGemini ? "GEM" : null].filter(Boolean).join("+") ||
                 "none"}
             </span>
-          </button>
+          </Button>
 
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="sm"
             onClick={onClear}
+            disabled={!hasContent}
             title="Clear transcript & glosses"
-            className="inline-flex items-center gap-1 rounded-lg border border-[#e2dfd8] bg-white px-2 py-1.5 text-xs text-zinc-500 transition hover:border-zinc-400 hover:bg-[#faf9f6] hover:text-zinc-900"
+            className="px-2"
           >
             <Trash2 className="h-3.5 w-3.5" />
-            <span className="hidden xl:inline">Clear</span>
-          </button>
+            <span className="hidden 2xl:inline">Clear</span>
+          </Button>
         </div>
       </div>
     </header>
