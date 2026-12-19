@@ -18,6 +18,8 @@ export interface CalloutAnchorInput {
   recencyIdx: number;
   /** True when the user is hovering or has clicked/pinned this phrase */
   isPinned: boolean;
+  /** Optional discourse salience score (central = 1.0, supporting = 0.65, incidental = 0.2) */
+  salienceScore?: number;
   /** Remembered side from previous layout pass to avoid jittery left/right flipping */
   previousSide?: "left" | "right";
 }
@@ -224,13 +226,17 @@ export function computeSpatialCallouts(params: {
 
   // Priority admission:
   // 1) Hovered / clicked pinned card
-  // 2) Cards whose source phrase is currently visible in the centered transcript (newest first)
-  // 3) Most recent remaining cards
+  // 2) Cards whose source phrase is currently visible in the centered transcript
+  // 3) Higher discourse salience (central concepts outrank supporting concepts for scarce screen space)
+  // 4) Most recent remaining cards
   const prioritized = [...items].sort((a, b) => {
     if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
     const aVis = a.anchorRect !== null;
     const bVis = b.anchorRect !== null;
     if (aVis !== bVis) return aVis ? -1 : 1;
+    const aSal = a.salienceScore ?? 0.65;
+    const bSal = b.salienceScore ?? 0.65;
+    if (Math.abs(aSal - bSal) > 0.05) return bSal - aSal;
     return a.recencyIdx - b.recencyIdx;
   });
 
@@ -466,7 +472,7 @@ export function selectPresentWindow(params: {
     for (const utt of paragraphs[i]) {
       presentUttIds.add(utt.id);
       for (const sp of utt.spans) {
-        const key = normalizePhraseKey(sp.phrase);
+        const key = sp.conceptKey ?? normalizePhraseKey(sp.phrase);
         if (key) presentSpanKeys.add(key);
       }
     }

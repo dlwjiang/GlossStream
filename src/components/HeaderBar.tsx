@@ -92,12 +92,15 @@ export function HeaderBar({
             ? "warn"
             : "idle"
       : config.triggerProvider === "openai" ||
+          config.triggerProvider === "openai-discourse" ||
           config.triggerProvider === "openai-responses" ||
           config.triggerProvider === "openai-decisions"
         ? hasOpenAI
           ? "ready"
           : "warn"
-        : config.triggerProvider === "gemini" || config.triggerProvider === "gemini-singlepass"
+        : config.triggerProvider === "gemini" ||
+            config.triggerProvider === "gemini-discourse" ||
+            config.triggerProvider === "gemini-singlepass"
           ? hasGemini
             ? "ready"
             : "warn"
@@ -124,15 +127,18 @@ export function HeaderBar({
           : "ready";
 
   const pipelineSummary =
-    config.triggerProvider === "openai-decisions"
-      ? `Decisions · ${config.glosserProvider === "openai" ? config.glosserModel : config.glosserProvider}`
-      : config.triggerProvider === "openai-responses"
-        ? `Responses 1-Pass`
-        : config.triggerProvider === "gemini-singlepass"
-          ? `Gemini 1-Pass`
-          : config.triggerProvider === "glosstrigger-v2"
-            ? `ONNX · ${config.glosserProvider}`
-            : `${config.triggerProvider} · ${config.glosserProvider}`;
+    config.triggerProvider === "openai-discourse" ||
+    config.triggerProvider === "gemini-discourse"
+      ? `Discourse · ${config.triggerModel}`
+      : config.triggerProvider === "openai-decisions"
+        ? `Decisions · ${config.glosserProvider === "openai" ? config.glosserModel : config.glosserProvider}`
+        : config.triggerProvider === "openai-responses"
+          ? `Responses 1-Pass`
+          : config.triggerProvider === "gemini-singlepass"
+            ? `Gemini 1-Pass`
+            : config.triggerProvider === "glosstrigger-v2"
+              ? `ONNX · ${config.glosserProvider}`
+              : `${config.triggerProvider} · ${config.glosserProvider}`;
 
   const activeMode = getMetaPromptPreset(metaPrompt.modeId);
   const hasCustomPrompt = metaPrompt.customPrompt.trim().length > 0;

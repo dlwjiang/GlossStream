@@ -1,6 +1,7 @@
 import { downsampleToRate, float32ToPcm16Base64 } from "./audioCapture";
 
 export type OpenAIRealtimeEvent =
+  | { kind: "committed"; itemId: string }
   | { kind: "delta"; itemId: string; delta: string }
   | { kind: "completed"; itemId: string; transcript: string }
   | { kind: "session_ready" }
@@ -18,6 +19,10 @@ export function parseOpenAIRealtimeEvent(raw: string): OpenAIRealtimeEvent {
       error?: { message?: string; code?: string };
     };
     const t = obj.type ?? "";
+    if (t === "input_audio_buffer.committed") {
+      const itemId = obj.item_id || "";
+      return itemId ? { kind: "committed", itemId } : { kind: "ignore" };
+    }
     if (t === "conversation.item.input_audio_transcription.delta") {
       const itemId = obj.item_id || "rt_item";
       const delta = typeof obj.delta === "string" ? obj.delta : "";
@@ -47,6 +52,55 @@ export function parseOpenAIRealtimeEvent(raw: string): OpenAIRealtimeEvent {
 }
 
 /**
+ * Per-item commit timing tracker for OpenAI Realtime transcription.
+ * Handles out-of-order `conversation.item.input_audio_transcription.completed` events
+ * without cross-contaminating latency or audio duration across adjacent turns.
+ */
+export class OpenAICommitTracker {
+  private unboundQueue: Array<{ committedAtMs: number; audioSeconds: number }> = [];
+  private byItemId = new Map<string, { committedAtMs: number; audioSeconds: number }>();
+
+  recordCommit(committedAtMs: number, audioSeconds: number): void {
+    this.unboundQueue.push({ committedAtMs, audioSeconds });
+    if (this.unboundQueue.length > 32) {
+      this.unboundQueue.shift();
+    }
+  }
+
+  bindItemId(itemId: string): void {
+    if (!itemId || this.byItemId.has(itemId)) return;
+    const entry = this.unboundQueue.shift();
+    if (entry) {
+      this.byItemId.set(itemId, entry);
+    }
+  }
+
+  consumeItem(itemId: string, completedAtMs: number): { latencyMs: number; audioSeconds: number } {
+    const bound = this.byItemId.get(itemId);
+    if (bound) {
+      this.byItemId.delete(itemId);
+      return {
+        latencyMs: Math.max(40, Math.round(completedAtMs - bound.committedAtMs)),
+        audioSeconds: bound.audioSeconds > 0 ? bound.audioSeconds : 2.0,
+      };
+    }
+    const fallback = this.unboundQueue.shift();
+    if (fallback) {
+      return {
+        latencyMs: Math.max(40, Math.round(completedAtMs - fallback.committedAtMs)),
+        audioSeconds: fallback.audioSeconds > 0 ? fallback.audioSeconds : 2.0,
+      };
+    }
+    return { latencyMs: 180, audioSeconds: 2.0 };
+  }
+
+  clear(): void {
+    this.unboundQueue = [];
+    this.byItemId.clear();
+  }
+}
+
+/**
  * Builds the `session.update` payload for OpenAI `gpt-live-transcribe`.
  * Uses native multi-language hints (`languages: ["en", "zh-cn"]`), low streaming delay
  * (`delay: "low"`), and `near_field` noise reduction for fast, accurate EN/ZH code-switching.
@@ -54,9 +108,12 @@ export function parseOpenAIRealtimeEvent(raw: string): OpenAIRealtimeEvent {
 export function buildOpenAIRealtimeSessionUpdate(
   model = "gpt-live-transcribe",
   minimalFallback = false,
+  vocabularyHints: string[] = [],
 ): Record<string, unknown> {
+  const cleanHints = vocabularyHints.map((h) => h.trim()).filter(Boolean).slice(0, 24);
+  const hintsSuffix = cleanHints.length > 0 ? ` Domain terms: ${cleanHints.join(", ")}.` : "";
   const prompt =
-    "Bilingual English and Simplified Mandarin Chinese talk. Speaker freely code-switches mid-sentence (e.g., 怎么说呢, 就是, 比如说, 然后, 那个, 概念, 子弹). Transcribe verbatim without translating, using natural sentence punctuation. 仅限英文与简体中文双语混合转录，严禁输出日文假名或韩文。";
+    `Bilingual English and Simplified Mandarin Chinese talk. Speaker freely code-switches mid-sentence (e.g., 怎么说呢, 就是, 比如说, 然后, 那个, 概念, 子弹). Transcribe verbatim without translating, using natural sentence punctuation. 仅限英文与简体中文双语混合转录，严禁输出日文假名或韩文。${hintsSuffix}`;
 
   if (minimalFallback) {
     return {
@@ -255,8 +312,7 @@ export class OpenAIRealtimeTranscriber {
   private preRoll: Float32Array[] = [];
   private preRollSamples = 0;
   private vad: RealtimeVadState = createRealtimeVadState();
-  private lastCommitMs = 0;
-  private lastCommitAudioSec = 0;
+  private commitTracker = new OpenAICommitTracker();
   private sessionReady = false;
   private retriedMinimalSession = false;
   private stopped = false;
@@ -265,6 +321,7 @@ export class OpenAIRealtimeTranscriber {
     model: string;
     apiKey: string;
     baseUrl?: string;
+    vocabularyHints?: string[];
     onPartial: (utteranceId: string, fullText: string) => void;
     onFinal: (
       utteranceId: string,
@@ -282,6 +339,7 @@ export class OpenAIRealtimeTranscriber {
     this.sessionReady = false;
     this.retriedMinimalSession = false;
     this.vad = createRealtimeVadState();
+    this.commitTracker.clear();
 
     let target: { url: string; protocols?: string[] };
     try {
@@ -324,7 +382,13 @@ export class OpenAIRealtimeTranscriber {
 
       ws.onopen = () => {
         if (this.stopped) return;
-        sendJson(buildOpenAIRealtimeSessionUpdate(options.model || "gpt-live-transcribe", false));
+        sendJson(
+          buildOpenAIRealtimeSessionUpdate(
+            options.model || "gpt-live-transcribe",
+            false,
+            options.vocabularyHints ?? [],
+          ),
+        );
       };
 
       ws.onmessage = (ev) => {
@@ -332,6 +396,8 @@ export class OpenAIRealtimeTranscriber {
         const parsed = parseOpenAIRealtimeEvent(ev.data);
         if (parsed.kind === "session_ready") {
           this.sessionReady = true;
+        } else if (parsed.kind === "committed") {
+          this.commitTracker.bindItemId(parsed.itemId);
         } else if (parsed.kind === "delta") {
           const prev = this.itemTexts.get(parsed.itemId) ?? "";
           const next = prev + parsed.delta;
@@ -344,13 +410,11 @@ export class OpenAIRealtimeTranscriber {
           this.itemTexts.delete(parsed.itemId);
           if (this.activeItemId === parsed.itemId) this.activeItemId = null;
           if (finalText) {
-            const lat =
-              this.lastCommitMs > 0
-                ? Math.max(40, Math.round(performance.now() - this.lastCommitMs))
-                : 180;
-            const audioSec = this.lastCommitAudioSec > 0 ? this.lastCommitAudioSec : 2.0;
-            this.lastCommitAudioSec = 0;
-            options.onFinal(`rt_${parsed.itemId}`, finalText, lat, audioSec);
+            const { latencyMs, audioSeconds } = this.commitTracker.consumeItem(
+              parsed.itemId,
+              performance.now(),
+            );
+            options.onFinal(`rt_${parsed.itemId}`, finalText, latencyMs, audioSeconds);
           }
         } else if (parsed.kind === "error") {
           // If an upstream endpoint/proxy rejects optional fields before session ready, fall back cleanly once
@@ -360,7 +424,13 @@ export class OpenAIRealtimeTranscriber {
             /languages|delay|noise_reduction|unknown_parameter|invalid/i.test(parsed.message)
           ) {
             this.retriedMinimalSession = true;
-            sendJson(buildOpenAIRealtimeSessionUpdate(options.model || "gpt-live-transcribe", true));
+            sendJson(
+              buildOpenAIRealtimeSessionUpdate(
+                options.model || "gpt-live-transcribe",
+                true,
+                options.vocabularyHints ?? [],
+              ),
+            );
             return;
           }
           // Ignore benign empty-buffer commits if silence raced a commit
@@ -419,8 +489,7 @@ export class OpenAIRealtimeTranscriber {
       const commitTurn = (committedSamples: number) => {
         // Require at least 250ms (6000 samples @ 24kHz) before committing
         if (committedSamples >= 6000 && ws.readyState === WebSocket.OPEN) {
-          this.lastCommitMs = performance.now();
-          this.lastCommitAudioSec = committedSamples / 24000;
+          this.commitTracker.recordCommit(performance.now(), committedSamples / 24000);
           sendJson({ type: "input_audio_buffer.commit" });
         }
       };
@@ -540,6 +609,7 @@ export class OpenAIRealtimeTranscriber {
     this.preRoll = [];
     this.preRollSamples = 0;
     this.vad = createRealtimeVadState();
+    this.commitTracker.clear();
     this.sessionReady = false;
   }
 }

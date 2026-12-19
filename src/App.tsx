@@ -6,10 +6,14 @@ import { PipelineToolbar } from "./components/PipelineToolbar";
 import { SpatialStage } from "./components/SpatialStage";
 import { TelemetryBar } from "./components/TelemetryBar";
 import { type LiveAudioSignal } from "./components/LiveWaveformBar";
+import { normalizeConceptKey } from "./lib/conceptRegistry";
 import { DemoTalkStreamer } from "./lib/demoFixtures";
 import { filterSpansForThreshold, sharedGlossTriggerEngine } from "./lib/glosstrigger";
+import { PipelineController } from "./lib/pipelineController";
 import {
+  accumulateTelemetryEvent,
   aggregateTelemetry,
+  createTelemetryTotals,
   estimateAudioCostUsd,
   estimateTokenCostUsd,
 } from "./lib/pricing";
@@ -49,6 +53,8 @@ import {
 } from "./lib/storage";
 import {
   COMBO_PRESETS,
+  extractVocabularyHints,
+  isDiscourseTrigger,
   isSinglePassTrigger,
   levelFromThreshold,
   normalizePhraseKey,
@@ -60,6 +66,7 @@ import {
   type PipelineConfig,
   type ScoredSpan,
   type TelemetryEvent,
+  type TelemetryTotals,
   type TriggerResult,
   type Utterance,
 } from "./types";
@@ -84,6 +91,7 @@ export function App() {
   const [selectedTalkId, setSelectedTalkId] = useState<string>(SIMULATED_TALKS[0].id);
   const [isSimulating, setIsSimulating] = useState(false);
   const [isDemoStreaming, setIsDemoStreaming] = useState(false);
+  const [displaySource, setDisplaySource] = useState<"live" | "demo">("live");
   const [isMicActive, setIsMicActive] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
   const [bannerError, setBannerError] = useState<string | null>(null);
@@ -94,6 +102,10 @@ export function App() {
   const [focusedPhraseKey, setFocusedPhraseKey] = useState<string | null>(null);
   const [hoveredPhraseKey, setHoveredPhraseKey] = useState<string | null>(null);
   const [telemetry, setTelemetry] = useState<TelemetryEvent[]>([]);
+  const [telemetryTotals, setTelemetryTotals] = useState<TelemetryTotals>(() =>
+    createTelemetryTotals(),
+  );
+  const [discourseColorMap, setDiscourseColorMap] = useState<Map<string, number>>(() => new Map());
   const sessionStartedRef = useRef<number>(Date.now());
 
   const effectiveKeys = useMemo<ApiKeys>(() => {
@@ -127,6 +139,12 @@ export function App() {
 
   const simRef = useRef<LiveTalkSimulator | null>(null);
   const demoStreamerRef = useRef<DemoTalkStreamer | null>(null);
+  const displaySourceRef = useRef<"live" | "demo">("live");
+  const utterancesRef = useRef<Utterance[]>(utterances);
+  const glossesRef = useRef<GlossEntry[]>(glosses);
+  const discourseColorMapRef = useRef<Map<string, number>>(discourseColorMap);
+  const prevTriggerProviderRef = useRef(config.triggerProvider);
+  const controllerRef = useRef<PipelineController | null>(null);
   const webSpeechRef = useRef<WebSpeechStreamer | null>(null);
   const micChunkerRef = useRef<VadMicChunker | null>(null);
   const realtimeAsrRef = useRef<OpenAIRealtimeTranscriber | null>(null);
@@ -144,6 +162,97 @@ export function App() {
   const openaiResponseIdRef = useRef<string | null>(null);
   const singlePassQueueRef = useRef<Promise<void>>(Promise.resolve());
   const recentUtterancesRef = useRef<string[]>([]);
+
+  useEffect(() => {
+    displaySourceRef.current = displaySource;
+  }, [displaySource]);
+
+  useEffect(() => {
+    utterancesRef.current = utterances;
+  }, [utterances]);
+
+  useEffect(() => {
+    glossesRef.current = glosses;
+  }, [glosses]);
+
+  useEffect(() => {
+    discourseColorMapRef.current = discourseColorMap;
+  }, [discourseColorMap]);
+
+  // Instantiate Architecture E PipelineController once and keep options synced
+  if (!controllerRef.current) {
+    controllerRef.current = new PipelineController({
+      config,
+      apiKeys: effectiveKeys,
+      threshold,
+      lang,
+      knownTerms,
+      metaPrompt,
+      onStateChange: (snapshot) => {
+        if (
+          !isDiscourseTrigger(configRef.current.triggerProvider) ||
+          displaySourceRef.current === "demo"
+        ) {
+          return;
+        }
+        setUtterances(snapshot.utterances);
+        setGlosses(snapshot.glosses);
+        setDiscourseColorMap(snapshot.phraseColorMap);
+      },
+      onTelemetryEvent: (ev) => {
+        setTelemetry((prev) => [...prev.slice(-240), ev]);
+        setTelemetryTotals((prev) => accumulateTelemetryEvent(prev, ev));
+      },
+      onError: (msg) => {
+        setBannerError(msg);
+      },
+    });
+  }
+
+  // Synchronize shared session history cleanly when switching between legacy and discourse modes
+  useEffect(() => {
+    const prevTrigger = prevTriggerProviderRef.current;
+    const nextTrigger = config.triggerProvider;
+    prevTriggerProviderRef.current = nextTrigger;
+    const wasDiscourse = isDiscourseTrigger(prevTrigger);
+    const nowDiscourse = isDiscourseTrigger(nextTrigger);
+
+    if (wasDiscourse && !nowDiscourse) {
+      // Leaving discourse mode: cancel pending work and carry colors + glossed keys into legacy refs
+      controllerRef.current?.cancelPendingWork();
+      for (const [k, idx] of discourseColorMapRef.current.entries()) {
+        if (!phraseColorIndexRef.current.has(k)) {
+          phraseColorIndexRef.current.set(k, idx);
+        }
+      }
+      for (const g of glossesRef.current) {
+        if (g.key) glossedKeysRef.current.add(g.key);
+        const normPhrase = normalizePhraseKey(g.phrase);
+        if (normPhrase) glossedKeysRef.current.add(normPhrase);
+      }
+    } else if (!wasDiscourse && nowDiscourse && displaySourceRef.current === "live") {
+      // Entering discourse mode: hydrate existing live session history so nothing is discarded
+      if (utterancesRef.current.length > 0 && controllerRef.current) {
+        controllerRef.current.seedExternalHistory(
+          utterancesRef.current,
+          glossesRef.current,
+          phraseColorIndexRef.current,
+        );
+        setDiscourseColorMap(controllerRef.current.getSnapshot().phraseColorMap);
+      }
+    }
+  }, [config.triggerProvider]);
+
+  useEffect(() => {
+    controllerRef.current?.updateOptions({
+      config,
+      apiKeys: effectiveKeys,
+      threshold,
+      lang,
+      knownTerms,
+      metaPrompt,
+    });
+  }, [config, effectiveKeys, threshold, lang, knownTerms, metaPrompt]);
 
   useEffect(() => {
     configRef.current = config;
@@ -178,21 +287,21 @@ export function App() {
         const oai = Boolean(data.openaiConfigured);
         const gem = Boolean(data.geminiConfigured);
         setEnvProxy({ openai: oai, gemini: gem });
-        // If user is still on initial Zero-Key Demo mock glosser, auto-upgrade to best live preset
+        // If user is still on initial Zero-Key Demo mock glosser, auto-upgrade to best Architecture E preset
         setConfig((prev) => {
           if (prev.glosserProvider !== "mock") return prev;
-          const gemLiveDecisions = COMBO_PRESETS.find(
-            (p) => p.id === "gemini-live-decisions",
+          const gemLiveDiscourse = COMBO_PRESETS.find(
+            (p) => p.id === "gemini-live-discourse",
           )?.config;
-          const oaiDecisionsLuna = COMBO_PRESETS.find(
-            (p) => p.id === "openai-decisions-luna",
+          const oaiLiveDiscourse = COMBO_PRESETS.find(
+            (p) => p.id === "openai-live-discourse",
           )?.config;
-          const gemSinglePass = COMBO_PRESETS.find(
-            (p) => p.id === "gemini-singlepass-realtime",
+          const gemAllDiscourse = COMBO_PRESETS.find(
+            (p) => p.id === "gemini-all-discourse",
           )?.config;
-          if (oai && gem && gemLiveDecisions) return { ...gemLiveDecisions };
-          if (oai && oaiDecisionsLuna) return { ...oaiDecisionsLuna };
-          if (gem && gemSinglePass) return { ...gemSinglePass };
+          if (oai && gem && gemLiveDiscourse) return { ...gemLiveDiscourse };
+          if (oai && oaiLiveDiscourse) return { ...oaiLiveDiscourse };
+          if (gem && gemAllDiscourse) return { ...gemAllDiscourse };
           return prev;
         });
       })
@@ -215,7 +324,9 @@ export function App() {
   }, [threshold, lang]);
 
   const recordTelemetry = useCallback((ev: Omit<TelemetryEvent, "timestamp">) => {
-    setTelemetry((prev) => [...prev.slice(-240), { ...ev, timestamp: Date.now() }]);
+    const stamped: TelemetryEvent = { ...ev, timestamp: Date.now() };
+    setTelemetry((prev) => [...prev.slice(-240), stamped]);
+    setTelemetryTotals((prev) => accumulateTelemetryEvent(prev, stamped));
   }, []);
 
   const loadLocalModel = useCallback(async () => {
@@ -443,7 +554,36 @@ export function App() {
       if (!cleaned) return;
       setBannerError(null);
 
+      // Any live/simulated/typed input exits demo display mode cleanly
+      if (displaySourceRef.current === "demo") {
+        demoStreamerRef.current?.stop();
+        displaySourceRef.current = "live";
+        setDisplaySource("live");
+        setIsDemoStreaming(false);
+        setUtterances([]);
+        setGlosses([]);
+        setDiscourseColorMap(new Map());
+        glossedKeysRef.current.clear();
+        phraseColorIndexRef.current.clear();
+        rollingScanStateRef.current.clear();
+        controllerRef.current?.reset();
+      }
+
       const triggerProvider = configRef.current.triggerProvider;
+
+      // Architecture E — Versioned TranscriptDocument + Overlapping Discourse Concept Extractor + ConceptRegistry
+      if (isDiscourseTrigger(triggerProvider)) {
+        controllerRef.current?.ingestSegment({
+          id: utteranceId,
+          rawText: cleaned,
+          status: isPartial ? "interim" : "final",
+          asrLatencyMs,
+          asrProvider: configRef.current.asrProvider,
+          immediate: !isPartial,
+        });
+        return;
+      }
+
       const isLocalTrigger =
         triggerProvider === "glosstrigger-v2" || triggerProvider === "mock";
 
@@ -875,8 +1015,11 @@ export function App() {
       setThreshold(nextThreshold);
       thresholdRef.current = nextThreshold;
 
-      // Any previously scored span (including mid-sentence rolling spans) that just crossed the lowered threshold gets glossed immediately
-      if (!isSinglePassTrigger(configRef.current.triggerProvider)) {
+      // Discourse mode projects accepted concepts instantaneously via PipelineController;
+      // legacy non-single-pass modes trigger Stage 3 glossing for spans crossing the lowered threshold.
+      if (isDiscourseTrigger(configRef.current.triggerProvider)) {
+        controllerRef.current?.updateOptions({ threshold: nextThreshold });
+      } else if (!isSinglePassTrigger(configRef.current.triggerProvider)) {
         for (const utt of utterances) {
           const newlyVisible = filterSpansForThreshold(utt.spans, nextThreshold, knownSetRef.current);
           for (const sp of newlyVisible) {
@@ -1001,6 +1144,17 @@ export function App() {
     }
 
     demoStreamerRef.current?.stop();
+    if (displaySourceRef.current === "demo") {
+      displaySourceRef.current = "live";
+      setDisplaySource("live");
+      setUtterances([]);
+      setGlosses([]);
+      setDiscourseColorMap(new Map());
+      glossedKeysRef.current.clear();
+      phraseColorIndexRef.current.clear();
+      rollingScanStateRef.current.clear();
+      controllerRef.current?.reset();
+    }
     setIsDemoStreaming(false);
     setBannerError(null);
     resetAudioSignal();
@@ -1048,6 +1202,7 @@ export function App() {
         model: cfg.asrModel,
         apiKey: k.openaiApiKey,
         baseUrl: k.openaiBaseUrl,
+        vocabularyHints: extractVocabularyHints(metaPromptRef.current),
         onAnalyser: (analyser) => {
           audioSignalRef.current.analyser = analyser;
         },
@@ -1093,6 +1248,7 @@ export function App() {
         model: cfg.asrModel,
         apiKey: k.geminiApiKey,
         baseUrl: k.geminiBaseUrl,
+        vocabularyHints: extractVocabularyHints(metaPromptRef.current),
         onAnalyser: (analyser) => {
           audioSignalRef.current.analyser = analyser;
         },
@@ -1187,11 +1343,15 @@ export function App() {
     setMicLevel(0);
     for (const ac of activeAbortRef.current) ac.abort();
     activeAbortRef.current.clear();
+    controllerRef.current?.reset();
+    displaySourceRef.current = "live";
+    setDisplaySource("live");
     setIsSimulating(false);
     setIsDemoStreaming(false);
     setIsMicActive(false);
     setUtterances([]);
     setGlosses([]);
+    setDiscourseColorMap(new Map());
     setFocusedPhraseKey(null);
     setHoveredPhraseKey(null);
     glossedKeysRef.current.clear();
@@ -1201,6 +1361,7 @@ export function App() {
     recentUtterancesRef.current = [];
     singlePassQueueRef.current = Promise.resolve();
     setTelemetry([]);
+    setTelemetryTotals(createTelemetryTotals());
     sessionStartedRef.current = Date.now();
     setBannerError(null);
   }, []);
@@ -1219,6 +1380,9 @@ export function App() {
     demoStreamerRef.current?.stop();
     for (const ac of activeAbortRef.current) ac.abort();
     activeAbortRef.current.clear();
+    displaySourceRef.current = "demo";
+    setDisplaySource("demo");
+    controllerRef.current?.reset();
     setIsSimulating(false);
     setBannerError(null);
     setFocusedPhraseKey(null);
@@ -1226,6 +1390,7 @@ export function App() {
     glossedKeysRef.current.clear();
     phraseColorIndexRef.current.clear();
     rollingScanStateRef.current.clear();
+    setDiscourseColorMap(new Map());
     setUtterances([]);
     setGlosses([]);
 
@@ -1277,11 +1442,21 @@ export function App() {
       realtimeAsrRef.current?.stop();
       geminiLiveAsrRef.current?.stop();
       waveformTapRef.current?.stop();
+      controllerRef.current?.reset();
       for (const ac of activeAbortRef.current) ac.abort();
     };
   }, []);
 
-  const knownSet = useMemo(() => new Set(knownTerms), [knownTerms]);
+  const knownSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const term of knownTerms) {
+      const norm = normalizePhraseKey(term);
+      if (norm) set.add(norm);
+      const folded = normalizeConceptKey(term);
+      if (folded) set.add(folded);
+    }
+    return set;
+  }, [knownTerms]);
   const filteredByDepthCount = useMemo(() => {
     const visibleKeys = new Set<string>();
     const hiddenKeys = new Set<string>();
@@ -1292,7 +1467,7 @@ export function App() {
     }
     for (const utt of utterances) {
       for (const sp of utt.spans) {
-        const key = normalizePhraseKey(sp.phrase);
+        const key = sp.conceptKey ?? normalizePhraseKey(sp.phrase);
         if (!key || knownSet.has(key)) continue;
         if (sp.depth >= threshold) visibleKeys.add(key);
         else hiddenKeys.add(key);
@@ -1305,11 +1480,14 @@ export function App() {
     return count;
   }, [glosses, utterances, threshold, knownSet]);
   const phraseColorMap = useMemo(() => {
+    if (isDiscourseTrigger(config.triggerProvider) && displaySource === "live") {
+      return discourseColorMap;
+    }
     const map = new Map<string, number>(phraseColorIndexRef.current);
     let nextIdx = map.size;
     for (const utt of utterances) {
       for (const sp of utt.spans) {
-        const key = normalizePhraseKey(sp.phrase);
+        const key = sp.conceptKey ?? normalizePhraseKey(sp.phrase);
         if (key && !map.has(key)) {
           map.set(key, nextIdx);
           phraseColorIndexRef.current.set(key, nextIdx);
@@ -1327,10 +1505,10 @@ export function App() {
       }
     }
     return map;
-  }, [utterances, glosses]);
+  }, [config.triggerProvider, displaySource, discourseColorMap, utterances, glosses]);
   const stats = useMemo(
-    () => aggregateTelemetry(telemetry, sessionStartedRef.current),
-    [telemetry],
+    () => aggregateTelemetry(telemetry, sessionStartedRef.current, Date.now(), telemetryTotals),
+    [telemetry, telemetryTotals],
   );
 
   const activePhraseKey = hoveredPhraseKey ?? focusedPhraseKey;

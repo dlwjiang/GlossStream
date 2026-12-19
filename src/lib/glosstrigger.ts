@@ -509,8 +509,11 @@ export function filterSpansForThreshold(
 ): ScoredSpan[] {
   return spans.filter((sp) => {
     if (sp.depth < threshold) return false;
-    if (knownKeys && knownKeys.has(sp.phrase.trim().toLowerCase().replace(/\s+/g, " "))) {
-      return false;
+    if (knownKeys) {
+      if (sp.conceptKey && knownKeys.has(sp.conceptKey)) return false;
+      if (knownKeys.has(sp.phrase.trim().toLowerCase().replace(/\s+/g, " "))) {
+        return false;
+      }
     }
     return true;
   });

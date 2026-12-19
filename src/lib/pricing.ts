@@ -1,4 +1,4 @@
-import type { TelemetryEvent } from "../types";
+import type { TelemetryEvent, TelemetryTotals } from "../types";
 
 export interface ModelPricing {
   /** USD per 1M input tokens */
@@ -81,24 +81,54 @@ export interface AggregatedTelemetry {
   savedPct: number;
 }
 
+export function createTelemetryTotals(): TelemetryTotals {
+  return {
+    totalEvents: 0,
+    totalCostUsd: 0,
+    totalInputTokens: 0,
+    totalOutputTokens: 0,
+    totalAudioSeconds: 0,
+    asrCostUsd: 0,
+    triggerCostUsd: 0,
+    glosserCostUsd: 0,
+  };
+}
+
+export function accumulateTelemetryEvent(
+  totals: TelemetryTotals,
+  ev: TelemetryEvent,
+): TelemetryTotals {
+  return {
+    totalEvents: totals.totalEvents + 1,
+    totalCostUsd: totals.totalCostUsd + ev.costUsd,
+    totalInputTokens: totals.totalInputTokens + (ev.inputTokens ?? 0),
+    totalOutputTokens: totals.totalOutputTokens + (ev.outputTokens ?? 0),
+    totalAudioSeconds: totals.totalAudioSeconds + (ev.audioSeconds ?? 0),
+    asrCostUsd: totals.asrCostUsd + (ev.kind === "asr" ? ev.costUsd : 0),
+    triggerCostUsd: totals.triggerCostUsd + (ev.kind === "trigger" ? ev.costUsd : 0),
+    glosserCostUsd: totals.glosserCostUsd + (ev.kind === "gloss" ? ev.costUsd : 0),
+  };
+}
+
 export function aggregateTelemetry(
   events: TelemetryEvent[],
   sessionStartedAt: number,
   nowMs: number = Date.now(),
+  cumulativeTotals?: TelemetryTotals,
 ): AggregatedTelemetry {
   const asrLat: number[] = [];
   const trigLat: number[] = [];
   const glossTtft: number[] = [];
-  let totalInputTokens = 0;
-  let totalOutputTokens = 0;
-  let totalCostUsd = 0;
+  let rollingInputTokens = 0;
+  let rollingOutputTokens = 0;
+  let rollingCostUsd = 0;
   let triggerEvaluations = 0;
   let cloudCallsSaved = 0;
 
   for (const ev of events) {
-    totalCostUsd += ev.costUsd;
-    totalInputTokens += ev.inputTokens ?? 0;
-    totalOutputTokens += ev.outputTokens ?? 0;
+    rollingCostUsd += ev.costUsd;
+    rollingInputTokens += ev.inputTokens ?? 0;
+    rollingOutputTokens += ev.outputTokens ?? 0;
     if (ev.kind === "asr") {
       asrLat.push(ev.latencyMs);
     } else if (ev.kind === "trigger") {
@@ -111,13 +141,22 @@ export function aggregateTelemetry(
     }
   }
 
+  const totalCostUsd = cumulativeTotals ? cumulativeTotals.totalCostUsd : rollingCostUsd;
+  const totalInputTokens = cumulativeTotals
+    ? cumulativeTotals.totalInputTokens
+    : rollingInputTokens;
+  const totalOutputTokens = cumulativeTotals
+    ? cumulativeTotals.totalOutputTokens
+    : rollingOutputTokens;
+
   const avg = (arr: number[]) =>
     arr.length ? Math.round(arr.reduce((a, b) => a + b, 0) / arr.length) : null;
 
   // Extrapolate burn rate smoothly after at least 15s of active session
   const elapsedSec = Math.max(15, (nowMs - sessionStartedAt) / 1000);
   const estimatedHourlyUsd = (totalCostUsd / elapsedSec) * 3600;
-  const totalTriggerAndSkipped = triggerEvaluations + events.filter((e) => e.kind === "gloss" && e.savedCall).length;
+  const totalTriggerAndSkipped =
+    triggerEvaluations + events.filter((e) => e.kind === "gloss" && e.savedCall).length;
   const savedPct =
     totalTriggerAndSkipped > 0
       ? Math.round((cloudCallsSaved / totalTriggerAndSkipped) * 100)

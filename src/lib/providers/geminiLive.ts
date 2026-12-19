@@ -2,8 +2,10 @@ import { downsampleToRate, float32ToPcm16Base64 } from "./audioCapture";
 
 export type GeminiLiveEvent =
   | { kind: "setup_complete" }
+  | { kind: "interim"; text: string }
   | { kind: "transcript"; text: string; isFinal: boolean }
   | { kind: "turn_complete" }
+  | { kind: "go_away" }
   | { kind: "error"; message: string }
   | { kind: "ignore" };
 
@@ -42,16 +44,24 @@ export function resolveGeminiLiveTarget(params: {
 export function buildGeminiLiveSetupPayload(
   model = "gemini-transcribe-live-1",
   languageCodes: string[] = ["en-US", "zh-CN"],
+  vocabularyHints: string[] = [],
 ): Record<string, unknown> {
   const normalizedModel = model.startsWith("models/") ? model : `models/${model}`;
+  const inputAudioTranscription: Record<string, unknown> = {};
+  if (languageCodes.length > 0) {
+    inputAudioTranscription.languageCodes = languageCodes;
+  }
+  const cleanHints = vocabularyHints.map((h) => h.trim()).filter(Boolean).slice(0, 64);
+  if (cleanHints.length > 0) {
+    inputAudioTranscription.phraseHints = cleanHints;
+  }
   return {
     setup: {
       model: normalizedModel,
       generationConfig: {
         responseModalities: ["TEXT"],
       },
-      inputAudioTranscription:
-        languageCodes.length > 0 ? { languageCodes } : {},
+      inputAudioTranscription,
     },
   };
 }
@@ -61,10 +71,12 @@ export function parseGeminiLiveServerMessage(raw: string): GeminiLiveEvent {
   try {
     const obj = JSON.parse(raw) as {
       setupComplete?: unknown;
+      goAway?: unknown;
       error?: { message?: string };
       serverContent?: {
         turnComplete?: boolean;
         generationComplete?: boolean;
+        interimInputTranscription?: { text?: string };
         inputTranscription?: { text?: string; finished?: boolean };
         modelTurn?: { parts?: Array<{ text?: string }> };
       };
@@ -73,11 +85,26 @@ export function parseGeminiLiveServerMessage(raw: string): GeminiLiveEvent {
     if (obj.setupComplete !== undefined) {
       return { kind: "setup_complete" };
     }
+    if (obj.goAway !== undefined) {
+      return { kind: "go_away" };
+    }
     if (obj.error?.message) {
       return { kind: "error", message: obj.error.message };
     }
     const sc = obj.serverContent;
     if (!sc) return { kind: "ignore" };
+
+    // Speculative replacement frame (distinct from finalized inputTranscription)
+    const interimText =
+      typeof sc.interimInputTranscription?.text === "string"
+        ? sc.interimInputTranscription.text
+        : "";
+    if (interimText && !sc.inputTranscription?.text) {
+      return {
+        kind: "interim",
+        text: interimText,
+      };
+    }
 
     const inputText =
       typeof sc.inputTranscription?.text === "string" ? sc.inputTranscription.text : "";
@@ -107,6 +134,83 @@ export function parseGeminiLiveServerMessage(raw: string): GeminiLiveEvent {
   } catch {
     return { kind: "ignore" };
   }
+}
+
+/**
+ * Joins verbatim streaming BPE deltas without splitting English subword continuations
+ * (e.g. `"Self-pr"` + `"eservation自我保存"` -> `"Self-preservation自我保存"`).
+ * Only inserts a space after ASCII sentence punctuation when the next chunk lacks one.
+ */
+export function appendVerbatimTranscriptDelta(prev: string, incoming: string): string {
+  if (!incoming) return prev;
+  if (!prev) return incoming;
+  const trimmedPrev = prev.trimStart();
+  const trimmedIn = incoming.trimStart();
+  // Cumulative replacement (incoming starts with our existing prefix)
+  if (trimmedIn.length >= trimmedPrev.length && trimmedIn.startsWith(trimmedPrev)) {
+    return incoming;
+  }
+  // Exact duplicate tail
+  if (prev.endsWith(incoming)) {
+    return prev;
+  }
+  // Never inject a space between two Latin letters (preserves BPE subword pieces like "Self-pr" + "eservation").
+  // Insert a space only after ASCII punctuation when followed by an alphanumeric char without whitespace.
+  const needsSpaceAfterPunct =
+    /[.,!?;:]$/.test(prev) && /^[A-Za-z0-9]/.test(incoming) && !/^\s/.test(incoming);
+  return needsSpaceAfterPunct ? `${prev} ${incoming}` : `${prev}${incoming}`;
+}
+
+export interface GeminiLiveTranscriptBuffer {
+  /** Committed verbatim text received via `inputTranscription` / `modelTurn` */
+  committedText: string;
+  /** Latest speculative tail received via `interimInputTranscription` (replaced in place) */
+  interimText: string;
+}
+
+export function createGeminiLiveBuffer(): GeminiLiveTranscriptBuffer {
+  return { committedText: "", interimText: "" };
+}
+
+export function renderGeminiLiveBuffer(buf: GeminiLiveTranscriptBuffer): string {
+  if (!buf.interimText) return buf.committedText;
+  if (!buf.committedText) return buf.interimText;
+  // If interim already echoes committed prefix, treat it as full speculative replacement
+  const trimmedCommitted = buf.committedText.trimStart();
+  const trimmedInterim = buf.interimText.trimStart();
+  if (trimmedInterim.startsWith(trimmedCommitted)) {
+    return buf.interimText;
+  }
+  return appendVerbatimTranscriptDelta(buf.committedText, buf.interimText);
+}
+
+/**
+ * Pure state transition for Gemini Live protocol frames:
+ * - `interim` replaces speculative `interimText` cleanly without duplicating revisions.
+ * - `transcript` appends verbatim to `committedText` (preserving subword continuations) and clears `interimText`.
+ */
+export function applyGeminiLiveEvent(
+  buf: GeminiLiveTranscriptBuffer,
+  ev: GeminiLiveEvent,
+): { next: GeminiLiveTranscriptBuffer; displayText: string; shouldFinalize: boolean } {
+  if (ev.kind === "interim") {
+    const next: GeminiLiveTranscriptBuffer = {
+      committedText: buf.committedText,
+      interimText: ev.text,
+    };
+    return { next, displayText: renderGeminiLiveBuffer(next), shouldFinalize: false };
+  }
+  if (ev.kind === "transcript") {
+    const next: GeminiLiveTranscriptBuffer = {
+      committedText: appendVerbatimTranscriptDelta(buf.committedText, ev.text),
+      interimText: "",
+    };
+    return { next, displayText: renderGeminiLiveBuffer(next), shouldFinalize: ev.isFinal };
+  }
+  if (ev.kind === "turn_complete") {
+    return { next: buf, displayText: renderGeminiLiveBuffer(buf), shouldFinalize: true };
+  }
+  return { next: buf, displayText: renderGeminiLiveBuffer(buf), shouldFinalize: false };
 }
 
 /**
@@ -149,10 +253,10 @@ export class GeminiLiveTranscriber {
   private processor: ScriptProcessorNode | null = null;
   private analyser: AnalyserNode | null = null;
   private setupReady = false;
-  private setupFallbackTried = false;
+  private setupFallbackLevel = 0;
   private stopped = false;
   private currentUttId = "";
-  private currentText = "";
+  private buffer: GeminiLiveTranscriptBuffer = createGeminiLiveBuffer();
   private lastTranscriptMs = 0;
   private streamedAudioSec = 0;
   private idleFinalizeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -161,6 +265,7 @@ export class GeminiLiveTranscriber {
     model: string;
     apiKey: string;
     baseUrl?: string;
+    vocabularyHints?: string[];
     onPartial: (utteranceId: string, fullText: string) => void;
     onFinal: (
       utteranceId: string,
@@ -176,9 +281,9 @@ export class GeminiLiveTranscriber {
     this.stop();
     this.stopped = false;
     this.setupReady = false;
-    this.setupFallbackTried = false;
+    this.setupFallbackLevel = 0;
     this.currentUttId = `glive_${Date.now()}`;
-    this.currentText = "";
+    this.buffer = createGeminiLiveBuffer();
     this.lastTranscriptMs = 0;
     this.streamedAudioSec = 0;
 
@@ -200,7 +305,7 @@ export class GeminiLiveTranscriber {
         clearTimeout(this.idleFinalizeTimer);
         this.idleFinalizeTimer = null;
       }
-      const text = this.currentText.trim();
+      const text = renderGeminiLiveBuffer(this.buffer).trim();
       if (!text) return;
       const uttId = this.currentUttId;
       const latencyMs =
@@ -209,16 +314,16 @@ export class GeminiLiveTranscriber {
           : 160;
       const audioSec = Math.max(0.5, this.streamedAudioSec);
       this.currentUttId = `glive_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
-      this.currentText = "";
+      this.buffer = createGeminiLiveBuffer();
       this.streamedAudioSec = 0;
       options.onFinal(uttId, text, latencyMs, audioSec);
     };
 
     const scheduleIdleFinalize = () => {
       if (this.idleFinalizeTimer) clearTimeout(this.idleFinalizeTimer);
-      // After a real 1.6s pause with no new words, close the paragraph cleanly so next topic starts fresh
+      // After a real 1.6s pause with no new words, close the segment cleanly so next topic starts fresh
       this.idleFinalizeTimer = setTimeout(() => {
-        if (!this.stopped && this.currentText.trim().length > 0) {
+        if (!this.stopped && renderGeminiLiveBuffer(this.buffer).trim().length > 0) {
           finalizeCurrentTurn();
         }
       }, 1600);
@@ -250,7 +355,13 @@ export class GeminiLiveTranscriber {
 
       ws.onopen = () => {
         if (this.stopped) return;
-        sendJson(buildGeminiLiveSetupPayload(options.model || "gemini-transcribe-live-1"));
+        sendJson(
+          buildGeminiLiveSetupPayload(
+            options.model || "gemini-transcribe-live-1",
+            ["en-US", "zh-CN"],
+            options.vocabularyHints ?? [],
+          ),
+        );
       };
 
       ws.onmessage = async (ev) => {
@@ -268,20 +379,37 @@ export class GeminiLiveTranscriber {
         const parsed = parseGeminiLiveServerMessage(raw);
         if (parsed.kind === "setup_complete") {
           this.setupReady = true;
-        } else if (parsed.kind === "transcript") {
+        } else if (parsed.kind === "interim" || parsed.kind === "transcript") {
           this.lastTranscriptMs = performance.now();
-          this.currentText = mergeLiveTranscriptChunk(this.currentText, parsed.text);
-          options.onPartial(this.currentUttId, this.currentText);
-          if (parsed.isFinal) {
+          const res = applyGeminiLiveEvent(this.buffer, parsed);
+          this.buffer = res.next;
+          if (res.displayText) {
+            options.onPartial(this.currentUttId, res.displayText);
+          }
+          if (res.shouldFinalize) {
             finalizeCurrentTurn();
           } else {
             scheduleIdleFinalize();
           }
         } else if (parsed.kind === "turn_complete") {
           finalizeCurrentTurn();
+        } else if (parsed.kind === "go_away") {
+          finalizeCurrentTurn();
+          options.onError(
+            "Gemini Live session reached its 10-minute server limit. Toggle Mic to start a fresh session.",
+          );
+          this.stop();
         } else if (parsed.kind === "error") {
-          if (!this.setupReady && !this.setupFallbackTried) {
-            this.setupFallbackTried = true;
+          if (!this.setupReady && this.setupFallbackLevel === 0 && (options.vocabularyHints?.length ?? 0) > 0) {
+            this.setupFallbackLevel = 1;
+            sendJson(
+              buildGeminiLiveSetupPayload(options.model || "gemini-transcribe-live-1", [
+                "en-US",
+                "zh-CN",
+              ]),
+            );
+          } else if (!this.setupReady && this.setupFallbackLevel < 2) {
+            this.setupFallbackLevel = 2;
             sendJson(buildGeminiLiveSetupPayload(options.model || "gemini-transcribe-live-1", []));
           } else {
             options.onError(`Gemini Live Transcribe: ${parsed.message}`);
@@ -402,7 +530,7 @@ export class GeminiLiveTranscriber {
       this.ws = null;
     }
     this.setupReady = false;
-    this.currentText = "";
+    this.buffer = createGeminiLiveBuffer();
     this.streamedAudioSec = 0;
   }
 }

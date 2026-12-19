@@ -78,6 +78,10 @@ export function parseOpenAISseLine(line: string): {
   }
 }
 
+export function isOpenAIReasoningModel(model: string): boolean {
+  return /^gpt-[5-9]|^o[1-9]/i.test(model);
+}
+
 /**
  * Build a Chat Completions request body that stays fast & valid across GPT-6 / GPT-5.4 / o-series
  * (which require `max_completion_tokens`, default to reasoning unless `reasoning_effort: "none"`,
@@ -91,7 +95,7 @@ export function buildOpenAIChatBody(params: {
   maxOutputTokens: number;
   temperature?: number;
 }): Record<string, unknown> {
-  const isNextGenReasoning = /^gpt-[5-9]|^o[1-9]/i.test(params.model);
+  const isNextGenReasoning = isOpenAIReasoningModel(params.model);
   const body: Record<string, unknown> = {
     model: params.model,
     messages: params.messages,

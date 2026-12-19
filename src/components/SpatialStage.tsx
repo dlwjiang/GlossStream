@@ -295,7 +295,7 @@ function renderHighlightedText(
         </span>,
       );
     }
-    const key = normalizePhraseKey(sp.phrase);
+    const key = sp.conceptKey ?? normalizePhraseKey(sp.phrase);
     const colorIdx = phraseColorMap.get(key) ?? 0;
     const seqNum = colorIdx + 1;
     const color = getGlossColor(colorIdx);
@@ -310,7 +310,7 @@ function renderHighlightedText(
         onClick={() => onSelectPhrase(key)}
         onMouseEnter={() => onHoverPhrase(key)}
         onMouseLeave={() => onHoverPhrase(null)}
-        title={`#${seqNum} ${sp.phrase} — click to focus annotation`}
+        title={`#${seqNum} ${sp.canonicalPhrase ?? sp.phrase} — click to focus annotation`}
         style={
           {
             "--hl-line": isActive ? color.dot : color.border,
@@ -388,7 +388,15 @@ function GlossCalloutBody({
           {entry.phrase}
         </h3>
 
-        {entry.canonicalPhrase && (
+        {entry.canonicalEn &&
+          entry.canonicalZh &&
+          entry.canonicalZh !== entry.phrase && (
+            <span className="text-[12.5px] font-normal text-zinc-500">
+              {entry.canonicalZh}
+            </span>
+          )}
+
+        {!entry.canonicalZh && entry.canonicalPhrase && (
           <span
             title={`ASR heard "${entry.phrase}" — interpreted as ${entry.canonicalPhrase}`}
             className="text-[12px] font-normal text-zinc-500"
@@ -824,6 +832,7 @@ export function SpatialStage({
           cardHeight: measuredH > 32 ? measuredH : estimatedCardH,
           recencyIdx: idx,
           isPinned,
+          salienceScore: g.salienceScore,
           previousSide: sideMemoryRef.current.get(g.key),
         });
       }
@@ -1040,15 +1049,18 @@ export function SpatialStage({
   };
 
   const triggerLabel =
-    latestSubstantiveUtt?.triggerProvider === "glosstrigger-v2"
-      ? "local"
-      : latestSubstantiveUtt?.triggerProvider === "openai-decisions"
-        ? "decisions"
-        : latestSubstantiveUtt?.triggerProvider === "openai-responses"
-          ? "responses"
-          : latestSubstantiveUtt?.triggerProvider === "gemini-singlepass"
-            ? "gemini 1-pass"
-            : latestSubstantiveUtt?.triggerProvider;
+    latestSubstantiveUtt?.triggerProvider === "openai-discourse" ||
+    latestSubstantiveUtt?.triggerProvider === "gemini-discourse"
+      ? "discourse"
+      : latestSubstantiveUtt?.triggerProvider === "glosstrigger-v2"
+        ? "local"
+        : latestSubstantiveUtt?.triggerProvider === "openai-decisions"
+          ? "decisions"
+          : latestSubstantiveUtt?.triggerProvider === "openai-responses"
+            ? "responses"
+            : latestSubstantiveUtt?.triggerProvider === "gemini-singlepass"
+              ? "gemini 1-pass"
+              : latestSubstantiveUtt?.triggerProvider;
 
   const hasAnyActive = activePhraseKey !== null && placedKeySet.has(activePhraseKey);
   const shownNoteCount = layout.spatialMode ? layout.placements.length : visibleGlosses.length;

@@ -241,6 +241,8 @@ export function getMetaPromptPreset(modeId: GlossModeId): MetaPromptPreset {
 
 export type AsrProvider = "simulator" | "webspeech" | "openai" | "gemini";
 export type TriggerProvider =
+  | "openai-discourse"
+  | "gemini-discourse"
   | "openai-decisions"
   | "openai-responses"
   | "gemini-singlepass"
@@ -252,6 +254,119 @@ export type GlosserProvider = "gemini" | "openai" | "mock";
 
 export function isSinglePassTrigger(provider: TriggerProvider): boolean {
   return provider === "openai-responses" || provider === "gemini-singlepass";
+}
+
+export function isDiscourseTrigger(provider: TriggerProvider): boolean {
+  return provider === "openai-discourse" || provider === "gemini-discourse";
+}
+
+export type TranscriptSegmentStatus = "interim" | "final";
+
+/** Versioned transcript segment owned by TranscriptDocument (never mutated blindly). */
+export interface TranscriptSegment {
+  id: string;
+  revision: number;
+  rawText: string;
+  displayText: string;
+  status: TranscriptSegmentStatus;
+  audioStartMs: number;
+  audioEndMs: number;
+  createdAt: number;
+  updatedAt: number;
+  asrLatencyMs?: number;
+  asrProvider?: AsrProvider;
+}
+
+export type ConceptMentionRole = "primary" | "translation" | "repeat" | "corrupted";
+export type ConceptDifficulty = "L1" | "L2" | "L3";
+export type ConceptSalience = "central" | "supporting" | "incidental";
+export type ConceptStatus = "proposed" | "confirmed" | "withdrawn";
+
+export interface ConceptMention {
+  id: string;
+  conceptId: string;
+  segmentId: string;
+  revision: number;
+  start: number;
+  end: number;
+  surface: string;
+  role: ConceptMentionRole;
+}
+
+export interface ConceptGloss {
+  en: string;
+  zh: string;
+  formatted: string;
+  status: "pending" | "streaming" | "done" | "error";
+  errorMessage?: string;
+  provider: GlosserProvider;
+  model: string;
+  ttftMs?: number;
+  totalMs?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+}
+
+/** First-class semantic entity: one Concept = one canonical identity = one color = one card. */
+export interface Concept {
+  id: string;
+  canonicalKey: string;
+  canonicalEn: string;
+  canonicalZh: string;
+  aliases: string[];
+  domain: Domain;
+  mentions: ConceptMention[];
+  primaryMentionId: string | null;
+  difficulty: ConceptDifficulty;
+  depth: number;
+  salience: ConceptSalience;
+  salienceScore: number;
+  status: ConceptStatus;
+  gloss?: ConceptGloss;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface TelemetryTotals {
+  totalEvents: number;
+  totalCostUsd: number;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  totalAudioSeconds: number;
+  asrCostUsd: number;
+  triggerCostUsd: number;
+  glosserCostUsd: number;
+}
+
+export function depthFromDifficulty(difficulty: ConceptDifficulty): number {
+  if (difficulty === "L3") return 0.86;
+  if (difficulty === "L2") return 0.64;
+  return 0.42;
+}
+
+export function salienceScoreFromSalience(salience: ConceptSalience): number {
+  if (salience === "central") return 1.0;
+  if (salience === "supporting") return 0.65;
+  return 0.2;
+}
+
+/** Extracts lightweight domain vocabulary hints from a user's custom meta-prompt for ASR biasing. */
+export function extractVocabularyHints(metaPrompt?: MetaPromptConfig): string[] {
+  const raw = metaPrompt?.customPrompt?.trim() ?? "";
+  if (!raw) return [];
+  const hints = new Set<string>();
+  const quoted = raw.match(/[`"“「《]([^`"”」》]{2,48})[`"”」》]/g) ?? [];
+  for (const q of quoted) {
+    const clean = q.replace(/^[`"“「《]|[`"”」》]$/g, "").trim();
+    if (clean.length >= 2) hints.add(clean);
+  }
+  const tokens = raw.match(/\b[A-Z][A-Za-z0-9_-]{2,24}\b|\b[A-Z]{2,8}\b/g) ?? [];
+  for (const t of tokens) {
+    if (!/^(THE|AND|FOR|WITH|ONLY|SKIP|ALL|NOT|BUT|ARE|YOU|USE)$/.test(t)) {
+      hints.add(t);
+    }
+  }
+  return Array.from(hints).slice(0, 24);
 }
 
 export interface PipelineConfig {
@@ -276,6 +391,12 @@ export interface ScoredSpan {
   phrase: string;
   depth: number;
   conf: number;
+  /** Canonical concept key when backed by Architecture E ConceptRegistry */
+  conceptKey?: string;
+  /** Canonical concept title (e.g. "Goal-content integrity") when surface differs */
+  canonicalPhrase?: string;
+  salience?: ConceptSalience;
+  salienceScore?: number;
 }
 
 export interface TriggerResult {
@@ -319,6 +440,12 @@ export interface GlossEntry {
   phrase: string;
   /** Optional corrected canonical term when `phrase` came from an ASR homophone/typo (e.g. 危机分 → 微积分). */
   canonicalPhrase?: string;
+  /** Canonical English & Simplified Chinese names when backed by ConceptRegistry */
+  canonicalEn?: string;
+  canonicalZh?: string;
+  aliases?: string[];
+  salience?: ConceptSalience;
+  salienceScore?: number;
   context: string;
   utteranceId: string;
   domain: Domain;
@@ -393,8 +520,17 @@ export const ASR_MODELS: Record<AsrProvider, { value: string; label: string }[]>
 };
 
 export const TRIGGER_MODELS: Record<TriggerProvider, { value: string; label: string }[]> = {
+  "openai-discourse": [
+    { value: "gpt-6-luna", label: "gpt-6-luna (Discourse Concept Extractor · Recommended)" },
+    { value: "gpt-5.4-nano", label: "gpt-5.4-nano (Discourse Concept Extractor · Fast)" },
+    { value: "gpt-5.4-mini", label: "gpt-5.4-mini (Discourse Concept Extractor · Quality)" },
+  ],
+  "gemini-discourse": [
+    { value: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite (Discourse Concept Extractor)" },
+    { value: "gemini-3.6-flash", label: "gemini-3.6-flash (Discourse Concept Extractor · Quality)" },
+  ],
   "openai-decisions": [
-    { value: "gpt-6-luna", label: "gpt-6-luna (Decisions API · 0 out tok)" },
+    { value: "gpt-6-luna", label: "gpt-6-luna (Legacy Decisions API)" },
   ],
   "openai-responses": [
     { value: "gpt-5.4-nano", label: "gpt-5.4-nano (1-Pass Responses · Best)" },
@@ -437,43 +573,43 @@ export const GLOSSER_MODELS: Record<GlosserProvider, { value: string; label: str
 
 export const COMBO_PRESETS: ComboPreset[] = [
   {
-    id: "gemini-live-decisions",
-    name: "Gemini Live + Decisions",
+    id: "gemini-live-discourse",
+    name: "Gemini Live + Discourse Luna",
     tagline:
-      "gemini-transcribe-live-1 WS (continuous EN/ZH) + OpenAI /v1/decisions (gpt-6-luna) + gpt-6-luna parallel bilingual SSE",
+      "gemini-transcribe-live-1 WS (EN/ZH) + overlapping GPT-6 Luna structured concept extractor + bilingual SSE gloss",
     config: {
       asrProvider: "gemini",
       asrModel: "gemini-transcribe-live-1",
-      triggerProvider: "openai-decisions",
+      triggerProvider: "openai-discourse",
       triggerModel: "gpt-6-luna",
       glosserProvider: "openai",
       glosserModel: "gpt-6-luna",
     },
   },
   {
-    id: "openai-decisions-luna",
-    name: "Decisions + Luna (3-Stage)",
+    id: "openai-live-discourse",
+    name: "OpenAI Live + Discourse Luna",
     tagline:
-      "gpt-live-transcribe WS + OpenAI /v1/decisions (gpt-6-luna, 0 output tokens) + gpt-6-luna bilingual SSE glosser",
+      "gpt-live-transcribe WS + overlapping GPT-6 Luna structured concept extractor + bilingual SSE gloss",
     config: {
       asrProvider: "openai",
       asrModel: "gpt-live-transcribe",
-      triggerProvider: "openai-decisions",
+      triggerProvider: "openai-discourse",
       triggerModel: "gpt-6-luna",
       glosserProvider: "openai",
       glosserModel: "gpt-6-luna",
     },
   },
   {
-    id: "openai-decisions-gemini",
-    name: "Decisions + Gemini (3-Stage)",
+    id: "gemini-all-discourse",
+    name: "Gemini Live + Discourse Flash-Lite",
     tagline:
-      "gpt-live-transcribe WS + OpenAI /v1/decisions (gpt-6-luna, 0 output tokens) + Gemini 3.5 Flash-Lite bilingual SSE glosser",
+      "gemini-transcribe-live-1 WS + overlapping Gemini 3.5 Flash-Lite structured concept extractor + bilingual SSE gloss",
     config: {
-      asrProvider: "openai",
-      asrModel: "gpt-live-transcribe",
-      triggerProvider: "openai-decisions",
-      triggerModel: "gpt-6-luna",
+      asrProvider: "gemini",
+      asrModel: "gemini-transcribe-live-1",
+      triggerProvider: "gemini-discourse",
+      triggerModel: "gemini-3.5-flash-lite",
       glosserProvider: "gemini",
       glosserModel: "gemini-3.5-flash-lite",
     },
@@ -490,20 +626,6 @@ export const COMBO_PRESETS: ComboPreset[] = [
       triggerModel: "gpt-5.4-nano",
       glosserProvider: "openai",
       glosserModel: "gpt-5.4-nano",
-    },
-  },
-  {
-    id: "gemini-singlepass-realtime",
-    name: "Gemini Live (1-Pass)",
-    tagline:
-      "gemini-transcribe-live-1 WS (continuous EN/ZH) + Gemini 3.5 Flash-Lite 1-pass streaming extract & bilingual gloss",
-    config: {
-      asrProvider: "gemini",
-      asrModel: "gemini-transcribe-live-1",
-      triggerProvider: "gemini-singlepass",
-      triggerModel: "gemini-3.5-flash-lite",
-      glosserProvider: "gemini",
-      glosserModel: "gemini-3.5-flash-lite",
     },
   },
   {
