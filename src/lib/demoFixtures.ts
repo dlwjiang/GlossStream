@@ -208,3 +208,188 @@ export function buildFiveParagraphTechDemo(baseTimeMs = Date.now()): {
 
   return { utterances, glosses: glossesNewestFirst };
 }
+
+/**
+ * Splits mixed EN/ZH text into natural live-ASR-sized chunks without slicing inside Latin words.
+ */
+export function splitBilingualTextIntoChunks(text: string): string[] {
+  const atoms = text.match(/[A-Za-z0-9][A-Za-z0-9._'-]*\s*|[\u4e00-\u9fff]{1,3}|[^\sA-Za-z0-9\u4e00-\u9fff]+\s*|\s+/g) ?? [text];
+  const chunks: string[] = [];
+  let buf = "";
+  for (const atom of atoms) {
+    buf += atom;
+    if (buf.length >= 7 || /[，。；：！？.,;!?]\s*$/.test(buf)) {
+      chunks.push(buf);
+      buf = "";
+    }
+  }
+  if (buf) chunks.push(buf);
+  return chunks;
+}
+
+function splitGlossIntoChunks(text: string): string[] {
+  const atoms = text.match(/[A-Za-z0-9][A-Za-z0-9._'-]*\s*|[\u4e00-\u9fff]{1,4}|\n|[^\sA-Za-z0-9\u4e00-\u9fff\n]+\s*|\s+/g) ?? [text];
+  const chunks: string[] = [];
+  let buf = "";
+  for (const atom of atoms) {
+    buf += atom;
+    if (buf.length >= 10 || atom === "\n") {
+      chunks.push(buf);
+      buf = "";
+    }
+  }
+  if (buf) chunks.push(buf);
+  return chunks;
+}
+
+export interface DemoStreamCallbacks {
+  onUtteranceUpdate: (utt: Utterance) => void;
+  onTermCaught: (uttId: string, span: ScoredSpan, entry: GlossEntry) => void;
+  onGlossDelta: (entryId: string, text: string) => void;
+  onGlossDone: (entryId: string) => void;
+  onComplete: () => void;
+}
+
+/**
+ * Streams the 5-paragraph bilingual technical talk word-by-word with live mid-sentence term
+ * catches, Scout/Scribe choreography hooks, and progressive bilingual card token streaming.
+ */
+export class DemoTalkStreamer {
+  private timers = new Set<ReturnType<typeof setTimeout>>();
+  private running = false;
+
+  get isRunning(): boolean {
+    return this.running;
+  }
+
+  stop(): void {
+    this.running = false;
+    for (const id of this.timers) clearTimeout(id);
+    this.timers.clear();
+  }
+
+  private schedule(fn: () => void, delayMs: number): void {
+    const id = setTimeout(() => {
+      this.timers.delete(id);
+      if (!this.running) return;
+      fn();
+    }, delayMs);
+    this.timers.add(id);
+  }
+
+  start(callbacks: DemoStreamCallbacks, baseTimeMs = Date.now()): void {
+    this.stop();
+    this.running = true;
+
+    const demo = buildFiveParagraphTechDemo(baseTimeMs);
+    const glossByKey = new Map<string, GlossEntry>();
+    for (const g of demo.glosses) {
+      glossByKey.set(g.key, g);
+    }
+
+    let cursorMs = 60;
+    let latestEventMs = 0;
+
+    for (const utt of demo.utterances) {
+      const chunks = splitBilingualTextIntoChunks(utt.text);
+      const revealedSpans: ScoredSpan[] = [];
+      const triggeredKeys = new Set<string>();
+      let prefix = "";
+      let livePrefix = "";
+      let livePartial = true;
+
+      for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
+        prefix += chunks[cIdx];
+        const snapPrefix = prefix;
+        const isLastChunk = cIdx === chunks.length - 1;
+        const emitAtMs = cursorMs;
+
+        this.schedule(() => {
+          if (snapPrefix.length > livePrefix.length) {
+            livePrefix = snapPrefix;
+          }
+          livePartial = !isLastChunk;
+          callbacks.onUtteranceUpdate({
+            ...utt,
+            text: livePrefix,
+            isPartial: livePartial,
+            isScanning: true,
+            spans: [...revealedSpans],
+          });
+        }, emitAtMs);
+
+        // Catch any technical term whose end offset just streamed into the live text
+        for (const sp of utt.spans) {
+          const key = normalizePhraseKey(sp.phrase);
+          if (triggeredKeys.has(key) || snapPrefix.length < sp.end) continue;
+          triggeredKeys.add(key);
+
+          const fullGloss = glossByKey.get(key);
+          if (!fullGloss) continue;
+
+          const catchDelayMs = emitAtMs + 105;
+          const glossChunks = splitGlossIntoChunks(fullGloss.gloss);
+
+          this.schedule(() => {
+            revealedSpans.push(sp);
+            if (snapPrefix.length > livePrefix.length) {
+              livePrefix = snapPrefix;
+            }
+            callbacks.onUtteranceUpdate({
+              ...utt,
+              text: livePrefix,
+              isPartial: livePartial,
+              isScanning: true,
+              spans: [...revealedSpans],
+            });
+            callbacks.onTermCaught(utt.id, sp, {
+              ...fullGloss,
+              gloss: "",
+              status: "streaming",
+            });
+          }, catchDelayMs);
+
+          let gBuf = "";
+          let gCursorMs = catchDelayMs + 120;
+          for (const gChunk of glossChunks) {
+            gBuf += gChunk;
+            const gSnap = gBuf;
+            const gAt = gCursorMs;
+            this.schedule(() => {
+              callbacks.onGlossDelta(fullGloss.id, gSnap);
+            }, gAt);
+            gCursorMs += 48;
+          }
+
+          const gDoneAt = gCursorMs + 20;
+          latestEventMs = Math.max(latestEventMs, gDoneAt);
+          this.schedule(() => {
+            callbacks.onGlossDone(fullGloss.id);
+          }, gDoneAt);
+        }
+
+        cursorMs += 135;
+      }
+
+      // Finalize paragraph (turns off scanning band & partial caret)
+      const finalizeAtMs = cursorMs + 160;
+      latestEventMs = Math.max(latestEventMs, finalizeAtMs);
+      this.schedule(() => {
+        callbacks.onUtteranceUpdate({
+          ...utt,
+          text: utt.text,
+          isPartial: false,
+          isScanning: false,
+          spans: [...utt.spans],
+        });
+      }, finalizeAtMs);
+
+      cursorMs = finalizeAtMs + 420;
+    }
+
+    this.schedule(() => {
+      this.running = false;
+      callbacks.onComplete();
+    }, latestEventMs + 180);
+  }
+}

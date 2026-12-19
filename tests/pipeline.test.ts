@@ -59,7 +59,10 @@ import {
   computeSpatialCallouts,
   resolveColumnVerticalPositions,
 } from "../src/lib/spatialCallouts";
-import { buildFiveParagraphTechDemo } from "../src/lib/demoFixtures";
+import {
+  buildFiveParagraphTechDemo,
+  splitBilingualTextIntoChunks,
+} from "../src/lib/demoFixtures";
 import {
   buildGlosserSystemPrompt,
   buildGlossUserPrompt,
@@ -1317,6 +1320,7 @@ describe("Pricing, telemetry, simulator & mock trigger", () => {
     expect(demo.glosses.length).toBeGreaterThanOrEqual(15);
     for (const utt of demo.utterances) {
       expect(utt.spans.length).toBeGreaterThanOrEqual(3);
+      expect(splitBilingualTextIntoChunks(utt.text).join("")).toBe(utt.text);
       for (const sp of utt.spans) {
         expect(utt.text.slice(sp.start, sp.end)).toBe(sp.phrase);
       }

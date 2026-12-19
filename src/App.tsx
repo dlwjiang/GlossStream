@@ -7,7 +7,7 @@ import { ProjectorFxOverlay } from "./components/ProjectorFxOverlay";
 import { SpatialStage } from "./components/SpatialStage";
 import { TelemetryBar } from "./components/TelemetryBar";
 import { type LiveAudioSignal } from "./components/LiveWaveformBar";
-import { buildFiveParagraphTechDemo } from "./lib/demoFixtures";
+import { DemoTalkStreamer } from "./lib/demoFixtures";
 import { filterSpansForThreshold, sharedGlossTriggerEngine } from "./lib/glosstrigger";
 import {
   aggregateTelemetry,
@@ -86,6 +86,7 @@ export function App() {
   const [metaPromptOpen, setMetaPromptOpen] = useState(false);
   const [selectedTalkId, setSelectedTalkId] = useState<string>(SIMULATED_TALKS[0].id);
   const [isSimulating, setIsSimulating] = useState(false);
+  const [isDemoStreaming, setIsDemoStreaming] = useState(false);
   const [isMicActive, setIsMicActive] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
   const [bannerError, setBannerError] = useState<string | null>(null);
@@ -134,6 +135,7 @@ export function App() {
   const activeAbortRef = useRef<Set<AbortController>>(new Set());
 
   const simRef = useRef<LiveTalkSimulator | null>(null);
+  const demoStreamerRef = useRef<DemoTalkStreamer | null>(null);
   const webSpeechRef = useRef<WebSpeechStreamer | null>(null);
   const micChunkerRef = useRef<VadMicChunker | null>(null);
   const realtimeAsrRef = useRef<OpenAIRealtimeTranscriber | null>(null);
@@ -1119,6 +1121,8 @@ export function App() {
       return;
     }
 
+    demoStreamerRef.current?.stop();
+    setIsDemoStreaming(false);
     setBannerError(null);
     resetAudioSignal();
     const cfg = configRef.current;
@@ -1294,6 +1298,7 @@ export function App() {
 
   const handleClear = useCallback(() => {
     simRef.current?.stop();
+    demoStreamerRef.current?.stop();
     webSpeechRef.current?.stop();
     micChunkerRef.current?.stop();
     realtimeAsrRef.current?.stop();
@@ -1306,6 +1311,7 @@ export function App() {
     for (const tid of fxTimersRef.current) clearTimeout(tid);
     fxTimersRef.current.clear();
     setIsSimulating(false);
+    setIsDemoStreaming(false);
     setIsMicActive(false);
     setUtterances([]);
     setGlosses([]);
@@ -1327,24 +1333,72 @@ export function App() {
   }, []);
 
   const handleLoadTechDemo = useCallback(() => {
+    if (isDemoStreaming) {
+      demoStreamerRef.current?.stop();
+      setIsDemoStreaming(false);
+      setUtterances((prev) =>
+        prev.map((u) => (u.isPartial || u.isScanning ? { ...u, isPartial: false, isScanning: false } : u)),
+      );
+      return;
+    }
+
     simRef.current?.stop();
+    demoStreamerRef.current?.stop();
     for (const ac of activeAbortRef.current) ac.abort();
     activeAbortRef.current.clear();
+    for (const tid of fxTimersRef.current) clearTimeout(tid);
+    fxTimersRef.current.clear();
     setIsSimulating(false);
     setBannerError(null);
-
-    const demo = buildFiveParagraphTechDemo(Date.now());
+    setFocusedPhraseKey(null);
+    setHoveredPhraseKey(null);
+    setThrowEvents([]);
+    setNewlyCaughtKeys(new Set());
+    setFreshGlossIds(new Set());
+    setJustFinishedGlossIds(new Set());
     glossedKeysRef.current.clear();
     phraseColorIndexRef.current.clear();
     rollingScanStateRef.current.clear();
-    for (const g of demo.glosses) {
-      glossedKeysRef.current.add(g.key);
+    setUtterances([]);
+    setGlosses([]);
+
+    if (!demoStreamerRef.current) {
+      demoStreamerRef.current = new DemoTalkStreamer();
     }
-    setFocusedPhraseKey(null);
-    setHoveredPhraseKey(null);
-    setUtterances(demo.utterances);
-    setGlosses(demo.glosses);
-  }, []);
+    setIsDemoStreaming(true);
+
+    demoStreamerRef.current.start({
+      onUtteranceUpdate: (utt) => {
+        setUtterances((prev) => {
+          const idx = prev.findIndex((u) => u.id === utt.id);
+          if (idx < 0) return [...prev, utt];
+          const next = [...prev];
+          next[idx] = utt;
+          return next;
+        });
+      },
+      onTermCaught: (uttId, span, entry) => {
+        glossedKeysRef.current.add(entry.key);
+        setGlosses((prev) => [entry, ...prev.filter((g) => g.id !== entry.id)]);
+        emitConceptCatchFx(uttId, span.phrase, entry.key);
+        markGlossFreshFx(entry.id, 1700);
+      },
+      onGlossDelta: (entryId, text) => {
+        setGlosses((prev) =>
+          prev.map((g) => (g.id === entryId ? { ...g, gloss: text, status: "streaming" } : g)),
+        );
+      },
+      onGlossDone: (entryId) => {
+        setGlosses((prev) =>
+          prev.map((g) => (g.id === entryId ? { ...g, status: "done" } : g)),
+        );
+        markGlossFinishedFx(entryId);
+      },
+      onComplete: () => {
+        setIsDemoStreaming(false);
+      },
+    });
+  }, [emitConceptCatchFx, isDemoStreaming, markGlossFinishedFx, markGlossFreshFx]);
 
   const handleRestoreKnown = useCallback((termKey: string) => {
     setKnownTerms((prev) => prev.filter((k) => k !== termKey));
@@ -1353,6 +1407,7 @@ export function App() {
   useEffect(() => {
     return () => {
       simRef.current?.stop();
+      demoStreamerRef.current?.stop();
       webSpeechRef.current?.stop();
       micChunkerRef.current?.stop();
       realtimeAsrRef.current?.stop();
@@ -1552,6 +1607,7 @@ export function App() {
           metaPrompt={metaPrompt}
           displayLang={lang}
           isMicActive={isMicActive}
+          isDemoStreaming={isDemoStreaming}
           audioSignalRef={audioSignalRef}
           onDisplayLangChange={setLang}
           onShowAllTerms={() => handleThresholdChange(0.34)}
