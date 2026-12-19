@@ -24,7 +24,11 @@ import {
   parseOpenAIDecisionsResponse,
   proposeDecisionCandidates,
 } from "../src/lib/providers/openaiDecisions";
-import { normalizeAudioLevel } from "../src/components/LiveWaveformBar";
+import {
+  computeLiveBarTarget,
+  normalizeAudioLevel,
+  sampleRingInterpolated,
+} from "../src/components/LiveWaveformBar";
 import { tokenizeForWave } from "../src/components/TranscriptPane";
 import { downsampleToRate } from "../src/lib/providers/audioCapture";
 import {
@@ -439,6 +443,33 @@ describe("OpenAI & Gemini SSE parsers", () => {
     expect(medium).toBeGreaterThan(soft);
     expect(loud).toBeGreaterThan(medium);
     expect(normalizeAudioLevel(2.5)).toBeLessThanOrEqual(1);
+
+    // Sub-frame staggered ring-buffer interpolation & live vertical wave targets
+    const ring = new Float32Array([0.1, 0.3, 0.7, 0.9]);
+    expect(sampleRingInterpolated(ring, 3, 0)).toBeCloseTo(0.9, 5);
+    expect(sampleRingInterpolated(ring, 3, 0.5)).toBeCloseTo(0.8, 5);
+    expect(sampleRingInterpolated(ring, 3, 1.5)).toBeCloseTo(0.5, 5);
+    const liveHead = computeLiveBarTarget({
+      delayedAmp: 0.2,
+      liveAmp: 0.8,
+      bandEnergy: 0.9,
+      distFromHead: 0,
+      visibleBars: 48,
+      phaseRad: 1.2,
+      isVoiced: true,
+    });
+    const idleBar = computeLiveBarTarget({
+      delayedAmp: 0,
+      liveAmp: 0,
+      bandEnergy: 0,
+      distFromHead: 20,
+      visibleBars: 48,
+      phaseRad: 1.2,
+      isVoiced: false,
+    });
+    expect(liveHead).toBeGreaterThan(0.7);
+    expect(idleBar).toBeGreaterThan(0.03);
+    expect(idleBar).toBeLessThan(0.12);
   });
 });
 

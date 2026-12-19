@@ -18,16 +18,76 @@ export function normalizeAudioLevel(rms: number, noiseFloor = 0.003): number {
   return Math.max(0, Math.min(1, compressed));
 }
 
+/**
+ * Samples a circular ring buffer at a fractional delay (in steps behind `headIdx`)
+ * using linear interpolation so staggered timeline motion glides cleanly at 60/120fps.
+ */
+export function sampleRingInterpolated(
+  ring: Float32Array,
+  headIdx: number,
+  delaySteps: number,
+): number {
+  const len = ring.length;
+  if (len === 0) return 0;
+  const clampedDelay = Math.max(0, Math.min(len - 2, delaySteps));
+  const i0 = Math.floor(clampedDelay);
+  const frac = clampedDelay - i0;
+  const idx0 = (((headIdx - i0) % len) + len) % len;
+  const idx1 = (((headIdx - i0 - 1) % len) + len) % len;
+  return ring[idx0] * (1 - frac) + ring[idx1] * frac;
+}
+
+/**
+ * Computes the live vertical target height [0, 1] for a bar at `distFromHead`
+ * by combining:
+ *  1) A staggered-delay timeline envelope (your speech propagating right-to-left)
+ *  2) Real-time multi-band vocal FFT / harmonic wave motion so bars actively animate up & down
+ *  3) Subtle organic breathing motion while listening so the meter always feels alive
+ */
+export function computeLiveBarTarget(params: {
+  delayedAmp: number;
+  liveAmp: number;
+  bandEnergy: number;
+  distFromHead: number;
+  visibleBars: number;
+  phaseRad: number;
+  isVoiced: boolean;
+}): number {
+  const { delayedAmp, liveAmp, bandEnergy, distFromHead, visibleBars, phaseRad, isVoiced } = params;
+  const normPos = visibleBars > 1 ? distFromHead / (visibleBars - 1) : 0;
+
+  // Traveling harmonic ripple gives bars organic up-and-down movement instead of frozen steps
+  const waveA = Math.sin(phaseRad * 1.35 - distFromHead * 0.42);
+  const waveB = Math.cos(phaseRad * 0.72 + distFromHead * 0.23);
+  const harmonic = 0.5 + 0.5 * (0.65 * waveA + 0.35 * waveB); // [0, 1]
+
+  // Leading bars respond immediately to live voice + FFT bands; trailing bars carry staggered timeline
+  const headWeight = Math.exp(-distFromHead / 8.5);
+  const staggeredCore = delayedAmp * (0.78 + 0.32 * harmonic);
+  const liveBurst = liveAmp * (0.55 + 0.65 * bandEnergy) * headWeight;
+  // Subtle real-time spectral dance across the whole bar when speaking
+  const globalLivePulse = liveAmp * bandEnergy * 0.22 * (1 - normPos * 0.55);
+
+  let target = Math.max(staggeredCore, liveBurst) + globalLivePulse;
+
+  // Soft idle breathing ripple when mic is listening quietly
+  const idleBreath = (0.045 + 0.045 * harmonic) * (isVoiced ? 0.4 : 1);
+  target = Math.max(target, idleBreath);
+
+  return Math.max(0, Math.min(1, target));
+}
+
 interface LiveWaveformBarProps {
   isActive: boolean;
   signalRef: MutableRefObject<LiveAudioSignal>;
 }
 
-const MAX_BARS = 140;
+const RING_SIZE = 320; // ~5.3s at 60Hz timeline clock
+const CLOCK_STEP_MS = 1000 / 60;
+const STAGGER_STEPS_PER_BAR = 1.85; // ~31ms staggered delay per bar -> fluid wave across width
 const BAR_WIDTH = 4;
-const BAR_GAP = 3;
+const BAR_GAP = 4;
 const BAR_STEP = BAR_WIDTH + BAR_GAP;
-const SAMPLE_INTERVAL_MS = 38; // ~26 bars/sec -> ~3–5s scrolling speech window
 
 export function LiveWaveformBar({ isActive, signalRef }: LiveWaveformBarProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -47,12 +107,20 @@ export function LiveWaveformBar({ isActive, signalRef }: LiveWaveformBarProps) {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    // Circular/scrolling history of normalized bar amplitudes & voiced flags
-    const historyAmp: number[] = new Array(MAX_BARS).fill(0);
-    const historyVoiced: boolean[] = new Array(MAX_BARS).fill(false);
+    // 60Hz circular timeline buffers for sub-frame staggered delay interpolation
+    const ampRing = new Float32Array(RING_SIZE);
+    const voicedRing = new Float32Array(RING_SIZE);
+    let headIdx = 0;
+
+    // Per-bar smoothed visual heights for snappy spring-damped vertical animation
+    let barHeights = new Float32Array(128);
     let timeData: Uint8Array<ArrayBuffer> | null = null;
+    let freqData: Uint8Array<ArrayBuffer> | null = null;
+
     let smoothedLevel = 0;
-    let lastPushTs = performance.now();
+    let lastFrameTs = performance.now();
+    let clockAccumMs = 0;
+    let phaseRad = 0;
     let lastSpeakingState = false;
     let speakingHoldUntil = 0;
     let rafId = 0;
@@ -75,31 +143,44 @@ export function LiveWaveformBar({ isActive, signalRef }: LiveWaveformBarProps) {
     ro.observe(container);
 
     const drawFrame = (now: number) => {
+      const dtMs = Math.min(50, Math.max(1, now - lastFrameTs));
+      lastFrameTs = now;
+      phaseRad += dtMs * 0.0052; // ~0.83 Hz smooth wave phase
+
       const sig = signalRef.current;
       let rawRms = sig.rms;
+      let hasFreq = false;
 
-      // Prefer 60fps direct Web Audio time-domain sampling when AnalyserNode is attached
+      // Read 60/120fps direct Web Audio time-domain & vocal frequency spectrum when available
       if (sig.analyser) {
-        const len = sig.analyser.fftSize;
-        if (!timeData || timeData.length !== len) {
-          timeData = new Uint8Array(new ArrayBuffer(len));
+        const timeLen = sig.analyser.fftSize;
+        if (!timeData || timeData.length !== timeLen) {
+          timeData = new Uint8Array(new ArrayBuffer(timeLen));
         }
         sig.analyser.getByteTimeDomainData(timeData);
         let sq = 0;
-        for (let i = 0; i < len; i++) {
+        for (let i = 0; i < timeLen; i++) {
           const v = (timeData[i] - 128) / 128;
           sq += v * v;
         }
-        const analyserRms = Math.sqrt(sq / Math.max(1, len));
+        const analyserRms = Math.sqrt(sq / Math.max(1, timeLen));
         rawRms = Math.max(analyserRms, sig.rms * 0.65);
+
+        const freqLen = sig.analyser.frequencyBinCount;
+        if (!freqData || freqData.length !== freqLen) {
+          freqData = new Uint8Array(new ArrayBuffer(freqLen));
+        }
+        sig.analyser.getByteFrequencyData(freqData);
+        hasFreq = freqLen > 8;
       }
 
       const targetLevel = normalizeAudioLevel(rawRms);
-      // Fast attack, smooth release for organic vocal contour
-      const alpha = targetLevel > smoothedLevel ? 0.45 : 0.22;
-      smoothedLevel = smoothedLevel + (targetLevel - smoothedLevel) * alpha;
+      // Frame-rate-independent attack/release envelope
+      const rateScale = dtMs / CLOCK_STEP_MS;
+      const envAlpha = 1 - Math.pow(1 - (targetLevel > smoothedLevel ? 0.48 : 0.2), rateScale);
+      smoothedLevel = smoothedLevel + (targetLevel - smoothedLevel) * envAlpha;
 
-      const currentlyVoiced = sig.isSpeaking || targetLevel >= 0.14;
+      const currentlyVoiced = sig.isSpeaking || targetLevel >= 0.13;
       if (currentlyVoiced) {
         speakingHoldUntil = now + 280;
       }
@@ -109,56 +190,101 @@ export function LiveWaveformBar({ isActive, signalRef }: LiveWaveformBarProps) {
         setSpeakingLabel(isVoiced);
       }
 
-      // Advance scrolling history on a steady timebase (guard against background-tab time jumps)
-      if (now - lastPushTs > SAMPLE_INTERVAL_MS * 10) {
-        lastPushTs = now - SAMPLE_INTERVAL_MS;
+      // Advance fixed 60Hz timeline clock; keep fractional remainder for silky sub-frame stagger
+      clockAccumMs += dtMs;
+      if (clockAccumMs > CLOCK_STEP_MS * 10) {
+        clockAccumMs = CLOCK_STEP_MS;
       }
-      while (now - lastPushTs >= SAMPLE_INTERVAL_MS) {
-        lastPushTs += SAMPLE_INTERVAL_MS;
-        historyAmp.shift();
-        historyAmp.push(smoothedLevel);
-        historyVoiced.shift();
-        historyVoiced.push(isVoiced);
+      while (clockAccumMs >= CLOCK_STEP_MS) {
+        clockAccumMs -= CLOCK_STEP_MS;
+        headIdx = (headIdx + 1) % RING_SIZE;
+        ampRing[headIdx] = smoothedLevel;
+        voicedRing[headIdx] = isVoiced ? 1 : 0;
       }
+      const subFrac = clockAccumMs / CLOCK_STEP_MS;
 
-      // Render crisp centered mirrored pill bars
+      // Render crisp centered mirrored live pill bars
       ctx.clearRect(0, 0, cssWidth, cssHeight);
       const midY = cssHeight / 2;
-      const maxBarH = Math.max(16, cssHeight - 8);
+      const maxBarH = Math.max(20, cssHeight - 8);
 
       // Subtle hairline center guide
-      ctx.fillStyle = "rgba(161, 161, 170, 0.22)";
+      ctx.fillStyle = "rgba(161, 161, 170, 0.2)";
       ctx.fillRect(0, Math.round(midY) - 0.5, cssWidth, 1);
 
-      const visibleBars = Math.min(MAX_BARS, Math.floor((cssWidth - 4) / BAR_STEP));
-      const startIdx = MAX_BARS - visibleBars;
+      const visibleBars = Math.max(12, Math.min(128, Math.floor((cssWidth - 4) / BAR_STEP)));
+      if (barHeights.length < visibleBars) {
+        barHeights = new Float32Array(visibleBars);
+      }
       const rightEdgeX = cssWidth - 2;
 
-      for (let i = 0; i < visibleBars; i++) {
-        const histIdx = startIdx + i;
-        // Blend live smoothedLevel into the very latest bar so motion stays 60fps smooth
-        const amp = histIdx === MAX_BARS - 1 ? smoothedLevel : historyAmp[histIdx];
-        const voiced = histIdx === MAX_BARS - 1 ? isVoiced : historyVoiced[histIdx];
+      // Frame-rate-independent per-bar vertical responsiveness (snappy attack, smooth decay)
+      const attackAlpha = 1 - Math.pow(1 - 0.42, rateScale);
+      const decayAlpha = 1 - Math.pow(1 - 0.19, rateScale);
 
-        const barH = Math.max(4, Math.round(4 + amp * (maxBarH - 4)));
+      for (let i = 0; i < visibleBars; i++) {
+        const distFromHead = visibleBars - 1 - i;
+        const delaySteps = distFromHead * STAGGER_STEPS_PER_BAR + subFrac;
+
+        const delayedAmp =
+          distFromHead === 0
+            ? smoothedLevel
+            : sampleRingInterpolated(ampRing, headIdx, delaySteps);
+        const delayedVoiced =
+          distFromHead === 0
+            ? isVoiced
+              ? 1
+              : 0
+            : sampleRingInterpolated(voicedRing, headIdx, delaySteps);
+
+        // Map bar index into folded vocal frequency range (~80Hz–4kHz, bins 1..40)
+        let bandEnergy = 0.5 + 0.5 * Math.sin(phaseRad * 1.7 + i * 0.55);
+        if (hasFreq && freqData) {
+          const maxVocalBin = Math.min(freqData.length - 1, 42);
+          const folded = Math.abs(((i * 3) % (maxVocalBin * 2)) - maxVocalBin);
+          const bin = Math.max(1, Math.min(maxVocalBin, folded));
+          const rawBin = (freqData[bin] + freqData[Math.max(1, bin - 1)] * 0.5) / (255 * 1.5);
+          bandEnergy = Math.min(1, Math.pow(rawBin, 0.78) * 1.35);
+        }
+
+        const barTarget = computeLiveBarTarget({
+          delayedAmp,
+          liveAmp: smoothedLevel,
+          bandEnergy,
+          distFromHead,
+          visibleBars,
+          phaseRad,
+          isVoiced,
+        });
+
+        const prevH = barHeights[i];
+        const nextH =
+          prevH + (barTarget - prevH) * (barTarget > prevH ? attackAlpha : decayAlpha);
+        barHeights[i] = nextH;
+
+        const barH = Math.max(4, Math.round(4 + nextH * (maxBarH - 4)));
         const x = rightEdgeX - (visibleBars - i) * BAR_STEP;
         const y = midY - barH / 2;
         const r = Math.min(BAR_WIDTH / 2, barH / 2);
 
-        // Fade oldest left edge gently into the paper background
-        const edgeFade = i < 10 ? 0.2 + (i / 10) * 0.8 : 1;
-        const distFromHead = visibleBars - 1 - i;
+        // Gentle left-edge fade so the staggered timeline dissolves cleanly into the paper
+        const edgeFade = i < 8 ? 0.22 + (i / 8) * 0.78 : 1;
+        const headGlow = Math.exp(-distFromHead / 7.5);
+        const energy = Math.max(delayedAmp, nextH * 0.7);
 
-        if (!voiced && amp < 0.08) {
-          ctx.fillStyle = `rgba(161, 161, 170, ${(0.42 * edgeFade).toFixed(3)})`;
-        } else if (distFromHead < 8 && isVoiced) {
-          // Live active leading edge in crisp rose-crimson
-          const headMix = 1 - distFromHead / 8;
-          const alphaVal = (0.72 + headMix * 0.28) * edgeFade;
-          ctx.fillStyle = `rgba(225, 29, 72, ${alphaVal.toFixed(3)})`;
+        if (delayedVoiced < 0.15 && energy < 0.11 && (!isVoiced || headGlow < 0.25)) {
+          ctx.fillStyle = `rgba(161, 161, 170, ${((0.36 + nextH * 0.45) * edgeFade).toFixed(3)})`;
+        } else if (headGlow > 0.22 && (isVoiced || delayedVoiced > 0.35)) {
+          // Live leading wave in crisp rose-crimson blending smoothly into editorial ink
+          const redMix = Math.min(1, headGlow * 1.15);
+          const rCh = Math.round(39 + (225 - 39) * redMix);
+          const gCh = Math.round(39 + (29 - 39) * redMix);
+          const bCh = Math.round(42 + (72 - 42) * redMix);
+          const alphaVal = (0.64 + nextH * 0.34) * edgeFade;
+          ctx.fillStyle = `rgba(${rCh}, ${gCh}, ${bCh}, ${alphaVal.toFixed(3)})`;
         } else {
-          // Recent spoken history in clean editorial ink
-          const alphaVal = (0.55 + amp * 0.4) * edgeFade;
+          // Staggered spoken wave in clean editorial charcoal ink
+          const alphaVal = (0.48 + nextH * 0.44) * edgeFade;
           ctx.fillStyle = `rgba(39, 39, 42, ${alphaVal.toFixed(3)})`;
         }
 
