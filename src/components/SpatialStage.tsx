@@ -230,20 +230,14 @@ function renderHighlightedText(
         title={`#${seqNum} ${sp.phrase} — click to focus annotation`}
         style={
           {
-            "--hl-bg": isActive ? color.bgFocus : color.bg,
-            borderBottom: `1.5px solid ${isActive ? color.ring : color.border}`,
-            boxShadow: isActive ? `0 0 0 1.5px ${color.ring}` : undefined,
+            "--hl-line": isActive ? color.dot : color.border,
+            "--hl-hover": color.bgHover,
+            backgroundColor: isActive ? color.bgFocus : undefined,
           } as CSSProperties
         }
-        className="highlight-ink-sweep mx-[1px] inline items-baseline rounded-[4px] px-1.5 py-0 text-left font-medium text-zinc-950 transition-[box-shadow,border-color,filter] duration-200 hover:brightness-95"
+        className="highlight-underline-sweep mx-[1px] inline cursor-pointer rounded-[3px] px-[3px] pb-[1px] text-left font-semibold text-zinc-950 transition-colors duration-150"
       >
-        <sup
-          className="mr-1 font-mono-tabular text-[10px] font-semibold leading-none select-none opacity-90"
-          style={{ color: color.dot }}
-        >
-          {seqNum}
-        </sup>
-        <span>{text.slice(sp.start, sp.end)}</span>
+        {text.slice(sp.start, sp.end)}
       </button>,
     );
     cursor = sp.end;
@@ -918,36 +912,22 @@ export function SpatialStage({
                   pathLength={1}
                   d={fc.placement.connector.pathD}
                   fill="none"
-                  stroke="#f7f6f2"
-                  strokeWidth={3.5}
-                  strokeLinecap="round"
-                  opacity={0.78}
-                  className="connector-retract"
-                />
-                <path
-                  pathLength={1}
-                  d={fc.placement.connector.pathD}
-                  fill="none"
                   stroke={color.border}
-                  strokeWidth={1.5}
+                  strokeWidth={1.05}
                   strokeLinecap="round"
                   className="connector-retract"
                 />
                 <circle
                   cx={fc.placement.connector.startX}
                   cy={fc.placement.connector.startY}
-                  r={2.6}
+                  r={2.1}
                   fill={color.border}
-                  stroke="#ffffff"
-                  strokeWidth={1.2}
                 />
                 <circle
                   cx={fc.placement.connector.endX}
                   cy={fc.placement.connector.endY}
-                  r={2.6}
+                  r={2.1}
                   fill={color.border}
-                  stroke="#ffffff"
-                  strokeWidth={1.2}
                 />
               </g>
             );
@@ -958,7 +938,7 @@ export function SpatialStage({
             const colorIdx = phraseColorMap.get(p.key) ?? 0;
             const color = getGlossColor(colorIdx);
             const isActive = activePhraseKey === p.key;
-            const lineOpacity = isActive ? 1 : hasAnyActive ? 0.18 : 0.58;
+            const lineOpacity = isActive ? 0.92 : hasAnyActive ? 0.12 : 0.42;
             const strokeColor = isActive ? color.dot : color.border;
 
             return (
@@ -966,45 +946,30 @@ export function SpatialStage({
                 key={`conn_${p.id}`}
                 style={{
                   opacity: lineOpacity,
-                  transition: "opacity 220ms ease",
+                  transition: "opacity 200ms ease",
                 }}
               >
-                {/* Soft paper halo under the stroke for crisp readability */}
-                <path
-                  pathLength={1}
-                  d={p.connector.pathD}
-                  fill="none"
-                  stroke="#f7f6f2"
-                  strokeWidth={isActive ? 5 : 3.5}
-                  strokeLinecap="round"
-                  opacity={0.78}
-                  className="tether-draw-stroke"
-                />
                 <path
                   pathLength={1}
                   d={p.connector.pathD}
                   fill="none"
                   stroke={strokeColor}
-                  strokeWidth={isActive ? 2.25 : 1.5}
+                  strokeWidth={isActive ? 1.85 : 1.05}
                   strokeLinecap="round"
                   className="tether-draw-stroke"
                 />
                 <circle
                   cx={p.connector.startX}
                   cy={p.connector.startY}
-                  r={isActive ? 3.5 : 2.6}
+                  r={isActive ? 3.1 : 2.1}
                   fill={strokeColor}
-                  stroke="#ffffff"
-                  strokeWidth={1.2}
                   className="tether-dot-origin"
                 />
                 <circle
                   cx={p.connector.endX}
                   cy={p.connector.endY}
-                  r={isActive ? 3.5 : 2.6}
+                  r={isActive ? 3.1 : 2.1}
                   fill={strokeColor}
-                  stroke="#ffffff"
-                  strokeWidth={1.2}
                   className="tether-dot-tip"
                 />
               </g>

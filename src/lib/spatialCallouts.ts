@@ -112,12 +112,12 @@ export function resolveColumnVerticalPositions(
 }
 
 /**
- * Builds a crisp cubic Bezier leader line from a highlighted phrase in the centered text
- * to the inner edge of its surrounding annotation card.
+ * Builds a Tufte-style whisper-thin horizontal-tangent S-curve directly from the highlighted
+ * word's underline edge to the inner edge of its surrounding annotation card.
  *
- * - Phrases near the outer edge of the center text exit horizontally straight into the gutter.
- * - Mid-line phrases exit vertically from their top or bottom edge into the line-spacing gap
- *   before sweeping out to the card, avoiding slashing through adjacent letters.
+ * Starting flush at the word's baseline/underline (`anchorRect.bottom - 1`) lets the hairline
+ * extend seamlessly out of the Style-09 underline and glide cleanly along baseline whitespace
+ * behind adjacent glyphs before curving into the margin card.
  */
 export function buildConnectorPath(params: {
   anchorRect: RectBox;
@@ -125,87 +125,22 @@ export function buildConnectorPath(params: {
   centerRect: RectBox;
   side: "left" | "right";
 }): CalloutConnector {
-  const { anchorRect, cardRect, centerRect, side } = params;
-  const anchorCx = (anchorRect.left + anchorRect.right) / 2;
-  const anchorCy = (anchorRect.top + anchorRect.bottom) / 2;
+  const { anchorRect, cardRect, side } = params;
+
+  const startX = side === "left" ? anchorRect.left : anchorRect.right;
+  const startY = anchorRect.bottom - 1;
 
   const endX = side === "left" ? cardRect.right : cardRect.left;
-  const portPad = Math.min(24, Math.max(12, (cardRect.bottom - cardRect.top) * 0.24));
-  const endY = clamp(anchorCy, cardRect.top + portPad, cardRect.bottom - portPad);
+  const portPad = Math.min(24, Math.max(14, (cardRect.bottom - cardRect.top) * 0.24));
+  const endY = clamp(startY, cardRect.top + portPad, cardRect.bottom - portPad);
+  const midX = (startX + endX) / 2;
 
-  if (side === "left") {
-    const edgeDist = anchorRect.left - centerRect.left;
-    if (edgeDist <= 54) {
-      const startX = anchorRect.left - 2;
-      const startY = anchorCy;
-      const dx = Math.max(24, startX - endX);
-      const cp1x = startX - dx * 0.44;
-      const cp1y = startY;
-      const cp2x = endX + dx * 0.44;
-      const cp2y = endY;
-      return {
-        startX,
-        startY,
-        endX,
-        endY,
-        pathD: `M ${startX.toFixed(1)} ${startY.toFixed(1)} C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${endX.toFixed(1)} ${endY.toFixed(1)}`,
-      };
-    }
-
-    const goUp = endY <= anchorCy;
-    const dir = goUp ? -1 : 1;
-    const startX = anchorCx;
-    const startY = goUp ? anchorRect.top - 1 : anchorRect.bottom + 1;
-    const verticalLift = clamp(Math.abs(endY - startY) * 0.46, 18, 40);
-    const horizontalReach = clamp((startX - endX) * 0.34, 28, 86);
-    const cp1x = startX;
-    const cp1y = startY + dir * verticalLift;
-    const cp2x = endX + horizontalReach;
-    const cp2y = endY;
-    return {
-      startX,
-      startY,
-      endX,
-      endY,
-      pathD: `M ${startX.toFixed(1)} ${startY.toFixed(1)} C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${endX.toFixed(1)} ${endY.toFixed(1)}`,
-    };
-  }
-
-  // Right side mirror
-  const edgeDist = centerRect.right - anchorRect.right;
-  if (edgeDist <= 54) {
-    const startX = anchorRect.right + 2;
-    const startY = anchorCy;
-    const dx = Math.max(24, endX - startX);
-    const cp1x = startX + dx * 0.44;
-    const cp1y = startY;
-    const cp2x = endX - dx * 0.44;
-    const cp2y = endY;
-    return {
-      startX,
-      startY,
-      endX,
-      endY,
-      pathD: `M ${startX.toFixed(1)} ${startY.toFixed(1)} C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${endX.toFixed(1)} ${endY.toFixed(1)}`,
-    };
-  }
-
-  const goUp = endY <= anchorCy;
-  const dir = goUp ? -1 : 1;
-  const startX = anchorCx;
-  const startY = goUp ? anchorRect.top - 1 : anchorRect.bottom + 1;
-  const verticalLift = clamp(Math.abs(endY - startY) * 0.46, 18, 40);
-  const horizontalReach = clamp((endX - startX) * 0.34, 28, 86);
-  const cp1x = startX;
-  const cp1y = startY + dir * verticalLift;
-  const cp2x = endX - horizontalReach;
-  const cp2y = endY;
   return {
     startX,
     startY,
     endX,
     endY,
-    pathD: `M ${startX.toFixed(1)} ${startY.toFixed(1)} C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${endX.toFixed(1)} ${endY.toFixed(1)}`,
+    pathD: `M ${startX.toFixed(1)} ${startY.toFixed(1)} C ${midX.toFixed(1)} ${startY.toFixed(1)}, ${midX.toFixed(1)} ${endY.toFixed(1)}, ${endX.toFixed(1)} ${endY.toFixed(1)}`,
   };
 }
 

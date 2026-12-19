@@ -1283,15 +1283,26 @@ describe("Pricing, telemetry, simulator & mock trigger", () => {
       expect(p.connector?.pathD).toMatch(/^M .+ C .+$/);
     }
 
-    // Mid-line word exits vertically from top/bottom edge rather than cutting horizontally across text
-    const midConn = buildConnectorPath({
+    // Tufte-style S-curve anchors directly to the word's facing underline edge (left/right, bottom - 1)
+    const rightConn = buildConnectorPath({
       anchorRect: { left: 660, top: 340, right: 760, bottom: 368 },
       cardRect: { left: 1024, top: 200, right: 1320, bottom: 316 },
       centerRect,
       side: "right",
     });
-    expect(midConn.startX).toBe(710);
-    expect(midConn.startY).toBe(339);
+    expect(rightConn.startX).toBe(760);
+    expect(rightConn.startY).toBe(367);
+    expect(rightConn.endX).toBe(1024);
+
+    const leftConn = buildConnectorPath({
+      anchorRect: { left: 520, top: 340, right: 620, bottom: 368 },
+      cardRect: { left: 120, top: 200, right: 400, bottom: 316 },
+      centerRect,
+      side: "left",
+    });
+    expect(leftConn.startX).toBe(520);
+    expect(leftConn.startY).toBe(367);
+    expect(leftConn.endX).toBe(400);
 
     // 1D column relaxation guarantees bounds and spacing even under tight vertical packing
     const ys = resolveColumnVerticalPositions(
