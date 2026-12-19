@@ -34,20 +34,56 @@
 @keyframes glossArrive {
   0% {
     opacity: 0;
-    transform: translateY(-6px) scale(0.97);
-  }
-  65% {
-    opacity: 1;
-    transform: translateY(1px) scale(1.008);
+    transform: translateY(-5px);
   }
   100% {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
   }
 }
 
 .gloss-arrive {
   animation: glossArrive 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Fluid left-to-right word wave for live incoming transcript tokens */
+@keyframes wordWaveIn {
+  0% {
+    opacity: 0;
+    transform: translateY(5px);
+    filter: blur(1.4px);
+  }
+  58% {
+    opacity: 1;
+    filter: blur(0);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+.word-wave-in {
+  display: inline-block;
+  animation: wordWaveIn 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+/* Soft mineral-ink wash bloom when Stage 2 attaches a concept highlight */
+@keyframes highlightBloom {
+  0% {
+    opacity: 0.55;
+    transform: translateY(1px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.highlight-bloom {
+  animation: highlightBloom 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 /* Overhead-projector translucent highlighter wash & animated scribble strokes */
@@ -329,6 +365,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .gloss-arrive,
+  .word-wave-in,
+  .highlight-bloom,
   .projector-highlight-band,
   .projector-scanner-glide,
   .projector-catch-halo,

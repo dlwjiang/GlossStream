@@ -280,7 +280,7 @@ export class OpenAIRealtimeTranscriber {
                 transcription: {
                   model: options.model || "gpt-live-transcribe",
                   prompt:
-                    "Live bilingual English and Mandarin Chinese presentation. Transcribe verbatim in whichever language is spoken with natural punctuation and capitalization. Do not translate. 中英文双语演讲实时转录。",
+                    "Strictly English and Simplified Mandarin Chinese ONLY. Never output Japanese (hiragana/katakana), Korean, or other scripts. The speaker freely code-switches between English and Mandarin within the same sentence (e.g., 怎么说呢, 就是, 比如说, 然后, 那个, 子弹, 概念). Transcribe verbatim without translating, using natural sentence punctuation and capitalization. 仅限英文与简体中文双语混合转录，严禁输出日文假名或韩文。",
                 },
                 turn_detection: null,
               },

@@ -138,7 +138,7 @@ export async function transcribeOpenAI(params: {
   form.append("model", restModel);
   form.append(
     "prompt",
-    "简体中文与英文混合的技术与学术演讲，包含数学、统计、AI、金融与科学术语，例如：标准差、微积分、回归分析、KV cache、quantization、yield curve、EBITDA、CRISPR。",
+    "Strictly English and Simplified Mandarin Chinese ONLY (never output Japanese hiragana/katakana or Korean). 简体中文与英文混合的技术与学术演讲，包含数学、统计、AI、金融与科学术语，例如：怎么说呢、标准差、微积分、回归分析、KV cache、quantization、yield curve、EBITDA、CRISPR。",
   );
 
   const res = await fetch(`${base}/audio/transcriptions`, {

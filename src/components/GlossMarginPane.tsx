@@ -85,23 +85,23 @@ export function GlossMarginPane({
   const isStage = layoutMode === "stage";
 
   return (
-    <aside className="flex h-full min-h-0 flex-col bg-[#f2f0ea]">
-      {/* Projector Board Header with instant Both / EN / 中文 toggle */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#dedad0] bg-[#faf9f6] px-5 py-2.5">
+    <aside className="flex h-full min-h-0 flex-col bg-[#f5f4f0]">
+      {/* Board Header with instant Both / EN / 中文 toggle */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#e6e3db] bg-[#faf9f6] px-5 py-2">
         <div className="flex items-center gap-2.5">
-          <span className="text-xs font-bold uppercase tracking-wider text-zinc-700">
+          <span className="text-[11px] font-semibold uppercase tracking-[0.09em] text-zinc-500">
             Live Glosses
           </span>
           <span
-            className={`hidden rounded-full border px-2.5 py-0.5 text-[11px] font-medium sm:inline ${
+            className={`hidden rounded-full border px-2 py-0.5 text-[11px] font-medium sm:inline ${
               isCustomEmpty
-                ? "border-amber-200 bg-amber-50/80 text-amber-800"
-                : "border-[#ddd9ce] bg-white text-zinc-700"
+                ? "border-amber-200/90 bg-amber-50/80 text-amber-800"
+                : "border-[#e4e1d8] bg-white text-zinc-600"
             }`}
           >
             {modeBadgeLabel}
           </span>
-          <span className="font-mono-tabular text-xs text-zinc-500">
+          <span className="font-mono-tabular text-[11px] text-zinc-400">
             {visibleGlosses.length} shown
           </span>
           {hiddenByDepthCount > 0 &&
@@ -110,31 +110,31 @@ export function GlossMarginPane({
                 type="button"
                 onClick={onShowAllTerms}
                 title={`Currently filtering with "${activeFilterPreset.label}" — click to show all caught terms`}
-                className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 font-mono-tabular text-[11px] font-semibold text-amber-900 transition hover:bg-amber-100"
+                className="rounded-full border border-amber-300/90 bg-amber-50 px-2.5 py-0.5 font-mono-tabular text-[11px] font-medium text-amber-900 transition hover:bg-amber-100"
               >
                 {hiddenByDepthCount} filtered · Show all
               </button>
             ) : (
-              <span className="font-mono-tabular text-xs text-zinc-500">
+              <span className="font-mono-tabular text-[11px] text-zinc-400">
                 · {hiddenByDepthCount} filtered
               </span>
             ))}
         </div>
 
-        <div className="flex items-center gap-2.5">
-          {/* Instant Both / EN / 中文 Audience Display Switcher */}
+        <div className="flex items-center gap-2">
+          {/* Instant Both / EN / 中文 Display Switcher */}
           <div
             role="group"
             aria-label="Gloss display language"
             title="Switch displayed card language instantly across all existing and incoming cards"
-            className="inline-flex items-center rounded-lg border border-[#d6d2c7] bg-[#f2f0ea] p-0.5 text-xs"
+            className="inline-flex items-center rounded-lg border border-[#e0ddd4] bg-[#f1efe9] p-0.5 text-[11px]"
           >
             {DISPLAY_LANG_OPTIONS.map((opt) => (
               <button
                 key={opt.id}
                 type="button"
                 onClick={() => onDisplayLangChange(opt.id)}
-                className={`rounded-md px-3 py-1 font-semibold transition ${
+                className={`rounded-md px-2.5 py-0.5 font-medium transition ${
                   displayLang === opt.id
                     ? "bg-zinc-900 text-white shadow-xs"
                     : "text-zinc-600 hover:text-zinc-950"
@@ -145,16 +145,16 @@ export function GlossMarginPane({
             ))}
           </div>
 
-          {/* Stage (1-col large projector cards) vs 2-Col (wide 4K wall) */}
+          {/* Stage (1-col focused cards) vs 2-Col (wide display grid) */}
           <div
-            className="hidden xl:inline-flex items-center rounded-lg border border-[#d6d2c7] bg-white p-0.5"
-            title="Switch between large 1-column stage cards (best for rooms) and 2-column grid (wide 4K walls)"
+            className="hidden xl:inline-flex items-center rounded-lg border border-[#e0ddd4] bg-white p-0.5"
+            title="Switch between 1-column reading stack and 2-column grid"
           >
             <button
               type="button"
               onClick={() => setLayoutMode("stage")}
-              aria-label="Single-column stage layout"
-              className={`rounded-md p-1.5 transition ${
+              aria-label="Single-column layout"
+              className={`rounded-md p-1 transition ${
                 isStage
                   ? "bg-zinc-900 text-white"
                   : "text-zinc-400 hover:text-zinc-700"
@@ -165,8 +165,8 @@ export function GlossMarginPane({
             <button
               type="button"
               onClick={() => setLayoutMode("two-col")}
-              aria-label="2-column wall layout"
-              className={`rounded-md p-1.5 transition ${
+              aria-label="2-column grid layout"
+              className={`rounded-md p-1 transition ${
                 !isStage
                   ? "bg-zinc-900 text-white"
                   : "text-zinc-400 hover:text-zinc-700"
@@ -178,42 +178,42 @@ export function GlossMarginPane({
         </div>
       </div>
 
-      {/* Full-Height Audience Stage Card Board */}
+      {/* Full-Height Gloss Card Board */}
       <div
         data-gloss-landing="true"
         className="editorial-scroll flex-1 min-h-0 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5"
       >
         {visibleGlosses.length === 0 ? (
           hiddenByDepthCount > 0 ? (
-            <div className="flex h-full min-h-[280px] flex-col items-center justify-center text-center px-6">
-              <p className="text-xl font-semibold tracking-tight text-zinc-900">
+            <div className="flex h-full min-h-[260px] flex-col items-center justify-center px-6 text-center">
+              <p className="text-base font-semibold tracking-tight text-zinc-900">
                 {hiddenByDepthCount} caught {hiddenByDepthCount === 1 ? "term is" : "terms are"}{" "}
-                hidden by the <span className="font-bold">{activeFilterPreset.label}</span> filter.
+                hidden by the <span className="font-semibold">{activeFilterPreset.label}</span> filter.
               </p>
-              <p className="mt-2 max-w-xl text-base leading-relaxed text-zinc-600">
+              <p className="mt-1.5 max-w-md text-sm leading-relaxed text-zinc-500">
                 The transcript already detected {hiddenByDepthCount === 1 ? "this concept" : "these concepts"},
                 but your top-bar filter is set to{" "}
-                <span className="font-semibold text-zinc-900">{activeFilterPreset.label}</span>.
+                <span className="font-medium text-zinc-800">{activeFilterPreset.label}</span>.
               </p>
               {onShowAllTerms && (
                 <button
                   type="button"
                   onClick={onShowAllTerms}
-                  className="mt-5 rounded-xl bg-zinc-900 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-zinc-800"
+                  className="mt-4 rounded-lg bg-zinc-900 px-4 py-2 text-xs font-medium text-white transition hover:bg-zinc-800"
                 >
                   Show all {hiddenByDepthCount} caught {hiddenByDepthCount === 1 ? "term" : "terms"}
                 </button>
               )}
             </div>
           ) : (
-            <div className="flex h-full min-h-[280px] flex-col items-center justify-center text-center px-6">
-              <p className="text-xl font-semibold tracking-tight text-zinc-800">
-                Live explanations appear here in room-scale type.
+            <div className="flex h-full min-h-[260px] flex-col items-center justify-center px-6 text-center">
+              <p className="text-base font-medium tracking-tight text-zinc-800">
+                Live concept annotations appear here.
               </p>
-              <p className="mt-2 max-w-xl text-base leading-relaxed text-zinc-600">
-                Each concept stays matched by number and color to the live transcript on the left.
-                Use <span className="font-semibold text-zinc-900">Both / EN / 中文</span> above anytime
-                to switch languages live for the room.
+              <p className="mt-1.5 max-w-md text-sm leading-relaxed text-zinc-500">
+                Each term stays keyed by index and tint to the live transcript on the left.
+                Switch <span className="font-medium text-zinc-800">Both / EN / 中文</span> above
+                anytime without re-querying.
               </p>
             </div>
           )
@@ -221,8 +221,8 @@ export function GlossMarginPane({
           <div
             className={
               isStage
-                ? "mx-auto flex max-w-5xl flex-col gap-4"
-                : "grid grid-cols-1 gap-4 xl:grid-cols-2 content-start"
+                ? "mx-auto flex max-w-4xl flex-col gap-3"
+                : "grid grid-cols-1 gap-3 xl:grid-cols-2 content-start"
             }
           >
             {visibleGlosses.map((entry, idx) => {
@@ -235,7 +235,7 @@ export function GlossMarginPane({
               const parsed = parseBilingualGloss(entry.gloss);
               const hasBilingual = parsed.isBilingual;
               const streamingCaret = (
-                <span className="ml-1 inline-block h-5 w-1.5 align-middle bg-zinc-400 animate-pulse" />
+                <span className="ml-1 inline-block h-3.5 w-[2px] align-middle bg-zinc-400 animate-pulse" />
               );
 
               const showBoth = displayLang === "AUTO";
@@ -262,43 +262,41 @@ export function GlossMarginPane({
                     isActive
                       ? {
                           borderColor: color.ring,
-                          boxShadow: `0 0 0 2px ${color.ring}`,
+                          boxShadow: `0 0 0 1px ${color.ring}`,
                         }
                       : undefined
                   }
-                  className={`gloss-arrive group cursor-pointer rounded-2xl border bg-white transition ${
-                    isStage ? "px-6 py-5 sm:px-7 sm:py-6" : "px-5 py-4"
+                  className={`gloss-arrive group cursor-pointer rounded-xl border bg-white transition-colors ${
+                    isStage ? "px-5 py-4 sm:px-6 sm:py-[18px]" : "px-4 py-3.5"
                   } ${
                     isActive
                       ? "bg-[#fffefb]"
                       : isLatest
-                        ? "border-zinc-900/20 shadow-[0_6px_22px_rgba(24,24,27,0.07)]"
-                        : "border-[#d8d4ca] hover:border-zinc-400 shadow-[0_1px_4px_rgba(24,24,27,0.03)]"
+                        ? "border-zinc-300/90 shadow-[0_2px_12px_rgba(24,24,27,0.05)]"
+                        : "border-[#e5e2da] hover:border-zinc-300"
                   }`}
                 >
-                  {/* Card Header: High-contrast sequence badge + term pill (zero single-user chrome) */}
-                  <div className="flex flex-wrap items-center gap-2.5">
+                  {/* Card Header: Crisp mineral index tag + understated editorial heading */}
+                  <div className="flex flex-wrap items-center gap-2">
                     <span
-                      className={`inline-flex items-center justify-center rounded-full font-mono-tabular font-bold leading-none shrink-0 ${
-                        isStage ? "h-8 min-w-8 px-2 text-sm" : "h-7 min-w-7 px-1.5 text-xs"
-                      }`}
+                      className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-[5px] px-1.5 font-mono-tabular text-[11px] font-semibold leading-none"
                       style={{
-                        backgroundColor: color.bgFocus,
+                        backgroundColor: isActive ? color.bgFocus : color.bg,
                         color: color.dot,
+                        border: `1px solid ${color.border}`,
                       }}
                     >
                       {seqNum}
                     </span>
 
                     <h3
-                      className={`rounded-md font-bold leading-tight tracking-tight text-zinc-950 ${
+                      className={`font-semibold leading-snug tracking-[-0.015em] text-zinc-950 ${
                         isStage
-                          ? "px-2.5 py-0.5 text-[22px] xl:text-[26px]"
-                          : "px-2 py-0.5 text-[18px] xl:text-[20px]"
+                          ? "text-[17px] xl:text-[18.5px]"
+                          : "text-[15.5px] xl:text-[16.5px]"
                       }`}
                       style={{
-                        backgroundColor: isActive ? color.bgFocus : color.bg,
-                        borderBottom: `2px solid ${color.border}`,
+                        borderBottom: `1.5px solid ${color.border}`,
                       }}
                     >
                       {entry.phrase}
@@ -307,8 +305,8 @@ export function GlossMarginPane({
                     {entry.canonicalPhrase && (
                       <span
                         title={`ASR heard "${entry.phrase}" — interpreted as ${entry.canonicalPhrase}`}
-                        className={`font-semibold text-zinc-700 ${
-                          isStage ? "text-lg xl:text-xl" : "text-sm xl:text-base"
+                        className={`font-normal text-zinc-500 ${
+                          isStage ? "text-sm" : "text-[13px]"
                         }`}
                       >
                         → {entry.canonicalPhrase}
@@ -316,9 +314,9 @@ export function GlossMarginPane({
                     )}
 
                     {isLatest && (
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-zinc-100 px-2.5 py-0.5 font-mono-tabular text-[11px] font-bold uppercase tracking-wider text-zinc-700">
+                      <span className="ml-auto inline-flex items-center gap-1.5 font-mono-tabular text-[10px] font-medium uppercase tracking-[0.08em] text-zinc-400">
                         <span
-                          className={`h-2 w-2 rounded-full ${
+                          className={`h-1.5 w-1.5 rounded-full ${
                             isStreaming ? "bg-amber-500 animate-pulse" : "bg-emerald-600"
                           }`}
                         />
@@ -327,18 +325,14 @@ export function GlossMarginPane({
                     )}
                   </div>
 
-                  {/* Projector-Sized Explanation Body */}
-                  <div className={isStage ? "mt-3.5" : "mt-2.5"}>
+                  {/* Explanation Body: High contrast, calm editorial proportions */}
+                  <div className={isStage ? "mt-2.5" : "mt-2"}>
                     {entry.status === "error" ? (
-                      <p className="text-base leading-relaxed font-medium text-rose-700">
+                      <p className="text-sm leading-relaxed text-rose-700">
                         {entry.errorMessage ?? "Gloss request failed."}
                       </p>
                     ) : !entry.gloss ? (
-                      <p
-                        className={`text-zinc-500 ${
-                          isStage ? "text-lg xl:text-xl" : "text-base"
-                        }`}
-                      >
+                      <p className="text-sm text-zinc-400">
                         {showZhOnly
                           ? "正在生成中文解释..."
                           : showEnOnly
@@ -346,17 +340,17 @@ export function GlossMarginPane({
                             : "Drafting bilingual explanation..."}
                       </p>
                     ) : showBoth && hasBilingual ? (
-                      <div className={isStage ? "space-y-3" : "space-y-2"}>
+                      <div className={isStage ? "space-y-2.5" : "space-y-2"}>
                         {(parsed.en || isStreaming) && (
-                          <div className="flex items-baseline gap-3">
-                            <span className="w-8 shrink-0 font-mono-tabular text-xs font-bold uppercase tracking-wider text-zinc-500">
+                          <div className="flex items-baseline gap-2.5">
+                            <span className="w-7 shrink-0 font-mono-tabular text-[10px] font-medium uppercase tracking-[0.08em] text-zinc-400">
                               EN
                             </span>
                             <p
-                              className={`flex-1 font-medium text-zinc-950 ${
+                              className={`flex-1 font-normal text-zinc-900 ${
                                 isStage
-                                  ? "text-[19px] xl:text-[22px] leading-[1.45]"
-                                  : "text-[16px] xl:text-[18px] leading-[1.48]"
+                                  ? "text-[15px] xl:text-[16px] leading-[1.58]"
+                                  : "text-[14px] xl:text-[14.5px] leading-[1.55]"
                               }`}
                             >
                               {parsed.en}
@@ -365,15 +359,15 @@ export function GlossMarginPane({
                           </div>
                         )}
                         {parsed.zh ? (
-                          <div className="flex items-baseline gap-3 border-t border-[#ece9e1] pt-3">
-                            <span className="w-8 shrink-0 font-mono-tabular text-xs font-bold text-zinc-500">
+                          <div className="flex items-baseline gap-2.5 border-t border-[#f0eee8] pt-2.5">
+                            <span className="w-7 shrink-0 font-mono-tabular text-[10px] font-medium text-zinc-400">
                               中文
                             </span>
                             <p
-                              className={`flex-1 text-zinc-800 ${
+                              className={`flex-1 text-zinc-700 ${
                                 isStage
-                                  ? "text-[19px] xl:text-[22px] leading-[1.52]"
-                                  : "text-[16px] xl:text-[18px] leading-[1.52]"
+                                  ? "text-[15px] xl:text-[16px] leading-[1.65]"
+                                  : "text-[14px] xl:text-[14.5px] leading-[1.62]"
                               }`}
                             >
                               {parsed.zh}
@@ -381,20 +375,20 @@ export function GlossMarginPane({
                             </p>
                           </div>
                         ) : isStreaming ? (
-                          <div className="flex items-baseline gap-3 border-t border-[#ece9e1] pt-3">
-                            <span className="w-8 shrink-0 font-mono-tabular text-xs font-bold text-zinc-500">
+                          <div className="flex items-baseline gap-2.5 border-t border-[#f0eee8] pt-2.5">
+                            <span className="w-7 shrink-0 font-mono-tabular text-[10px] font-medium text-zinc-400">
                               中文
                             </span>
-                            <p className="flex-1 text-base text-zinc-400">...</p>
+                            <p className="flex-1 text-sm text-zinc-400">...</p>
                           </div>
                         ) : null}
                       </div>
                     ) : showEnOnly || showZhOnly ? (
                       <p
-                        className={`font-medium text-zinc-950 ${
+                        className={`font-normal text-zinc-900 ${
                           isStage
-                            ? "text-[21px] xl:text-[25px] leading-[1.46]"
-                            : "text-[17px] xl:text-[19px] leading-[1.48]"
+                            ? "text-[16px] xl:text-[17.5px] leading-[1.6]"
+                            : "text-[14.5px] xl:text-[15.5px] leading-[1.58]"
                         }`}
                       >
                         {singleLangText ? (
@@ -403,7 +397,7 @@ export function GlossMarginPane({
                             {isStreaming && streamingCaret}
                           </>
                         ) : isStreaming ? (
-                          <span className="text-zinc-500">
+                          <span className="text-zinc-400">
                             {showZhOnly ? "正在生成中文解释..." : "Drafting explanation..."}
                           </span>
                         ) : (
@@ -413,10 +407,10 @@ export function GlossMarginPane({
                       </p>
                     ) : (
                       <p
-                        className={`font-medium text-zinc-950 ${
+                        className={`font-normal text-zinc-900 ${
                           isStage
-                            ? "text-[20px] xl:text-[23px] leading-[1.48]"
-                            : "text-[16px] xl:text-[18px] leading-[1.5]"
+                            ? "text-[15.5px] xl:text-[16.5px] leading-[1.6]"
+                            : "text-[14px] xl:text-[15px] leading-[1.58]"
                         }`}
                       >
                         {entry.gloss}

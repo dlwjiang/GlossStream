@@ -429,8 +429,8 @@ export function ProjectorFxOverlay({
                     } as CSSProperties
                   }
                 >
-                  <PixelScanner size={24} />
-                  <span className="rounded-full bg-indigo-600/90 px-2 py-[1px] font-mono-tabular text-[10px] font-semibold tracking-tight text-white shadow-xs">
+                  <PixelScanner size={22} />
+                  <span className="rounded-md bg-zinc-900/85 px-1.5 py-[1px] font-mono-tabular text-[10px] font-medium tracking-tight text-white shadow-xs">
                     scanning
                   </span>
                 </div>
@@ -460,7 +460,7 @@ export function ProjectorFxOverlay({
                   height: `${halo.rect.height + 4}px`,
                 }}
               >
-                <div className="projector-catch-halo h-full w-full rounded-md border-2 border-amber-400/85 bg-amber-300/20" />
+                <div className="projector-catch-halo h-full w-full rounded-[4px] border border-amber-500/45 bg-amber-300/10" />
                 <div className="absolute -top-6 left-1/2">
                   <PixelSurprise size={20} />
                 </div>
@@ -488,7 +488,7 @@ export function ProjectorFxOverlay({
               <div key={`scr_${sc.glossId}`}>
                 {/* Subtle translucent acetate rim highlight along card perimeter */}
                 <div
-                  className="absolute rounded-2xl border-2 border-emerald-400/55 bg-emerald-300/[0.04]"
+                  className="absolute rounded-xl border border-emerald-600/30 bg-emerald-400/[0.02]"
                   style={{
                     left: `${sc.cardRect.left}px`,
                     top: `${sc.cardRect.top}px`,
@@ -505,23 +505,23 @@ export function ProjectorFxOverlay({
                   }}
                 >
                   <svg
-                    width="38"
-                    height="14"
+                    width="34"
+                    height="12"
                     viewBox="0 0 34 12"
                     fill="none"
                     className="overflow-visible"
                   >
                     <path
                       d="M2 8 C 7 2, 12 10, 17 5 C 22 1, 27 9, 32 4"
-                      stroke="#10b981"
-                      strokeWidth="2"
+                      stroke="#059669"
+                      strokeWidth="1.5"
                       strokeLinecap="round"
                       className="projector-scribble-path"
                     />
                   </svg>
-                  <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300/80 bg-white/95 px-2 py-0.5 shadow-xs backdrop-blur-[1px]">
-                    <PixelScribe size={20} isWriting />
-                    <span className="font-mono-tabular text-[10px] font-bold text-emerald-700">
+                  <div className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200/90 bg-white/95 px-2 py-0.5 shadow-xs backdrop-blur-[1px]">
+                    <PixelScribe size={18} isWriting />
+                    <span className="font-mono-tabular text-[10px] font-medium text-zinc-700">
                       {sc.isStreaming ? "writing" : "noted"}
                     </span>
                   </div>
@@ -568,20 +568,22 @@ export function ProjectorFxOverlay({
             <div style={yStyle} className="flying-concept-y">
               <div
                 style={{
-                  backgroundColor: color.bgFocus,
-                  borderColor: color.ring,
-                  boxShadow: `0 8px 22px rgba(0,0,0,0.14), 0 0 0 2px ${color.ring}`,
+                  borderColor: color.border,
+                  boxShadow: "0 8px 20px rgba(24,24,27,0.12)",
                 }}
-                className="inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm font-bold text-zinc-950 whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 rounded-lg border bg-white/95 px-2.5 py-1 text-xs font-medium text-zinc-900 whitespace-nowrap"
               >
                 <span
-                  className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-white/90 px-1 font-mono-tabular text-[11px] font-bold"
-                  style={{ color: color.dot }}
+                  className="inline-flex h-4 min-w-4 items-center justify-center rounded-[4px] px-1 font-mono-tabular text-[10px] font-semibold leading-none"
+                  style={{
+                    backgroundColor: color.bg,
+                    color: color.dot,
+                    border: `1px solid ${color.border}`,
+                  }}
                 >
                   {seqNum}
                 </span>
                 <span>{fl.event.phrase}</span>
-                <PixelSpark size={14} />
               </div>
             </div>
           </div>

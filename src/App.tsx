@@ -1049,7 +1049,7 @@ export function App() {
           if (partialTimerRef.current) clearTimeout(partialTimerRef.current);
           partialTimerRef.current = setTimeout(() => {
             void processUtterance(id, txt, true);
-          }, 80);
+          }, 28);
         },
         onFinal: (id, txt, latencyMs, audioSeconds) => {
           if (partialTimerRef.current) clearTimeout(partialTimerRef.current);

@@ -25,6 +25,7 @@ import {
   proposeDecisionCandidates,
 } from "../src/lib/providers/openaiDecisions";
 import { normalizeAudioLevel } from "../src/components/LiveWaveformBar";
+import { tokenizeForWave } from "../src/components/TranscriptPane";
 import { downsampleToRate } from "../src/lib/providers/audioCapture";
 import {
   createRealtimeVadState,
@@ -856,10 +857,37 @@ describe("Pricing, telemetry, simulator & mock trigger", () => {
     expect(agg.totalOutputTokens).toBe(32);
   });
 
-  it("tokenizes bilingual utterances into progressive streaming prefixes", () => {
+  it("tokenizes bilingual utterances into progressive streaming prefixes and word-wave tokens", () => {
     const steps = tokenizeStreamingSteps("我们把 KV cache 做了一个 INT4 quantization。");
     expect(steps.length).toBeGreaterThanOrEqual(2);
     expect(steps[steps.length - 1]).toContain("INT4 quantization");
+
+    expect(tokenizeForWave("")).toEqual([]);
+    const sample = "So ergodicity is 怎么说呢，like Russian Roulette，用一个枪。";
+    const base = 12;
+    const waveTokens = tokenizeForWave(sample, base);
+    expect(waveTokens.map((t) => t.text).join("")).toBe(sample);
+    for (const tok of waveTokens) {
+      expect(sample.slice(tok.start - base, tok.end - base)).toBe(tok.text);
+    }
+    expect(waveTokens.filter((t) => t.isSpace).length).toBeGreaterThanOrEqual(5);
+    const nonSpace = waveTokens.filter((t) => !t.isSpace).map((t) => t.text);
+    expect(nonSpace).toEqual([
+      "So",
+      "ergodicity",
+      "is",
+      "怎",
+      "么",
+      "说",
+      "呢，",
+      "like",
+      "Russian",
+      "Roulette，",
+      "用",
+      "一",
+      "个",
+      "枪。",
+    ]);
   });
 
   it("extracts mock spans cleanly without flagging cafe yield", () => {

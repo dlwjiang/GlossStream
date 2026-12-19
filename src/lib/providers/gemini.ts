@@ -107,7 +107,7 @@ export async function transcribeGemini(params: {
           role: "user",
           parts: [
             {
-              text: "Transcribe this spoken audio verbatim. Preserve exact English/Mandarin Chinese code-switching and technical terms (e.g. KV cache, INT4, FlashAttention, yield curve). Output ONLY the transcript text with punctuation, or empty string if silent.",
+              text: "Transcribe this spoken audio verbatim in English and Simplified Mandarin Chinese ONLY (never output Japanese hiragana/katakana, Korean, or other scripts). Preserve exact EN/ZH code-switching and technical terms (e.g. KV cache, INT4, FlashAttention, yield curve, 怎么说呢). Output ONLY the transcript text with natural punctuation, or empty string if silent.",
             },
             {
               inlineData: {

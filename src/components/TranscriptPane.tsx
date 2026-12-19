@@ -72,16 +72,86 @@ function joinSeparator(prevText: string, nextText: string): string {
   return " ";
 }
 
+export interface WaveToken {
+  start: number;
+  end: number;
+  text: string;
+  isSpace: boolean;
+}
+
+/**
+ * Splits a transcript slice into fine-grained tokens for the live word-wave entrance:
+ * - Preserves spaces as separate non-animated text nodes so native line wrapping never breaks.
+ * - Splits English/Latin by words and CJK by single characters (attached to trailing CJK punctuation)
+ *   so both languages ripple smoothly left-to-right as speech arrives.
+ */
+export function tokenizeForWave(slice: string, baseOffset = 0): WaveToken[] {
+  if (!slice) return [];
+  const tokens: WaveToken[] = [];
+  const re = /(\s+)|([\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff][，。！？、；：）》」』】…]?)|([^\s\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(slice)) !== null) {
+    const text = m[0];
+    tokens.push({
+      start: baseOffset + m.index,
+      end: baseOffset + m.index + text.length,
+      text,
+      isSpace: Boolean(m[1]),
+    });
+  }
+  return tokens;
+}
+
+function renderWavePlainSlice(
+  utteranceId: string,
+  slice: string,
+  baseOffset: number,
+  prevSeenLen: number,
+  waveCounter: { count: number },
+): React.ReactNode {
+  if (!slice) return null;
+  // Fast path: entire slice was already visible in a previous render -> zero animation / zero remount work
+  if (baseOffset + slice.length <= prevSeenLen) {
+    return <span key={`p_${baseOffset}`}>{slice}</span>;
+  }
+
+  const tokens = tokenizeForWave(slice, baseOffset);
+  return tokens.map((tok) => {
+    if (tok.isSpace) {
+      return <span key={`sp_${utteranceId}_${tok.start}`}>{tok.text}</span>;
+    }
+    const isFresh = tok.end > prevSeenLen;
+    if (!isFresh) {
+      return <span key={`w_${utteranceId}_${tok.start}`}>{tok.text}</span>;
+    }
+    const order = waveCounter.count++;
+    const delayMs = Math.min(order * 24, 240);
+    return (
+      <span
+        key={`w_${utteranceId}_${tok.start}`}
+        className="word-wave-in"
+        style={delayMs > 0 ? { animationDelay: `${delayMs}ms` } : undefined}
+      >
+        {tok.text}
+      </span>
+    );
+  });
+}
+
 function renderHighlightedText(
   utteranceId: string,
   text: string,
   spans: ScoredSpan[],
+  prevSeenLen: number,
   phraseColorMap: Map<string, number>,
   activePhraseKey: string | null,
   onSelectPhrase: (key: string) => void,
   onHoverPhrase: (key: string | null) => void,
 ) {
-  if (!spans.length) return <span>{text}</span>;
+  const waveCounter = { count: 0 };
+  if (!spans.length) {
+    return renderWavePlainSlice(utteranceId, text, 0, prevSeenLen, waveCounter);
+  }
 
   const nodes: React.ReactNode[] = [];
   let cursor = 0;
@@ -89,7 +159,17 @@ function renderHighlightedText(
   for (let i = 0; i < spans.length; i++) {
     const sp = spans[i];
     if (sp.start > cursor) {
-      nodes.push(<span key={`t_${i}`}>{text.slice(cursor, sp.start)}</span>);
+      nodes.push(
+        <span key={`t_${i}_${cursor}`}>
+          {renderWavePlainSlice(
+            utteranceId,
+            text.slice(cursor, sp.start),
+            cursor,
+            prevSeenLen,
+            waveCounter,
+          )}
+        </span>,
+      );
     }
     const key = normalizePhraseKey(sp.phrase);
     const colorIdx = phraseColorMap.get(key) ?? i;
@@ -109,17 +189,17 @@ function renderHighlightedText(
         title={`#${seqNum} ${sp.phrase}`}
         style={{
           backgroundColor: isActive ? color.bgFocus : color.bg,
-          borderBottom: `2px solid ${isActive ? color.ring : color.border}`,
-          boxShadow: isActive ? `0 0 0 2px ${color.ring}` : undefined,
+          borderBottom: `1.5px solid ${isActive ? color.ring : color.border}`,
+          boxShadow: isActive ? `0 0 0 1.5px ${color.ring}` : undefined,
         }}
-        className="mx-[1.5px] inline-flex items-baseline gap-1.5 rounded-[5px] px-2 py-[1px] text-left font-semibold text-zinc-950 transition hover:brightness-95"
+        className="highlight-bloom mx-[1px] inline items-baseline rounded-[3px] px-1 py-0 text-left font-medium text-zinc-950 transition-colors hover:brightness-95"
       >
-        <span
-          className="font-mono-tabular text-xs font-bold leading-none select-none"
+        <sup
+          className="mr-1 font-mono-tabular text-[10px] font-semibold leading-none select-none opacity-90"
           style={{ color: color.dot }}
         >
           {seqNum}
-        </span>
+        </sup>
         <span>{text.slice(sp.start, sp.end)}</span>
       </button>,
     );
@@ -127,7 +207,11 @@ function renderHighlightedText(
   }
 
   if (cursor < text.length) {
-    nodes.push(<span key="tail">{text.slice(cursor)}</span>);
+    nodes.push(
+      <span key={`tail_${cursor}`}>
+        {renderWavePlainSlice(utteranceId, text.slice(cursor), cursor, prevSeenLen, waveCounter)}
+      </span>,
+    );
   }
   return nodes;
 }
@@ -149,6 +233,22 @@ export function TranscriptPane({
   const [isAutoScrollLocked, setIsAutoScrollLocked] = useState(true);
   const [inputDockOpen, setInputDockOpen] = useState(true);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const seenLenByUttRef = useRef<Map<string, number>>(new Map());
+
+  // Record rendered utterance lengths after paint so only newly arriving words wave in
+  useEffect(() => {
+    if (utterances.length === 0) {
+      seenLenByUttRef.current.clear();
+      return;
+    }
+    const map = seenLenByUttRef.current;
+    for (const u of utterances) {
+      const prev = map.get(u.id) ?? 0;
+      if (u.text.length > prev) {
+        map.set(u.id, u.text.length);
+      }
+    }
+  }, [utterances]);
 
   // Auto-collapse manual test input while live mic is active so stage captions fill 100% height
   useEffect(() => {
@@ -264,30 +364,31 @@ export function TranscriptPane({
         </span>
       </div>
 
-      {/* Continuous Paragraph Transcript — audience-scale caption type; FX ride on ProjectorFxOverlay */}
+      {/* Continuous Paragraph Transcript — refined editorial prose with fluid word-wave entrance */}
       <div
         ref={scrollRef}
         data-transcript-stage="true"
         onScroll={handleScroll}
-        className="editorial-scroll relative flex-1 min-h-0 overflow-y-auto px-5 py-5 pb-10 space-y-4"
+        className="editorial-scroll relative flex-1 min-h-0 overflow-y-auto px-6 py-5 pb-10 space-y-4"
       >
         {utterances.length === 0 ? (
           <div className="flex h-full min-h-[240px] flex-col items-center justify-center text-center px-4">
-            <p className="text-lg font-semibold text-zinc-800">
-              Press <span className="font-bold text-zinc-950">Start Mic</span> or test a sample below.
+            <p className="text-base font-semibold tracking-tight text-zinc-800">
+              Press <span className="text-zinc-950">Start Mic</span> or test a sample below.
             </p>
-            <p className="mt-2 max-w-sm text-sm leading-relaxed text-zinc-500">
-              Spoken EN/ZH speech flows continuously here with color- and number-matched phrase highlights.
+            <p className="mt-1.5 max-w-xs text-[13px] leading-relaxed text-zinc-500">
+              Spoken EN/ZH speech streams here word by word with color-indexed concept links.
             </p>
           </div>
         ) : (
           paragraphs.map((group, pIdx) => (
             <p
               key={group[0].id ?? pIdx}
-              className="text-[17px] xl:text-[19px] leading-[1.82] text-zinc-900 break-words"
+              className="text-[15.5px] xl:text-[16.5px] leading-[1.9] tracking-[-0.006em] text-zinc-800 break-words"
             >
               {group.map((utt, uIdx) => {
                 const visibleSpans = filterSpansForThreshold(utt.spans, threshold, knownKeys);
+                const prevSeenLen = seenLenByUttRef.current.get(utt.id) ?? 0;
                 const sep = uIdx > 0 ? joinSeparator(group[uIdx - 1].text, utt.text) : "";
                 return (
                   <span key={utt.id}>
@@ -300,6 +401,7 @@ export function TranscriptPane({
                         utt.id,
                         utt.text,
                         visibleSpans,
+                        prevSeenLen,
                         phraseColorMap,
                         activePhraseKey,
                         onSelectPhrase,
@@ -308,7 +410,7 @@ export function TranscriptPane({
                       {utt.isPartial && (
                         <span
                           data-utt-partial-tail={utt.id}
-                          className="ml-0.5 inline-block h-4 w-0.5 align-middle bg-zinc-400 animate-pulse"
+                          className="ml-0.5 inline-block h-3.5 w-[1.5px] align-middle bg-zinc-400 animate-pulse"
                         />
                       )}
                     </span>
