@@ -7,7 +7,7 @@ import {
   type FormEvent,
   type MutableRefObject,
 } from "react";
-import { ArrowDown, ArrowRight, ChevronDown, ChevronUp, Keyboard } from "lucide-react";
+import { ArrowDown, ArrowRight, ChevronDown, ChevronUp, Keyboard, Mic } from "lucide-react";
 import { LiveWaveformBar, type LiveAudioSignal } from "./LiveWaveformBar";
 import { getGlossColor } from "../lib/glossColors";
 import { filterSpansForThreshold } from "../lib/glosstrigger";
@@ -29,6 +29,7 @@ interface TranscriptPaneProps {
   metaPrompt: MetaPromptConfig;
   isMicActive: boolean;
   audioSignalRef: MutableRefObject<LiveAudioSignal>;
+  onToggleMic: () => void;
   onSelectPhrase: (phraseKey: string) => void;
   onHoverPhrase: (phraseKey: string | null) => void;
   onSubmitText: (text: string) => void;
@@ -225,6 +226,7 @@ export function TranscriptPane({
   metaPrompt,
   isMicActive,
   audioSignalRef,
+  onToggleMic,
   onSelectPhrase,
   onHoverPhrase,
   onSubmitText,
@@ -373,10 +375,19 @@ export function TranscriptPane({
       >
         {utterances.length === 0 ? (
           <div className="flex h-full min-h-[240px] flex-col items-center justify-center text-center px-4">
-            <p className="text-base font-semibold tracking-tight text-zinc-800">
-              Press <span className="text-zinc-950">Start Mic</span> or test a sample below.
-            </p>
-            <p className="mt-1.5 max-w-xs text-[13px] leading-relaxed text-zinc-500">
+            <div className="flex flex-wrap items-center justify-center gap-2 text-base font-semibold tracking-tight text-zinc-800">
+              <span>Press</span>
+              <button
+                type="button"
+                onClick={onToggleMic}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-zinc-800 active:scale-[0.98]"
+              >
+                <Mic className="h-3.5 w-3.5" />
+                <span>Start Mic</span>
+              </button>
+              <span>or test a sample below.</span>
+            </div>
+            <p className="mt-2 max-w-xs text-[13px] leading-relaxed text-zinc-500">
               Spoken EN/ZH speech streams here word by word with color-indexed concept links.
             </p>
           </div>
@@ -442,26 +453,39 @@ export function TranscriptPane({
         </button>
       )}
 
-      {/* Real-Time Audio Waveform Strip (visible whenever live mic is active) */}
-      <LiveWaveformBar isActive={isMicActive} signalRef={audioSignalRef} />
+      {/* Real-Time Audio Waveform Strip (visible whenever live mic is active, with inline Stop transport) */}
+      <LiveWaveformBar isActive={isMicActive} signalRef={audioSignalRef} onStop={onToggleMic} />
 
       {/* Collapsible Manual Input + Quick Tests (auto-collapses during live mic for full-stage captions) */}
       <div className="shrink-0 border-t border-[#e7e4dc] bg-[#faf9f6]">
-        <button
-          type="button"
-          onClick={() => setInputDockOpen((v) => !v)}
-          className="flex w-full items-center justify-between px-4 py-1.5 text-[11px] font-medium text-zinc-500 transition hover:bg-[#f2f0ea] hover:text-zinc-800"
-        >
-          <span className="inline-flex items-center gap-1.5">
-            <Keyboard className="h-3.5 w-3.5" />
+        <div className="flex items-center justify-between gap-2 px-3 py-1.5">
+          <button
+            type="button"
+            onClick={() => setInputDockOpen((v) => !v)}
+            className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-1 py-0.5 text-[11px] font-medium text-zinc-500 transition hover:bg-[#f2f0ea] hover:text-zinc-800"
+          >
+            <Keyboard className="h-3.5 w-3.5 shrink-0" />
             <span>Type / Test Samples</span>
-          </span>
-          {inputDockOpen ? (
-            <ChevronDown className="h-3.5 w-3.5" />
-          ) : (
-            <ChevronUp className="h-3.5 w-3.5" />
+            {inputDockOpen ? (
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-70" />
+            ) : (
+              <ChevronUp className="h-3.5 w-3.5 shrink-0 opacity-70" />
+            )}
+          </button>
+
+          {!isMicActive && (
+            <button
+              type="button"
+              onClick={onToggleMic}
+              aria-label="Start microphone"
+              title="Start live microphone"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-zinc-800 active:scale-[0.98]"
+            >
+              <Mic className="h-3 w-3" />
+              <span>Start Mic</span>
+            </button>
           )}
-        </button>
+        </div>
 
         {inputDockOpen && (
           <div className="border-t border-[#efede7] px-3.5 py-2.5">

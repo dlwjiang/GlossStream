@@ -1529,6 +1529,7 @@ export function App() {
             metaPrompt={metaPrompt}
             isMicActive={isMicActive}
             audioSignalRef={audioSignalRef}
+            onToggleMic={() => void handleToggleMic()}
             onSelectPhrase={setFocusedPhraseKey}
             onHoverPhrase={setHoveredPhraseKey}
             onSubmitText={(txt) => void processUtterance(`txt_${Date.now()}`, txt, false)}

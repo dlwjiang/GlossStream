@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import { Square } from "lucide-react";
 
 export interface LiveAudioSignal {
   analyser: AnalyserNode | null;
@@ -80,6 +81,7 @@ export function computeLiveBarTarget(params: {
 interface LiveWaveformBarProps {
   isActive: boolean;
   signalRef: MutableRefObject<LiveAudioSignal>;
+  onStop?: () => void;
 }
 
 const RING_SIZE = 320; // ~5.3s at 60Hz timeline clock
@@ -89,7 +91,7 @@ const BAR_WIDTH = 4;
 const BAR_GAP = 4;
 const BAR_STEP = BAR_WIDTH + BAR_GAP;
 
-export function LiveWaveformBar({ isActive, signalRef }: LiveWaveformBarProps) {
+export function LiveWaveformBar({ isActive, signalRef, onStop }: LiveWaveformBarProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [speakingLabel, setSpeakingLabel] = useState(false);
@@ -325,6 +327,19 @@ export function LiveWaveformBar({ isActive, signalRef }: LiveWaveformBarProps) {
       <div ref={containerRef} className="relative h-14 sm:h-16 min-w-0 flex-1 overflow-hidden">
         <canvas ref={canvasRef} className="block h-full w-full" />
       </div>
+
+      {onStop && (
+        <button
+          type="button"
+          onClick={onStop}
+          aria-label="Stop microphone"
+          title="Stop microphone"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-rose-700 active:scale-[0.98]"
+        >
+          <Square className="h-3 w-3 fill-current" />
+          <span>Stop</span>
+        </button>
+      )}
     </div>
   );
 }
