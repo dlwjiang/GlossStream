@@ -27,8 +27,11 @@ import { filterSpansForThreshold } from "../lib/glosstrigger";
 import { parseBilingualGloss } from "../lib/providers/prompts";
 import {
   computeSpatialCallouts,
+  groupUtterancesIntoParagraphs,
+  selectPresentWindow,
   type CalloutAnchorInput,
   type RectBox,
+  type SpatialCalloutPlacement,
   type SpatialLayoutResult,
 } from "../lib/spatialCallouts";
 import {
@@ -368,6 +371,16 @@ const EMPTY_LAYOUT: SpatialLayoutResult = {
   overflowKeys: [],
 };
 
+const PRESENT_PARAGRAPH_WINDOW = 2;
+
+interface FadingCallout {
+  id: string;
+  placement: SpatialCalloutPlacement;
+  entry: GlossEntry;
+  seqNum: number;
+  colorIdx: number;
+}
+
 export function SpatialStage({
   utterances,
   glosses,
@@ -396,26 +409,49 @@ export function SpatialStage({
   const [inputDockOpen, setInputDockOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [layout, setLayout] = useState<SpatialLayoutResult>(EMPTY_LAYOUT);
+  const [fadingCallouts, setFadingCallouts] = useState<FadingCallout[]>([]);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const centerColRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const proseRef = useRef<HTMLDivElement | null>(null);
   const dockRef = useRef<HTMLDivElement | null>(null);
   const cardRefs = useRef<Map<string, HTMLElement>>(new Map());
   const cardRoRef = useRef<ResizeObserver | null>(null);
   const sideMemoryRef = useRef<Map<string, "left" | "right">>(new Map());
   const seenLenByUttRef = useRef<Map<string, number>>(new Map());
   const rafPendingRef = useRef<number | null>(null);
+  const lastActiveCalloutsRef = useRef<Map<string, FadingCallout>>(new Map());
+  const fadeTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const prevParagraphCountRef = useRef<number>(0);
 
   const visibleGlosses = useMemo(
     () => glosses.filter((g) => g.depth >= threshold && !knownTerms.includes(g.key)),
     [glosses, threshold, knownTerms],
   );
-  const glossByKey = useMemo(() => {
+
+  // Group continuous utterances into clean editorial paragraphs
+  const paragraphs = useMemo(() => groupUtterancesIntoParagraphs(utterances), [utterances]);
+
+  // Keep the live stage focused on a real-time 2-paragraph present window
+  const { renderedParagraphs, presentGlosses, retiredGlosses } = useMemo(
+    () =>
+      selectPresentWindow({
+        paragraphs,
+        visibleGlosses,
+        maxPresentParagraphs: PRESENT_PARAGRAPH_WINDOW,
+      }),
+    [paragraphs, visibleGlosses],
+  );
+
+  const presentGlossByKey = useMemo(() => {
     const m = new Map<string, GlossEntry>();
-    for (const g of visibleGlosses) m.set(g.key, g);
+    for (const g of presentGlosses) m.set(g.key, g);
     return m;
-  }, [visibleGlosses]);
+  }, [presentGlosses]);
+
+  const presentKeySet = useMemo(() => new Set(presentGlosses.map((g) => g.key)), [presentGlosses]);
+  const retiredKeySet = useMemo(() => new Set(retiredGlosses.map((g) => g.key)), [retiredGlosses]);
 
   const hiddenByDepthCount =
     filteredSpanCount ??
@@ -435,25 +471,6 @@ export function SpatialStage({
     return latestUtt;
   }, [utterances, latestUtt]);
 
-  // Group continuous utterances into clean editorial paragraphs
-  const paragraphs = useMemo(() => {
-    const groups: Utterance[][] = [];
-    for (const utt of utterances) {
-      const currentGroup = groups[groups.length - 1];
-      if (!currentGroup) {
-        groups.push([utt]);
-        continue;
-      }
-      const prev = currentGroup[currentGroup.length - 1];
-      if (utt.createdAt - prev.createdAt > 15_000) {
-        groups.push([utt]);
-      } else {
-        currentGroup.push(utt);
-      }
-    }
-    return groups;
-  }, [utterances]);
-
   const quickPills = useMemo(() => {
     const pills: { label: string; text: string }[] = [
       { label: `${activePreset.shortLabel} Sample`, text: activePreset.sampleUtterance },
@@ -464,11 +481,15 @@ export function SpatialStage({
     return pills.slice(0, 4);
   }, [activePreset]);
 
-  // Track seen utterance lengths for word-wave entrance animation
+  // Track seen utterance lengths for word-wave entrance animation & reset refs on clear
   useEffect(() => {
     if (utterances.length === 0) {
       seenLenByUttRef.current.clear();
       sideMemoryRef.current.clear();
+      lastActiveCalloutsRef.current.clear();
+      for (const tid of fadeTimersRef.current) clearTimeout(tid);
+      fadeTimersRef.current.clear();
+      setFadingCallouts([]);
       return;
     }
     const map = seenLenByUttRef.current;
@@ -477,6 +498,67 @@ export function SpatialStage({
       if (u.text.length > prev) map.set(u.id, u.text.length);
     }
   }, [utterances]);
+
+  useEffect(() => {
+    return () => {
+      for (const tid of fadeTimersRef.current) clearTimeout(tid);
+      fadeTimersRef.current.clear();
+    };
+  }, []);
+
+  // Spawn smooth fade-out ghosts whenever an active callout ages out of the 2-paragraph window
+  useEffect(() => {
+    if (utterances.length === 0) return;
+
+    const newlyRetired: FadingCallout[] = [];
+    for (const [key, prevItem] of lastActiveCalloutsRef.current.entries()) {
+      if (!presentKeySet.has(key) && retiredKeySet.has(key)) {
+        newlyRetired.push(prevItem);
+      }
+    }
+
+    if (newlyRetired.length > 0) {
+      const batchIds = new Set(newlyRetired.map((item) => item.id));
+      setFadingCallouts((prev) => [
+        ...prev.filter((item) => !batchIds.has(item.id) && !presentKeySet.has(item.entry.key)),
+        ...newlyRetired,
+      ]);
+      const tid = setTimeout(() => {
+        fadeTimersRef.current.delete(tid);
+        setFadingCallouts((prev) => prev.filter((item) => !batchIds.has(item.id)));
+      }, 560);
+      fadeTimersRef.current.add(tid);
+    } else if (presentKeySet.size > 0) {
+      // If a retired term gets re-mentioned before finishing its fade, drop its ghost immediately
+      setFadingCallouts((prev) =>
+        prev.some((item) => presentKeySet.has(item.entry.key))
+          ? prev.filter((item) => !presentKeySet.has(item.entry.key))
+          : prev,
+      );
+    }
+
+    const nextActive = new Map<string, FadingCallout>();
+    for (const p of layout.placements) {
+      const entry = presentGlossByKey.get(p.key);
+      if (!entry) continue;
+      const colorIdx = phraseColorMap.get(entry.key) ?? 0;
+      nextActive.set(p.key, {
+        id: entry.id,
+        placement: p,
+        entry,
+        seqNum: colorIdx + 1,
+        colorIdx,
+      });
+    }
+    lastActiveCalloutsRef.current = nextActive;
+  }, [
+    layout.placements,
+    phraseColorMap,
+    presentGlossByKey,
+    presentKeySet,
+    retiredKeySet,
+    utterances.length,
+  ]);
 
   // Auto-collapse manual test input when live mic turns on
   useEffect(() => {
@@ -525,11 +607,12 @@ export function SpatialStage({
 
     const estimatedCardH = displayLang === "AUTO" ? 124 : 88;
 
-    const items: CalloutAnchorInput[] = visibleGlosses.map((g, idx) => {
+    const items: CalloutAnchorInput[] = presentGlosses.map((g, idx) => {
       const matches = scrollEl.querySelectorAll(`[data-phrase-key="${escapeAttr(g.key)}"]`);
       let anchorRect: RectBox | null = null;
-      // Prefer the latest occurrence currently visible inside the centered transcript viewport
+      // Prefer the latest occurrence inside an active (non-fading) paragraph visible in the viewport
       for (let i = matches.length - 1; i >= 0; i--) {
+        if (matches[i].closest('[data-paragraph-fading="true"]')) continue;
         const r = matches[i].getBoundingClientRect();
         if (r.width <= 0 || r.height <= 0) continue;
         if (r.bottom >= sRect.top + 4 && r.top <= sRect.bottom - 4) {
@@ -571,7 +654,7 @@ export function SpatialStage({
     }
 
     setLayout(next);
-  }, [visibleGlosses, displayLang, activePhraseKey, focusedPhraseKey]);
+  }, [presentGlosses, displayLang, activePhraseKey, focusedPhraseKey]);
 
   const scheduleRecompute = useCallback(() => {
     if (rafPendingRef.current !== null) return;
@@ -584,14 +667,44 @@ export function SpatialStage({
   // Recompute on content, gloss streaming, displayLang, or focus/hover changes
   useLayoutEffect(() => {
     scheduleRecompute();
-  }, [utterances, visibleGlosses, displayLang, activePhraseKey, focusedPhraseKey, isMicActive, inputDockOpen, scheduleRecompute]);
+  }, [
+    utterances,
+    presentGlosses,
+    displayLang,
+    activePhraseKey,
+    focusedPhraseKey,
+    isMicActive,
+    inputDockOpen,
+    scheduleRecompute,
+  ]);
 
-  // Keep layout & leader lines synced on resize of stage, center column, dock, or streaming cards
+  // Keep SVG leader lines glued frame-by-frame while an expired paragraph collapses & active 2 re-center
+  useEffect(() => {
+    const prevCount = prevParagraphCountRef.current;
+    prevParagraphCountRef.current = paragraphs.length;
+    if (paragraphs.length <= prevCount || paragraphs.length <= PRESENT_PARAGRAPH_WINDOW) return;
+
+    let rafId = 0;
+    const endAt = performance.now() + 680;
+    const tick = () => {
+      recomputeLayout();
+      if (performance.now() < endAt) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [paragraphs.length, recomputeLayout]);
+
+  // Keep layout & leader lines synced on resize of stage, center column, prose, dock, or streaming cards
   useEffect(() => {
     const ro = new ResizeObserver(() => scheduleRecompute());
     cardRoRef.current = ro;
     if (stageRef.current) ro.observe(stageRef.current);
     if (centerColRef.current) ro.observe(centerColRef.current);
+    if (proseRef.current) ro.observe(proseRef.current);
     if (dockRef.current) ro.observe(dockRef.current);
     for (const node of cardRefs.current.values()) {
       ro.observe(node);
@@ -607,7 +720,7 @@ export function SpatialStage({
         rafPendingRef.current = null;
       }
     };
-  }, [scheduleRecompute]);
+  }, [scheduleRecompute, utterances.length]);
 
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
@@ -645,7 +758,9 @@ export function SpatialStage({
             ? "gemini 1-pass"
             : latestSubstantiveUtt?.triggerProvider;
 
-  const hasAnyActive = activePhraseKey !== null;
+  const hasAnyActive = activePhraseKey !== null && presentKeySet.has(activePhraseKey);
+  const earlierCount =
+    retiredGlosses.length + (layout.spatialMode ? layout.overflowKeys.length : 0);
 
   return (
     <section
@@ -674,9 +789,9 @@ export function SpatialStage({
             </span>
           )}
 
-          {visibleGlosses.length > 0 && (
+          {presentGlosses.length > 0 && (
             <span className="font-mono-tabular text-[11px] text-zinc-400">
-              {visibleGlosses.length} {visibleGlosses.length === 1 ? "note" : "notes"}
+              {presentGlosses.length} {presentGlosses.length === 1 ? "note" : "notes"}
             </span>
           )}
 
@@ -691,14 +806,14 @@ export function SpatialStage({
             </button>
           )}
 
-          {layout.spatialMode && layout.overflowKeys.length > 0 && (
+          {earlierCount > 0 && (
             <button
               type="button"
               onClick={() => setArchiveOpen(true)}
               className="inline-flex items-center gap-1 rounded-full border border-[#dcd8ce] bg-white/90 px-2.5 py-0.5 font-mono-tabular text-[11px] font-medium text-zinc-700 backdrop-blur-xs transition hover:border-zinc-400 hover:text-zinc-950"
             >
               <Layers className="h-3 w-3 opacity-70" />
-              <span>+{layout.overflowKeys.length} earlier</span>
+              <span>+{earlierCount} earlier</span>
             </button>
           )}
         </div>
@@ -729,11 +844,51 @@ export function SpatialStage({
       </div>
 
       {/* SVG Leader-Line Layer connecting highlighted words to surrounding callout cards */}
-      {layout.spatialMode && layout.placements.length > 0 && (
+      {layout.spatialMode && (layout.placements.length > 0 || fadingCallouts.length > 0) && (
         <svg
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 z-20 h-full w-full overflow-visible"
         >
+          {fadingCallouts.map((fc) => {
+            if (!fc.placement.connector) return null;
+            const color = getGlossColor(fc.colorIdx);
+            return (
+              <g key={`fade_conn_${fc.id}`} className="connector-fade-out">
+                <path
+                  d={fc.placement.connector.pathD}
+                  fill="none"
+                  stroke="#f7f6f2"
+                  strokeWidth={3.5}
+                  strokeLinecap="round"
+                  opacity={0.78}
+                />
+                <path
+                  d={fc.placement.connector.pathD}
+                  fill="none"
+                  stroke={color.border}
+                  strokeWidth={1.5}
+                  strokeLinecap="round"
+                />
+                <circle
+                  cx={fc.placement.connector.startX}
+                  cy={fc.placement.connector.startY}
+                  r={2.6}
+                  fill={color.border}
+                  stroke="#ffffff"
+                  strokeWidth={1.2}
+                />
+                <circle
+                  cx={fc.placement.connector.endX}
+                  cy={fc.placement.connector.endY}
+                  r={2.6}
+                  fill={color.border}
+                  stroke="#ffffff"
+                  strokeWidth={1.2}
+                />
+              </g>
+            );
+          })}
+
           {layout.placements.map((p) => {
             if (!p.connector) return null;
             const colorIdx = phraseColorMap.get(p.key) ?? 0;
@@ -788,16 +943,41 @@ export function SpatialStage({
         </svg>
       )}
 
+      {/* Smoothly fading callouts that just aged past the 2-paragraph present window */}
+      {layout.spatialMode &&
+        fadingCallouts.map((fc) => (
+          <article
+            key={`fade_card_${fc.id}`}
+            aria-hidden="true"
+            style={{
+              width: `${fc.placement.width}px`,
+              transform: `translate3d(${fc.placement.x}px, ${fc.placement.y}px, 0)`,
+            }}
+            className="pointer-events-none absolute left-0 top-0 z-20"
+          >
+            <div className="callout-fade-out rounded-xl border border-[#e5e2da] bg-white/95 px-4 py-3 backdrop-blur-xs">
+              <GlossCalloutBody
+                entry={fc.entry}
+                seqNum={fc.seqNum}
+                colorIdx={fc.colorIdx}
+                isActive={false}
+                isLatest={false}
+                displayLang={displayLang}
+              />
+            </div>
+          </article>
+        ))}
+
       {/* Surrounding Floating Callout Cards (Left & Right Wings on wide screens) */}
       {layout.spatialMode &&
         layout.placements.map((p) => {
-          const entry = glossByKey.get(p.key);
+          const entry = presentGlossByKey.get(p.key);
           if (!entry) return null;
           const colorIdx = phraseColorMap.get(entry.key) ?? 0;
           const seqNum = colorIdx + 1;
           const color = getGlossColor(colorIdx);
           const isActive = activePhraseKey === entry.key;
-          const isLatest = visibleGlosses[0]?.id === entry.id;
+          const isLatest = presentGlosses[0]?.id === entry.id;
 
           return (
             <article
@@ -904,45 +1084,65 @@ export function SpatialStage({
                 </div>
               </div>
             ) : (
-              <div className="my-auto space-y-5 py-8">
-                {paragraphs.map((group, pIdx) => (
-                  <p
-                    key={group[0].id ?? pIdx}
-                    className="text-[17.5px] xl:text-[19px] leading-[2.05] tracking-[-0.008em] text-zinc-900 break-words"
-                  >
-                    {group.map((utt, uIdx) => {
-                      const visibleSpans = filterSpansForThreshold(utt.spans, threshold, knownKeys);
-                      const prevSeenLen = seenLenByUttRef.current.get(utt.id) ?? 0;
-                      const sep = uIdx > 0 ? joinSeparator(group[uIdx - 1].text, utt.text) : "";
-                      return (
-                        <span key={utt.id}>
-                          {sep}
-                          <span
-                            data-utt-clause={utt.id}
-                            className={utt.isPartial ? "text-zinc-500" : undefined}
-                          >
-                            {renderHighlightedText(
-                              utt.id,
-                              utt.text,
-                              visibleSpans,
-                              prevSeenLen,
-                              phraseColorMap,
-                              activePhraseKey,
-                              onSelectPhrase,
-                              onHoverPhrase,
-                            )}
-                            {utt.isPartial && (
-                              <span
-                                data-utt-partial-tail={utt.id}
-                                className="ml-0.5 inline-block h-4 w-[1.5px] align-middle bg-zinc-400 animate-pulse"
-                              />
-                            )}
-                          </span>
-                        </span>
-                      );
-                    })}
-                  </p>
-                ))}
+              <div ref={proseRef} className="my-auto py-8">
+                {renderedParagraphs.map((para, pIdx) => {
+                  const isLast = pIdx === renderedParagraphs.length - 1;
+                  return (
+                    <div
+                      key={para.id}
+                      aria-hidden={para.isFadingOut || undefined}
+                      data-paragraph-fading={para.isFadingOut ? "true" : undefined}
+                      className={`grid transition-[grid-template-rows,opacity,transform,margin] duration-[620ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                        para.isFadingOut
+                          ? "pointer-events-none mb-0 -translate-y-2 grid-rows-[0fr] opacity-0"
+                          : `${isLast ? "mb-0" : "mb-5"} translate-y-0 grid-rows-[1fr] opacity-100`
+                      }`}
+                    >
+                      <div className="overflow-hidden">
+                        <p className="text-[17.5px] xl:text-[19px] leading-[2.05] tracking-[-0.008em] text-zinc-900 break-words">
+                          {para.utterances.map((utt, uIdx) => {
+                            const visibleSpans = filterSpansForThreshold(
+                              utt.spans,
+                              threshold,
+                              knownKeys,
+                            );
+                            const prevSeenLen = seenLenByUttRef.current.get(utt.id) ?? 0;
+                            const sep =
+                              uIdx > 0
+                                ? joinSeparator(para.utterances[uIdx - 1].text, utt.text)
+                                : "";
+                            return (
+                              <span key={utt.id}>
+                                {sep}
+                                <span
+                                  data-utt-clause={utt.id}
+                                  className={utt.isPartial ? "text-zinc-500" : undefined}
+                                >
+                                  {renderHighlightedText(
+                                    utt.id,
+                                    utt.text,
+                                    visibleSpans,
+                                    prevSeenLen,
+                                    phraseColorMap,
+                                    activePhraseKey,
+                                    onSelectPhrase,
+                                    onHoverPhrase,
+                                  )}
+                                  {utt.isPartial && (
+                                    <span
+                                      data-utt-partial-tail={utt.id}
+                                      className="ml-0.5 inline-block h-4 w-[1.5px] align-middle bg-zinc-400 animate-pulse"
+                                    />
+                                  )}
+                                </span>
+                              </span>
+                            );
+                          })}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -962,10 +1162,10 @@ export function SpatialStage({
       </div>
 
       {/* Narrow-Viewport Fallback Shelf (< 960px where left/right wings don't fit) */}
-      {!layout.spatialMode && visibleGlosses.length > 0 && (
+      {!layout.spatialMode && presentGlosses.length > 0 && (
         <div className="editorial-scroll relative z-20 max-h-[34vh] shrink-0 overflow-y-auto border-t border-[#e5e2da] bg-[#f4f2ec] px-4 py-3">
           <div className="mx-auto grid max-w-2xl grid-cols-1 gap-2.5 sm:grid-cols-2">
-            {visibleGlosses.map((entry, idx) => {
+            {presentGlosses.map((entry, idx) => {
               const colorIdx = phraseColorMap.get(entry.key) ?? idx;
               const seqNum = colorIdx + 1;
               const color = getGlossColor(colorIdx);
@@ -1119,7 +1319,7 @@ export function SpatialStage({
                   All Session Annotations
                 </h2>
                 <p className="mt-0.5 text-[11px] text-zinc-500">
-                  Click any term to jump to it in the transcript.
+                  Live notes plus earlier explanations faded from the 2-paragraph stage.
                 </p>
               </div>
               <button

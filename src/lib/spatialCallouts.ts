@@ -1,3 +1,5 @@
+import { normalizePhraseKey, type GlossEntry, type Utterance } from "../types";
+
 export interface RectBox {
   left: number;
   top: number;
@@ -388,5 +390,132 @@ export function computeSpatialCallouts(params: {
     cardWidth,
     placements,
     overflowKeys,
+  };
+}
+
+export interface RenderedParagraph {
+  id: string;
+  utterances: Utterance[];
+  /** True for the paragraph that just aged past the present window and is fading/collapsing out */
+  isFadingOut: boolean;
+}
+
+export interface PresentWindowResult {
+  /** Active paragraphs plus at most 1 just-expired paragraph kept mounted briefly for smooth fade/collapse */
+  renderedParagraphs: RenderedParagraph[];
+  /** Glosses tied to the active present paragraphs (by utteranceId or re-mentioned span key) */
+  presentGlosses: GlossEntry[];
+  /** Older glosses outside the active present window (still browsable in the archive drawer) */
+  retiredGlosses: GlossEntry[];
+  /** Count of paragraphs older than the present window */
+  hiddenParagraphCount: number;
+}
+
+const PARAGRAPH_GAP_MS = 12_000;
+const PARAGRAPH_MAX_VISUAL_WEIGHT = 220;
+
+export function visualTextWeight(text: string): number {
+  let w = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    // CJK Unified Ideographs & full-width punctuation take ~2x horizontal width of Latin chars
+    const isWide =
+      (code >= 0x3400 && code <= 0x9fff) ||
+      (code >= 0xf900 && code <= 0xfaff) ||
+      (code >= 0x3000 && code <= 0x303f) ||
+      (code >= 0xff00 && code <= 0xffef);
+    w += isWide ? 2 : 1;
+  }
+  return w;
+}
+
+/**
+ * Groups live utterances into readable editorial paragraphs.
+ * Starts a new paragraph after a natural pause (>12s) OR once a finalized paragraph
+ * reaches comfortable reading length (~220 weighted characters) during continuous speech.
+ */
+export function groupUtterancesIntoParagraphs(utterances: Utterance[]): Utterance[][] {
+  const groups: Utterance[][] = [];
+  let currentWeight = 0;
+
+  for (const utt of utterances) {
+    const currentGroup = groups[groups.length - 1];
+    if (!currentGroup) {
+      groups.push([utt]);
+      currentWeight = visualTextWeight(utt.text);
+      continue;
+    }
+
+    const prev = currentGroup[currentGroup.length - 1];
+    const hasPauseGap = utt.createdAt - prev.createdAt > PARAGRAPH_GAP_MS;
+    const hitLengthBreak = !prev.isPartial && currentWeight >= PARAGRAPH_MAX_VISUAL_WEIGHT;
+
+    if (hasPauseGap || hitLengthBreak) {
+      groups.push([utt]);
+      currentWeight = visualTextWeight(utt.text);
+    } else {
+      currentGroup.push(utt);
+      currentWeight += visualTextWeight(utt.text) + 1;
+    }
+  }
+
+  return groups;
+}
+
+/**
+ * Keeps the spatial stage focused on a real-time present window of the most recent
+ * `maxPresentParagraphs` (default 2) paragraphs and their associated explanations.
+ * Retains 1 just-expired paragraph in `renderedParagraphs` with `isFadingOut: true`
+ * so the UI can smoothly dissolve and collapse it without layout jumps.
+ */
+export function selectPresentWindow(params: {
+  paragraphs: Utterance[][];
+  visibleGlosses: GlossEntry[];
+  maxPresentParagraphs?: number;
+}): PresentWindowResult {
+  const { paragraphs, visibleGlosses, maxPresentParagraphs = 2 } = params;
+  const maxPresent = Math.max(1, maxPresentParagraphs);
+
+  const activeStartIdx = Math.max(0, paragraphs.length - maxPresent);
+  const renderStartIdx = Math.max(0, paragraphs.length - (maxPresent + 1));
+
+  const renderedParagraphs: RenderedParagraph[] = paragraphs
+    .slice(renderStartIdx)
+    .map((group, offset) => {
+      const absIdx = renderStartIdx + offset;
+      return {
+        id: group[0]?.id ?? `para_${absIdx}`,
+        utterances: group,
+        isFadingOut: absIdx < activeStartIdx,
+      };
+    });
+
+  const presentUttIds = new Set<string>();
+  const presentSpanKeys = new Set<string>();
+  for (let i = activeStartIdx; i < paragraphs.length; i++) {
+    for (const utt of paragraphs[i]) {
+      presentUttIds.add(utt.id);
+      for (const sp of utt.spans) {
+        const key = normalizePhraseKey(sp.phrase);
+        if (key) presentSpanKeys.add(key);
+      }
+    }
+  }
+
+  const presentGlosses: GlossEntry[] = [];
+  const retiredGlosses: GlossEntry[] = [];
+  for (const g of visibleGlosses) {
+    if (presentUttIds.has(g.utteranceId) || presentSpanKeys.has(g.key)) {
+      presentGlosses.push(g);
+    } else {
+      retiredGlosses.push(g);
+    }
+  }
+
+  return {
+    renderedParagraphs,
+    presentGlosses,
+    retiredGlosses,
+    hiddenParagraphCount: activeStartIdx,
   };
 }

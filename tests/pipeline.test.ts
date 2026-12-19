@@ -57,7 +57,9 @@ import {
 import {
   buildConnectorPath,
   computeSpatialCallouts,
+  groupUtterancesIntoParagraphs,
   resolveColumnVerticalPositions,
+  selectPresentWindow,
 } from "../src/lib/spatialCallouts";
 import {
   buildFiveParagraphTechDemo,
@@ -1329,5 +1331,101 @@ describe("Pricing, telemetry, simulator & mock trigger", () => {
       expect(g.gloss).toContain("EN:");
       expect(g.gloss).toContain("中文:");
     }
+
+    // 5-paragraph demo groups cleanly into 5 separate paragraphs and present window keeps only last 2 active
+    const demoParagraphs = groupUtterancesIntoParagraphs(demo.utterances);
+    expect(demoParagraphs).toHaveLength(5);
+
+    const win5 = selectPresentWindow({
+      paragraphs: demoParagraphs,
+      visibleGlosses: demo.glosses,
+      maxPresentParagraphs: 2,
+    });
+    expect(win5.hiddenParagraphCount).toBe(3);
+    expect(win5.renderedParagraphs).toHaveLength(3); // P3 fading out + P4 & P5 active
+    expect(win5.renderedParagraphs[0].isFadingOut).toBe(true);
+    expect(win5.renderedParagraphs[1].isFadingOut).toBe(false);
+    expect(win5.renderedParagraphs[2].isFadingOut).toBe(false);
+
+    // Every present gloss belongs to P4 or P5; P1-P3 glosses retire cleanly into archive
+    const activeIds = new Set([demo.utterances[3].id, demo.utterances[4].id]);
+    expect(win5.presentGlosses.length).toBeGreaterThan(0);
+    expect(win5.retiredGlosses.length).toBeGreaterThan(0);
+    expect(win5.presentGlosses.every((g) => activeIds.has(g.utteranceId))).toBe(true);
+    expect(win5.retiredGlosses.every((g) => !activeIds.has(g.utteranceId))).toBe(true);
+
+    // Continuous finalized speech without a 12s pause still breaks into paragraphs once visual weight >= 220
+    const longSentence =
+      "We scale prefill throughput using FlashAttention and KV cache compression while avoiding tail latency spikes across every GPU shard.";
+    const continuousUtts = [
+      {
+        id: "u1",
+        text: `${longSentence} ${longSentence}`,
+        isPartial: false,
+        domain: "tech" as const,
+        spans: [{ phrase: "KV cache", start: 49, end: 57, depth: 0.72, conf: 0.9 }],
+        createdAt: 1000,
+      },
+      {
+        id: "u2",
+        text: `${longSentence} ${longSentence}`,
+        isPartial: false,
+        domain: "tech" as const,
+        spans: [{ phrase: "FlashAttention", start: 30, end: 44, depth: 0.74, conf: 0.9 }],
+        createdAt: 2000,
+      },
+      {
+        id: "u3",
+        text: "Now we revisit KV cache eviction policies during long-context decoding.",
+        isPartial: false,
+        domain: "tech" as const,
+        spans: [{ phrase: "KV cache", start: 15, end: 23, depth: 0.72, conf: 0.9 }],
+        createdAt: 3000,
+      },
+    ];
+    const continuousParas = groupUtterancesIntoParagraphs(continuousUtts);
+    expect(continuousParas).toHaveLength(3);
+
+    // Re-mentioned term from P1 ("KV cache") stays live in P3 instead of retiring
+    const rementionWin = selectPresentWindow({
+      paragraphs: continuousParas,
+      visibleGlosses: [
+        {
+          id: "g_kv",
+          key: "kv cache",
+          phrase: "KV cache",
+          context: continuousUtts[0].text,
+          utteranceId: "u1",
+          domain: "tech",
+          depth: 0.72,
+          level: "L1",
+          lang: "AUTO",
+          gloss: "EN: Cached attention states.\n中文: 缓存注意力键值。",
+          status: "done",
+          provider: "mock",
+          model: "mock",
+          createdAt: 1000,
+        },
+        {
+          id: "g_old",
+          key: "only in p1",
+          phrase: "only in p1",
+          context: continuousUtts[0].text,
+          utteranceId: "u1",
+          domain: "tech",
+          depth: 0.72,
+          level: "L1",
+          lang: "AUTO",
+          gloss: "EN: Old term.\n中文: 旧术语。",
+          status: "done",
+          provider: "mock",
+          model: "mock",
+          createdAt: 1000,
+        },
+      ],
+      maxPresentParagraphs: 2,
+    });
+    expect(rementionWin.presentGlosses.map((g) => g.key)).toEqual(["kv cache"]);
+    expect(rementionWin.retiredGlosses.map((g) => g.key)).toEqual(["only in p1"]);
   });
 });

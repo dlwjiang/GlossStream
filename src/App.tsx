@@ -3,7 +3,6 @@ import { ApiKeyModal } from "./components/ApiKeyModal";
 import { HeaderBar } from "./components/HeaderBar";
 import { MetaPromptPanel } from "./components/MetaPromptPanel";
 import { PipelineToolbar } from "./components/PipelineToolbar";
-import { ProjectorFxOverlay } from "./components/ProjectorFxOverlay";
 import { SpatialStage } from "./components/SpatialStage";
 import { TelemetryBar } from "./components/TelemetryBar";
 import { type LiveAudioSignal } from "./components/LiveWaveformBar";
@@ -61,7 +60,6 @@ import {
   type PipelineConfig,
   type ScoredSpan,
   type TelemetryEvent,
-  type ThrowAnimationEvent,
   type TriggerResult,
   type Utterance,
 } from "./types";
@@ -78,7 +76,6 @@ export function App() {
   const initialPrefs = useMemo(() => loadPrefs(), []);
   const [threshold, setThreshold] = useState<number>(initialPrefs.threshold);
   const [lang, setLang] = useState<LangPref>(initialPrefs.lang);
-  const [liveFx, setLiveFx] = useState<boolean>(initialPrefs.liveFx);
   const [refilterMs, setRefilterMs] = useState<number>(0);
 
   const [keysOpen, setKeysOpen] = useState(false);
@@ -96,10 +93,6 @@ export function App() {
   const [glosses, setGlosses] = useState<GlossEntry[]>([]);
   const [focusedPhraseKey, setFocusedPhraseKey] = useState<string | null>(null);
   const [hoveredPhraseKey, setHoveredPhraseKey] = useState<string | null>(null);
-  const [throwEvents, setThrowEvents] = useState<ThrowAnimationEvent[]>([]);
-  const [newlyCaughtKeys, setNewlyCaughtKeys] = useState<Set<string>>(() => new Set());
-  const [freshGlossIds, setFreshGlossIds] = useState<Set<string>>(() => new Set());
-  const [justFinishedGlossIds, setJustFinishedGlossIds] = useState<Set<string>>(() => new Set());
   const [telemetry, setTelemetry] = useState<TelemetryEvent[]>([]);
   const sessionStartedRef = useRef<number>(Date.now());
 
@@ -126,12 +119,10 @@ export function App() {
   const configRef = useRef(config);
   const keysRef = useRef(effectiveKeys);
   const thresholdRef = useRef(threshold);
-  const liveFxRef = useRef(liveFx);
   const metaPromptRef = useRef(metaPrompt);
   const knownSetRef = useRef<Set<string>>(new Set(knownTerms));
   const glossedKeysRef = useRef<Set<string>>(new Set());
   const phraseColorIndexRef = useRef<Map<string, number>>(new Map());
-  const fxTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const activeAbortRef = useRef<Set<AbortController>>(new Set());
 
   const simRef = useRef<LiveTalkSimulator | null>(null);
@@ -220,102 +211,8 @@ export function App() {
 
   useEffect(() => {
     thresholdRef.current = threshold;
-    liveFxRef.current = liveFx;
-    savePrefs({ threshold, lang, liveFx });
-  }, [threshold, lang, liveFx]);
-
-  const scheduleFxTimer = useCallback((fn: () => void, delayMs: number) => {
-    const id = setTimeout(() => {
-      fxTimersRef.current.delete(id);
-      fn();
-    }, delayMs);
-    fxTimersRef.current.add(id);
-  }, []);
-
-  const getOrAssignColorIdx = useCallback((key: string): number => {
-    const existing = phraseColorIndexRef.current.get(key);
-    if (existing !== undefined) return existing;
-    const nextIdx = phraseColorIndexRef.current.size;
-    phraseColorIndexRef.current.set(key, nextIdx);
-    return nextIdx;
-  }, []);
-
-  const emitConceptCatchFx = useCallback(
-    (utteranceId: string, phrase: string, key: string) => {
-      const colorIdx = getOrAssignColorIdx(key);
-      if (!liveFxRef.current) return;
-
-      // 1) Brief golden "!" surprise pop above the caught phrase in the transcript
-      setNewlyCaughtKeys((prev) => {
-        const next = new Set(prev);
-        next.add(key);
-        return next;
-      });
-      scheduleFxTimer(() => {
-        setNewlyCaughtKeys((prev) => {
-          if (!prev.has(key)) return prev;
-          const next = new Set(prev);
-          next.delete(key);
-          return next;
-        });
-      }, 920);
-
-      // 2) Launch a parabolic flying concept chip from Transcript -> Gloss Board
-      const throwId = `thr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-      setThrowEvents((prev) => [
-        ...prev.slice(-16),
-        {
-          id: throwId,
-          utteranceId,
-          phrase,
-          key,
-          colorIdx,
-          createdAt: Date.now(),
-        },
-      ]);
-    },
-    [getOrAssignColorIdx, scheduleFxTimer],
-  );
-
-  const markGlossFreshFx = useCallback(
-    (entryId: string, durationMs = 1900) => {
-      if (!liveFxRef.current) return;
-      setFreshGlossIds((prev) => {
-        const next = new Set(prev);
-        next.add(entryId);
-        return next;
-      });
-      scheduleFxTimer(() => {
-        setFreshGlossIds((prev) => {
-          if (!prev.has(entryId)) return prev;
-          const next = new Set(prev);
-          next.delete(entryId);
-          return next;
-        });
-      }, durationMs);
-    },
-    [scheduleFxTimer],
-  );
-
-  const markGlossFinishedFx = useCallback(
-    (entryId: string) => {
-      if (!liveFxRef.current) return;
-      setJustFinishedGlossIds((prev) => {
-        const next = new Set(prev);
-        next.add(entryId);
-        return next;
-      });
-      scheduleFxTimer(() => {
-        setJustFinishedGlossIds((prev) => {
-          if (!prev.has(entryId)) return prev;
-          const next = new Set(prev);
-          next.delete(entryId);
-          return next;
-        });
-      }, 850);
-    },
-    [scheduleFxTimer],
-  );
+    savePrefs({ threshold, lang, liveFx: false });
+  }, [threshold, lang]);
 
   const recordTelemetry = useCallback((ev: Omit<TelemetryEvent, "timestamp">) => {
     setTelemetry((prev) => [...prev.slice(-240), { ...ev, timestamp: Date.now() }]);
@@ -512,7 +409,6 @@ export function App() {
               : g,
           ),
         );
-        markGlossFinishedFx(entryId);
 
         recordTelemetry({
           kind: "gloss",
@@ -538,7 +434,7 @@ export function App() {
         activeAbortRef.current.delete(ac);
       }
     },
-    [markGlossFinishedFx, recordTelemetry],
+    [recordTelemetry],
   );
 
   const processUtterance = useCallback(
@@ -637,22 +533,13 @@ export function App() {
             knownSetRef.current,
           );
           for (const sp of activeSpans) {
-            const spKey = normalizePhraseKey(sp.phrase);
-            const isNewForGloss =
-              !glossedKeysRef.current.has(spKey) && !knownSetRef.current.has(spKey);
             if (!isPartial) {
-              if (isNewForGloss) {
-                emitConceptCatchFx(utteranceId, sp.phrase, spKey);
-              }
               void triggerGlossForSpan(utteranceId, cleaned, trig.domain, sp, recentContextSnapshot);
             } else if (
               trig.provider === "glosstrigger-v2" &&
               sp.end <= cleaned.length - 4 &&
               sp.conf >= 0.55
             ) {
-              if (isNewForGloss) {
-                emitConceptCatchFx(utteranceId, sp.phrase, spKey);
-              }
               void triggerGlossForSpan(utteranceId, cleaned, trig.domain, sp, recentContextSnapshot);
             }
           }
@@ -832,8 +719,6 @@ export function App() {
               createdAt: Date.now(),
             };
             setGlosses((prev) => [entry, ...prev]);
-            emitConceptCatchFx(utteranceId, item.span.phrase, key);
-            markGlossFreshFx(entryId, 1800);
           };
 
           try {
@@ -972,12 +857,6 @@ export function App() {
           knownSetRef.current,
         );
         for (const sp of activeSpans) {
-          const spKey = normalizePhraseKey(sp.phrase);
-          const isNewForGloss =
-            !glossedKeysRef.current.has(spKey) && !knownSetRef.current.has(spKey);
-          if (isNewForGloss) {
-            emitConceptCatchFx(utteranceId, sp.phrase, spKey);
-          }
           void triggerGlossForSpan(utteranceId, slice.text, trig.domain, sp, clauseContext);
         }
       } catch (err) {
@@ -987,7 +866,7 @@ export function App() {
         finishScanSlot();
       }
     },
-    [emitConceptCatchFx, markGlossFreshFx, recordTelemetry, runStage2Trigger, triggerGlossForSpan],
+    [recordTelemetry, runStage2Trigger, triggerGlossForSpan],
   );
 
   const handleThresholdChange = useCallback(
@@ -1308,8 +1187,6 @@ export function App() {
     setMicLevel(0);
     for (const ac of activeAbortRef.current) ac.abort();
     activeAbortRef.current.clear();
-    for (const tid of fxTimersRef.current) clearTimeout(tid);
-    fxTimersRef.current.clear();
     setIsSimulating(false);
     setIsDemoStreaming(false);
     setIsMicActive(false);
@@ -1317,10 +1194,6 @@ export function App() {
     setGlosses([]);
     setFocusedPhraseKey(null);
     setHoveredPhraseKey(null);
-    setThrowEvents([]);
-    setNewlyCaughtKeys(new Set());
-    setFreshGlossIds(new Set());
-    setJustFinishedGlossIds(new Set());
     glossedKeysRef.current.clear();
     phraseColorIndexRef.current.clear();
     rollingScanStateRef.current.clear();
@@ -1346,16 +1219,10 @@ export function App() {
     demoStreamerRef.current?.stop();
     for (const ac of activeAbortRef.current) ac.abort();
     activeAbortRef.current.clear();
-    for (const tid of fxTimersRef.current) clearTimeout(tid);
-    fxTimersRef.current.clear();
     setIsSimulating(false);
     setBannerError(null);
     setFocusedPhraseKey(null);
     setHoveredPhraseKey(null);
-    setThrowEvents([]);
-    setNewlyCaughtKeys(new Set());
-    setFreshGlossIds(new Set());
-    setJustFinishedGlossIds(new Set());
     glossedKeysRef.current.clear();
     phraseColorIndexRef.current.clear();
     rollingScanStateRef.current.clear();
@@ -1377,11 +1244,9 @@ export function App() {
           return next;
         });
       },
-      onTermCaught: (uttId, span, entry) => {
+      onTermCaught: (_uttId, _span, entry) => {
         glossedKeysRef.current.add(entry.key);
         setGlosses((prev) => [entry, ...prev.filter((g) => g.id !== entry.id)]);
-        emitConceptCatchFx(uttId, span.phrase, entry.key);
-        markGlossFreshFx(entry.id, 1700);
       },
       onGlossDelta: (entryId, text) => {
         setGlosses((prev) =>
@@ -1392,13 +1257,12 @@ export function App() {
         setGlosses((prev) =>
           prev.map((g) => (g.id === entryId ? { ...g, status: "done" } : g)),
         );
-        markGlossFinishedFx(entryId);
       },
       onComplete: () => {
         setIsDemoStreaming(false);
       },
     });
-  }, [emitConceptCatchFx, isDemoStreaming, markGlossFinishedFx, markGlossFreshFx]);
+  }, [isDemoStreaming]);
 
   const handleRestoreKnown = useCallback((termKey: string) => {
     setKnownTerms((prev) => prev.filter((k) => k !== termKey));
@@ -1414,7 +1278,6 @@ export function App() {
       geminiLiveAsrRef.current?.stop();
       waveformTapRef.current?.stop();
       for (const ac of activeAbortRef.current) ac.abort();
-      for (const tid of fxTimersRef.current) clearTimeout(tid);
     };
   }, []);
 
@@ -1472,28 +1335,6 @@ export function App() {
 
   const activePhraseKey = hoveredPhraseKey ?? focusedPhraseKey;
 
-  const scanningUttIds = useMemo(
-    () => utterances.filter((u) => u.isScanning).map((u) => u.id),
-    [utterances],
-  );
-  const newlyCaughtKeyList = useMemo(() => Array.from(newlyCaughtKeys), [newlyCaughtKeys]);
-  const streamingGlossIds = useMemo(
-    () => new Set(glosses.filter((g) => g.status === "streaming").map((g) => g.id)),
-    [glosses],
-  );
-  const activeScribeGlossIds = useMemo(() => {
-    const ids = new Set<string>(streamingGlossIds);
-    for (const id of freshGlossIds) ids.add(id);
-    return Array.from(ids);
-  }, [streamingGlossIds, freshGlossIds]);
-  const finishedSparkGlossIds = useMemo(
-    () => Array.from(justFinishedGlossIds),
-    [justFinishedGlossIds],
-  );
-  const handleThrowComplete = useCallback((id: string) => {
-    setThrowEvents((prev) => prev.filter((item) => item.id !== id));
-  }, []);
-
   return (
     <div className="relative flex min-h-dvh w-screen flex-col bg-[#f7f6f2] text-zinc-900 lg:h-dvh lg:overflow-hidden">
       {/* Slim Top Command Bar (~48px) */}
@@ -1517,8 +1358,6 @@ export function App() {
         isMicActive={isMicActive}
         micLevel={micLevel}
         onToggleMic={() => void handleToggleMic()}
-        liveFx={liveFx}
-        onToggleLiveFx={() => setLiveFx((v) => !v)}
         onClear={handleClear}
         onOpenKeys={() => setKeysOpen(true)}
       />
@@ -1618,18 +1457,6 @@ export function App() {
           onSubmitText={(txt) => void processUtterance(`txt_${Date.now()}`, txt, false)}
         />
       </main>
-
-      {/* Transparent Overhead-Projector Animation Layer (zero impact on underlying text/card layout) */}
-      <ProjectorFxOverlay
-        enabled={liveFx}
-        scanningUttIds={scanningUttIds}
-        newlyCaughtKeys={newlyCaughtKeyList}
-        activeScribeGlossIds={activeScribeGlossIds}
-        streamingGlossIds={streamingGlossIds}
-        finishedSparkGlossIds={finishedSparkGlossIds}
-        throwEvents={throwEvents}
-        onThrowComplete={handleThrowComplete}
-      />
 
       {/* Slim Bottom Telemetry & Known-Terms Strip (~30px) */}
       <TelemetryBar
