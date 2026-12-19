@@ -903,11 +903,11 @@ export function SpatialStage({
         </div>
       </div>
 
-      {/* SVG Leader-Line Layer connecting highlighted words to surrounding callout cards */}
+      {/* SVG Leader-Line Layer connecting highlighted words to surrounding callout cards (renders behind text) */}
       {layout.spatialMode && (layout.placements.length > 0 || fadingCallouts.length > 0) && (
         <svg
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 z-20 h-full w-full overflow-visible"
+          className="pointer-events-none absolute inset-0 z-10 h-full w-full overflow-visible"
         >
           {fadingCallouts.map((fc) => {
             if (!fc.placement.connector) return null;
@@ -958,7 +958,7 @@ export function SpatialStage({
             const colorIdx = phraseColorMap.get(p.key) ?? 0;
             const color = getGlossColor(colorIdx);
             const isActive = activePhraseKey === p.key;
-            const lineOpacity = isActive ? 1 : hasAnyActive ? 0.2 : 0.72;
+            const lineOpacity = isActive ? 1 : hasAnyActive ? 0.18 : 0.58;
             const strokeColor = isActive ? color.dot : color.border;
 
             return (
@@ -1107,11 +1107,11 @@ export function SpatialStage({
           );
         })}
 
-      {/* Horizontally & Vertically Centered Main Speech Body */}
-      <div className="relative z-10 flex flex-1 min-h-0 flex-col items-center px-4 pt-11 pb-2">
+      {/* Horizontally & Vertically Centered Main Speech Body (renders above tethers) */}
+      <div className="pointer-events-none relative z-20 flex flex-1 min-h-0 flex-col items-center px-4 pt-11 pb-2">
         <div
           ref={centerColRef}
-          className="relative flex w-full max-w-[520px] xl:max-w-[580px] 2xl:max-w-[620px] flex-1 min-h-0 flex-col"
+          className="pointer-events-auto relative flex w-full max-w-[520px] xl:max-w-[580px] 2xl:max-w-[620px] flex-1 min-h-0 flex-col"
         >
           <div
             ref={scrollRef}
