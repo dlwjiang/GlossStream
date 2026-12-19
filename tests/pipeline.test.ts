@@ -30,6 +30,14 @@ import {
   sampleRingInterpolated,
 } from "../src/components/LiveWaveformBar";
 import { tokenizeForWave } from "../src/components/TranscriptPane";
+import {
+  computeAppearCharFrame,
+  computeDisappearCharFrame,
+  morphGlyph,
+  scheduleUtteranceWaveBirths,
+  WAVE_APPEAR_DURATION_MS,
+  WAVE_DISAPPEAR_TOTAL_MS,
+} from "../src/lib/textWave";
 import { downsampleToRate } from "../src/lib/providers/audioCapture";
 import {
   buildOpenAIRealtimeSessionUpdate,
@@ -1500,5 +1508,68 @@ describe("Pricing, telemetry, simulator & mock trigger", () => {
     }
     expect(lastSettled).toBe(true);
     expect(finalY).toBeCloseTo(320, 1);
+  });
+
+  it("drives acxIntro-style character appear/disappear waves with immutable birth timestamps", () => {
+    // Harmonic glyph morphing preserves case/digits/CJK and skips whitespace/punctuation
+    expect(morphGlyph("a", 7)).toMatch(/^[eoau]$/);
+    expect(morphGlyph("A", 7)).toMatch(/^[EOAU]$/);
+    expect(morphGlyph("5", 3)).toMatch(/^[0-9]$/);
+    expect(morphGlyph("数", 5)).toMatch(/^[\u4e00-\u9fff]$/);
+    expect(morphGlyph(" ", 5)).toBeNull();
+    expect(morphGlyph("。", 5)).toBeNull();
+
+    // Immutable birth schedule across progressive chunk growth
+    const births1 = scheduleUtteranceWaveBirths(undefined, 5, 1000);
+    expect(births1).toHaveLength(5);
+    expect(births1[0]).toBe(1000);
+    expect(births1[4]).toBeGreaterThan(births1[0]);
+
+    const births2 = scheduleUtteranceWaveBirths(births1, 10, 1180);
+    expect(births2.slice(0, 5)).toEqual(births1); // Earlier chars never reset or abort
+    expect(births2[5]).toBeGreaterThanOrEqual(1180);
+    expect(births2[9]).toBeGreaterThan(births2[5]);
+
+    // Appear wave: hidden before birth -> rising with baseline clip -> settled plain glyph
+    const pending = computeAppearCharFrame("量", births1[3], 1000, 3);
+    expect(pending.hidden).toBe(true);
+    expect(pending.opacity).toBe(0);
+    expect(pending.yPercent).toBeGreaterThan(50);
+
+    const midRise = computeAppearCharFrame("量", births1[0], 1000 + 140, 0);
+    expect(midRise.settled).toBe(false);
+    expect(midRise.hidden).toBe(false);
+    expect(midRise.yPercent).toBeGreaterThan(0);
+    expect(midRise.yPercent).toBeLessThan(72);
+    expect(midRise.opacity).toBeGreaterThan(0.2);
+
+    const doneAppear = computeAppearCharFrame(
+      "量",
+      births1[0],
+      1000 + WAVE_APPEAR_DURATION_MS + 10,
+      0,
+    );
+    expect(doneAppear.settled).toBe(true);
+    expect(doneAppear.yPercent).toBe(0);
+    expect(doneAppear.opacity).toBe(1);
+    expect(doneAppear.displayChar).toBe("量");
+
+    // Disappear wave: left chars sink before right chars, then vanish cleanly
+    const fadeStart = 5000;
+    const earlyLeft = computeDisappearCharFrame("同", 0, 20, fadeStart, fadeStart + 180);
+    const earlyRight = computeDisappearCharFrame("刚", 19, 20, fadeStart, fadeStart + 180);
+    expect(earlyLeft.settled).toBe(false);
+    expect(earlyLeft.yPercent).toBeGreaterThan(0);
+    expect(earlyRight.settled).toBe(true); // Wave hasn't reached right end yet
+
+    const fullyGone = computeDisappearCharFrame(
+      "刚",
+      19,
+      20,
+      fadeStart,
+      fadeStart + WAVE_DISAPPEAR_TOTAL_MS + 10,
+    );
+    expect(fullyGone.hidden).toBe(true);
+    expect(fullyGone.opacity).toBe(0);
   });
 });

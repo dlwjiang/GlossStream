@@ -22,10 +22,16 @@ import {
   X,
 } from "lucide-react";
 import { LiveWaveformBar, type LiveAudioSignal } from "./LiveWaveformBar";
-import { tokenizeForWave } from "./TranscriptPane";
 import { getGlossColor } from "../lib/glossColors";
 import { filterSpansForThreshold } from "../lib/glosstrigger";
 import { parseBilingualGloss } from "../lib/providers/prompts";
+import {
+  computeAppearCharFrame,
+  computeDisappearCharFrame,
+  scheduleUtteranceWaveBirths,
+  WAVE_APPEAR_DURATION_MS,
+  WAVE_DISAPPEAR_TOTAL_MS,
+} from "../lib/textWave";
 import {
   computeSpatialCallouts,
   groupUtterancesIntoParagraphs,
@@ -124,42 +130,142 @@ function joinSeparator(prevText: string, nextText: string): string {
   return " ";
 }
 
-function renderWavePlainSlice(
+interface WaveRenderContext {
+  births: readonly number[];
+  nowMs: number;
+  isFadingOut: boolean;
+  paraCharOffset: number;
+  paraTotalChars: number;
+  fadeStartAt: number;
+  reducedMotion: boolean;
+}
+
+function renderWaveSlice(
   utteranceId: string,
   slice: string,
   sliceStartOffset: number,
-  prevSeenLen: number,
-  waveCounter: { count: number },
+  wave: WaveRenderContext,
 ): ReactNode {
   if (!slice) return null;
-  if (sliceStartOffset + slice.length <= prevSeenLen) {
-    return slice;
+  if (wave.reducedMotion) {
+    return wave.isFadingOut ? null : slice;
   }
 
-  const tokens = tokenizeForWave(slice);
-  return tokens.map((tok) => {
-    const absEnd = sliceStartOffset + tok.end;
-    const isFresh = absEnd > prevSeenLen && tok.text.trim().length > 0;
-    if (!isFresh) {
-      return (
-        <span key={`${utteranceId}_s_${sliceStartOffset + tok.start}`}>
-          {tok.text}
-        </span>
+  // Fast path: when appearing and every char in this slice has finished rising, return plain native text
+  if (!wave.isFadingOut) {
+    const lastIdx = sliceStartOffset + slice.length - 1;
+    const lastBirth = wave.births[lastIdx] ?? 0;
+    if (wave.nowMs - lastBirth >= WAVE_APPEAR_DURATION_MS) {
+      return slice;
+    }
+  }
+
+  // Tokenize into spaces, contiguous Latin/digit words (to prevent mid-word wrap), and single CJK/other chars
+  const units =
+    slice.match(/\s+|[A-Za-z0-9][A-Za-z0-9._'-]*|[\s\S]/g) ?? [slice];
+
+  const out: ReactNode[] = [];
+  let plainBuf = "";
+  let localOffset = 0;
+
+  const flushPlain = (keySuffix: number) => {
+    if (plainBuf) {
+      out.push(<span key={`${utteranceId}_pl_${sliceStartOffset}_${keySuffix}`}>{plainBuf}</span>);
+      plainBuf = "";
+    }
+  };
+
+  const evalChar = (ch: string, absIdx: number) => {
+    if (wave.isFadingOut) {
+      return computeDisappearCharFrame(
+        ch,
+        wave.paraCharOffset + absIdx,
+        wave.paraTotalChars,
+        wave.fadeStartAt,
+        wave.nowMs,
       );
     }
-    const idx = waveCounter.count;
-    waveCounter.count += 1;
-    const delayMs = Math.min(idx * 28, 260);
-    return (
-      <span
-        key={`${utteranceId}_w_${sliceStartOffset + tok.start}`}
-        className="word-wave-in"
-        style={{ animationDelay: `${delayMs}ms` }}
-      >
-        {tok.text}
-      </span>
+    const birthAt = wave.births[absIdx] ?? wave.nowMs;
+    return computeAppearCharFrame(ch, birthAt, wave.nowMs, absIdx);
+  };
+
+  for (const unit of units) {
+    const unitStart = sliceStartOffset + localOffset;
+    localOffset += unit.length;
+
+    // Preserve spaces natively so line wrapping stays identical to plain prose
+    if (/^\s+$/.test(unit)) {
+      plainBuf += unit;
+      continue;
+    }
+
+    if (unit.length === 1) {
+      const frame = evalChar(unit, unitStart);
+      if (frame.settled && !frame.hidden) {
+        plainBuf += unit;
+      } else {
+        flushPlain(unitStart);
+        out.push(
+          <span
+            key={`${utteranceId}_c_${unitStart}`}
+            className="wave-char-clip"
+            aria-hidden={frame.hidden ? "true" : undefined}
+          >
+            <span
+              className="wave-char-rise"
+              style={{
+                transform: `translate3d(0, ${frame.yPercent}%, 0)`,
+                opacity: frame.opacity,
+              }}
+            >
+              {frame.displayChar}
+            </span>
+          </span>,
+        );
+      }
+      continue;
+    }
+
+    // Multi-char Latin word: evaluate per character, keeping the word non-breaking while any char is active
+    const frames = Array.from(unit, (ch, ci) => evalChar(ch, unitStart + ci));
+    const allSettled = frames.every((f) => f.settled && !f.hidden);
+    if (allSettled) {
+      plainBuf += unit;
+      continue;
+    }
+
+    flushPlain(unitStart);
+    out.push(
+      <span key={`${utteranceId}_wd_${unitStart}`} className="inline-block whitespace-nowrap">
+        {frames.map((frame, ci) => {
+          const ch = unit[ci];
+          if (frame.settled && !frame.hidden) {
+            return ch;
+          }
+          return (
+            <span
+              key={ci}
+              className="wave-char-clip"
+              aria-hidden={frame.hidden ? "true" : undefined}
+            >
+              <span
+                className="wave-char-rise"
+                style={{
+                  transform: `translate3d(0, ${frame.yPercent}%, 0)`,
+                  opacity: frame.opacity,
+                }}
+              >
+                {frame.displayChar}
+              </span>
+            </span>
+          );
+        })}
+      </span>,
     );
-  });
+  }
+
+  flushPlain(sliceStartOffset + slice.length);
+  return out;
 }
 
 function renderSoftGlossText(text: string, prefix: string): ReactNode {
@@ -183,15 +289,14 @@ function renderHighlightedText(
   utteranceId: string,
   text: string,
   spans: ScoredSpan[],
-  prevSeenLen: number,
+  wave: WaveRenderContext,
   phraseColorMap: Map<string, number>,
   activePhraseKey: string | null,
   onSelectPhrase: (key: string) => void,
   onHoverPhrase: (key: string | null) => void,
 ) {
-  const waveCounter = { count: 0 };
   if (spans.length === 0) {
-    return renderWavePlainSlice(utteranceId, text, 0, prevSeenLen, waveCounter);
+    return renderWaveSlice(utteranceId, text, 0, wave);
   }
   const sorted = [...spans].sort((a, b) => a.start - b.start);
   const nodes: ReactNode[] = [];
@@ -202,13 +307,7 @@ function renderHighlightedText(
     if (sp.start > cursor) {
       nodes.push(
         <span key={`t_${cursor}`}>
-          {renderWavePlainSlice(
-            utteranceId,
-            text.slice(cursor, sp.start),
-            cursor,
-            prevSeenLen,
-            waveCounter,
-          )}
+          {renderWaveSlice(utteranceId, text.slice(cursor, sp.start), cursor, wave)}
         </span>,
       );
     }
@@ -217,6 +316,18 @@ function renderHighlightedText(
     const seqNum = colorIdx + 1;
     const color = getGlossColor(colorIdx);
     const isActive = activePhraseKey === key;
+
+    // Fade the underline smoothly in sync as the disappear wave passes through this span
+    let fadeUnderlineOpacity = 1;
+    if (wave.isFadingOut) {
+      const spanRatio =
+        wave.paraTotalChars > 1
+          ? (wave.paraCharOffset + (sp.start + sp.end) * 0.5) / (wave.paraTotalChars - 1)
+          : 0;
+      const localElapsed = wave.nowMs - (wave.fadeStartAt + spanRatio * 340);
+      fadeUnderlineOpacity =
+        localElapsed <= 0 ? 1 : Math.max(0, 1 - localElapsed / 280);
+    }
 
     nodes.push(
       <button
@@ -233,11 +344,16 @@ function renderHighlightedText(
             "--hl-line": isActive ? color.dot : color.border,
             "--hl-hover": color.bgHover,
             backgroundColor: isActive ? color.bgFocus : undefined,
+            backgroundSize:
+              wave.isFadingOut
+                ? `${Math.round(fadeUnderlineOpacity * 100)}% 1.5px`
+                : undefined,
+            animation: wave.isFadingOut ? "none" : undefined,
           } as CSSProperties
         }
         className="highlight-underline-sweep mx-[1px] inline cursor-pointer rounded-[3px] px-[3px] pb-[1px] text-left font-semibold text-zinc-950 transition-colors duration-150"
       >
-        {text.slice(sp.start, sp.end)}
+        {renderWaveSlice(utteranceId, text.slice(sp.start, sp.end), sp.start, wave)}
       </button>,
     );
     cursor = sp.end;
@@ -246,7 +362,7 @@ function renderHighlightedText(
   if (cursor < text.length) {
     nodes.push(
       <span key={`tail_${cursor}`}>
-        {renderWavePlainSlice(utteranceId, text.slice(cursor), cursor, prevSeenLen, waveCounter)}
+        {renderWaveSlice(utteranceId, text.slice(cursor), cursor, wave)}
       </span>,
     );
   }
@@ -435,7 +551,10 @@ export function SpatialStage({
   const cardRefs = useRef<Map<string, HTMLElement>>(new Map());
   const cardRoRef = useRef<ResizeObserver | null>(null);
   const sideMemoryRef = useRef<Map<string, "left" | "right">>(new Map());
-  const seenLenByUttRef = useRef<Map<string, number>>(new Map());
+  const charBirthsByUttRef = useRef<Map<string, number[]>>(new Map());
+  const paraFadeStartRef = useRef<Map<string, number>>(new Map());
+  const waveRafRef = useRef<number | null>(null);
+  const [waveNow, setWaveNow] = useState<number>(() => performance.now());
   const rafLoopRef = useRef<number | null>(null);
   const lastFrameAtRef = useRef<number>(0);
   const animUntilRef = useRef<number>(0);
@@ -500,25 +619,104 @@ export function SpatialStage({
     return pills.slice(0, 4);
   }, [activePreset]);
 
-  // Track seen utterance lengths for word-wave entrance animation & reset refs on clear
+  const reducedMotion = useMemo(
+    () =>
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+    [],
+  );
+
+  // Synchronously stamp birth times for any newly arrived characters and fade-start times
+  // for newly fading paragraphs so the very first paint begins at y=72%, opacity=0 (zero flash)
+  const renderNowMs = Math.max(waveNow, performance.now());
+  if (utterances.length > 0) {
+    const birthMap = charBirthsByUttRef.current;
+    for (const para of renderedParagraphs) {
+      for (const u of para.utterances) {
+        const prev = birthMap.get(u.id);
+        if (!prev || prev.length !== u.text.length) {
+          birthMap.set(u.id, scheduleUtteranceWaveBirths(prev, u.text.length, renderNowMs));
+        }
+      }
+      if (para.isFadingOut && !paraFadeStartRef.current.has(para.id)) {
+        paraFadeStartRef.current.set(para.id, renderNowMs);
+      }
+    }
+  }
+
+  // Drive smooth ~36fps rAF ticker ONLY while any visible character is actively rising or dissolving
   useEffect(() => {
     if (utterances.length === 0) {
-      seenLenByUttRef.current.clear();
+      charBirthsByUttRef.current.clear();
+      paraFadeStartRef.current.clear();
       sideMemoryRef.current.clear();
       interpolatedMapRef.current.clear();
       lastActiveCalloutsRef.current.clear();
       animUntilRef.current = 0;
+      if (waveRafRef.current !== null) {
+        window.cancelAnimationFrame(waveRafRef.current);
+        waveRafRef.current = null;
+      }
       for (const tid of fadeTimersRef.current) clearTimeout(tid);
       fadeTimersRef.current.clear();
       setFadingCallouts([]);
       return;
     }
-    const map = seenLenByUttRef.current;
-    for (const u of utterances) {
-      const prev = map.get(u.id) ?? 0;
-      if (u.text.length > prev) map.set(u.id, u.text.length);
+
+    if (reducedMotion) return;
+
+    let maxEndAt = 0;
+    const birthMap = charBirthsByUttRef.current;
+    for (const para of renderedParagraphs) {
+      if (para.isFadingOut) {
+        const fadeStart = paraFadeStartRef.current.get(para.id);
+        if (fadeStart !== undefined) {
+          maxEndAt = Math.max(maxEndAt, fadeStart + WAVE_DISAPPEAR_TOTAL_MS + 40);
+        }
+      } else {
+        for (const u of para.utterances) {
+          const births = birthMap.get(u.id);
+          if (births && births.length > 0) {
+            maxEndAt = Math.max(
+              maxEndAt,
+              births[births.length - 1] + WAVE_APPEAR_DURATION_MS + 32,
+            );
+          }
+        }
+      }
     }
-  }, [utterances]);
+
+    if (maxEndAt <= performance.now()) return;
+
+    if (waveRafRef.current !== null) {
+      window.cancelAnimationFrame(waveRafRef.current);
+      waveRafRef.current = null;
+    }
+
+    let lastBucket = -1;
+    const stepWave = (now: number) => {
+      if (now >= maxEndAt) {
+        waveRafRef.current = null;
+        setWaveNow(maxEndAt + 16);
+        return;
+      }
+      const bucket = Math.floor(now / 28);
+      if (bucket !== lastBucket) {
+        lastBucket = bucket;
+        setWaveNow(now);
+      }
+      waveRafRef.current = window.requestAnimationFrame(stepWave);
+    };
+
+    waveRafRef.current = window.requestAnimationFrame(stepWave);
+    return () => {
+      if (waveRafRef.current !== null) {
+        window.cancelAnimationFrame(waveRafRef.current);
+        waveRafRef.current = null;
+      }
+    };
+  }, [renderedParagraphs, utterances, reducedMotion]);
 
   useEffect(() => {
     return () => {
@@ -742,12 +940,12 @@ export function SpatialStage({
     kickLayoutAnimation,
   ]);
 
-  // Keep tethers & cards smoothly interpolated across full paragraph rise (680ms) and collapse (780ms)
+  // Keep tethers & cards smoothly interpolated across character wave + paragraph collapse (~920ms)
   useEffect(() => {
     const prevCount = prevParagraphCountRef.current;
     prevParagraphCountRef.current = paragraphs.length;
     if (paragraphs.length > prevCount) {
-      kickLayoutAnimation(paragraphs.length > PRESENT_PARAGRAPH_WINDOW ? 900 : 760);
+      kickLayoutAnimation(paragraphs.length > PRESENT_PARAGRAPH_WINDOW ? 1080 : 760);
     }
   }, [paragraphs.length, kickLayoutAnimation]);
 
@@ -1127,26 +1325,33 @@ export function SpatialStage({
               <div ref={proseRef} className="my-auto py-8">
                 {renderedParagraphs.map((para, pIdx) => {
                   const isLast = pIdx === renderedParagraphs.length - 1;
+                  const fadeStartAt = paraFadeStartRef.current.get(para.id) ?? renderNowMs;
+                  let paraTotalChars = 0;
+                  for (const u of para.utterances) paraTotalChars += u.text.length;
+                  let paraCharCursor = 0;
+
                   return (
                     <div
                       key={para.id}
                       aria-hidden={para.isFadingOut || undefined}
                       data-paragraph-fading={para.isFadingOut ? "true" : undefined}
-                      className={`grid transition-[grid-template-rows,opacity,transform,filter,margin] duration-[780ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                      className={`grid transition-[grid-template-rows,margin] ease-[cubic-bezier(0.22,1,0.36,1)] ${
                         para.isFadingOut
-                          ? "pointer-events-none mb-0 -translate-y-3.5 grid-rows-[0fr] opacity-0 blur-[1.5px]"
-                          : `${isLast ? "mb-0" : "mb-5"} translate-y-0 grid-rows-[1fr] opacity-100 blur-0`
+                          ? "pointer-events-none mb-0 grid-rows-[0fr] duration-[560ms] delay-[360ms]"
+                          : `${isLast ? "mb-0" : "mb-5"} grid-rows-[1fr] duration-[420ms] delay-0`
                       }`}
                     >
                       <div className="overflow-hidden">
-                        <p className="paragraph-rise-in text-[17.5px] xl:text-[19px] leading-[2.05] tracking-[-0.008em] text-zinc-900 break-words">
+                        <p className="text-[17.5px] xl:text-[19px] leading-[2.05] tracking-[-0.008em] text-zinc-900 break-words">
                           {para.utterances.map((utt, uIdx) => {
                             const visibleSpans = filterSpansForThreshold(
                               utt.spans,
                               threshold,
                               knownKeys,
                             );
-                            const prevSeenLen = seenLenByUttRef.current.get(utt.id) ?? 0;
+                            const uttParaOffset = paraCharCursor;
+                            paraCharCursor += utt.text.length;
+                            const births = charBirthsByUttRef.current.get(utt.id) ?? [];
                             const sep =
                               uIdx > 0
                                 ? joinSeparator(para.utterances[uIdx - 1].text, utt.text)
@@ -1162,7 +1367,15 @@ export function SpatialStage({
                                     utt.id,
                                     utt.text,
                                     visibleSpans,
-                                    prevSeenLen,
+                                    {
+                                      births,
+                                      nowMs: renderNowMs,
+                                      isFadingOut: para.isFadingOut,
+                                      paraCharOffset: uttParaOffset,
+                                      paraTotalChars,
+                                      fadeStartAt,
+                                      reducedMotion,
+                                    },
                                     phraseColorMap,
                                     activePhraseKey,
                                     onSelectPhrase,

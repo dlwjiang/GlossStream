@@ -222,7 +222,21 @@
   animation: connectorFadeOut 560ms ease-out forwards;
 }
 
-/* Fluid upward floor-rise for live incoming transcript tokens */
+/* Masked baseline-rise / baseline-sink character wave (acxIntro TextMorph style) */
+.wave-char-clip {
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: -0.24em;
+  line-height: 1.32;
+}
+
+.wave-char-rise {
+  display: inline-block;
+  color: inherit;
+  will-change: transform, opacity;
+}
+
+/* Fluid upward floor-rise for live incoming transcript tokens (legacy fallback) */
 @keyframes wordWaveIn {
   0% {
     opacity: 0;
