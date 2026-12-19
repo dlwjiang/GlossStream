@@ -60,9 +60,11 @@ import {
   groupUtterancesIntoParagraphs,
   resolveColumnVerticalPositions,
   selectPresentWindow,
+  stepInterpolatedPlacements,
 } from "../src/lib/spatialCallouts";
 import {
   buildFiveParagraphTechDemo,
+  computeDemoChunkDelayMs,
   splitBilingualTextIntoChunks,
 } from "../src/lib/demoFixtures";
 import {
@@ -1427,5 +1429,65 @@ describe("Pricing, telemetry, simulator & mock trigger", () => {
     });
     expect(rementionWin.presentGlosses.map((g) => g.key)).toEqual(["kv cache"]);
     expect(rementionWin.retiredGlosses.map((g) => g.key)).toEqual(["only in p1"]);
+
+    // Demo chunk pacing adds natural clause and sentence breaths
+    const plainDelay = computeDemoChunkDelayMs("服务端性能", 1);
+    const commaDelay = computeDemoChunkDelayMs("服务端性能，", 1);
+    const periodDelay = computeDemoChunkDelayMs("服务端性能。", 1);
+    expect(plainDelay).toBeGreaterThanOrEqual(120);
+    expect(commaDelay).toBeGreaterThan(plainDelay + 150);
+    expect(periodDelay).toBeGreaterThan(commaDelay + 150);
+
+    // Damped card + tether interpolation smoothly eases toward target and locks tether endX/endY to live card edge
+    const anchorA = { left: 490, top: 340, right: 590, bottom: 368 };
+    const startMap = new Map([
+      [
+        "kv cache",
+        { id: "g1", key: "kv cache", side: "left" as const, x: 120, y: 120, width: 280, height: 110 },
+      ],
+    ]);
+    const targetPlacement = {
+      id: "g1",
+      key: "kv cache",
+      side: "left" as const,
+      x: 120,
+      y: 320,
+      width: 280,
+      height: 110,
+      connector: null,
+    };
+    const anchorsMap = new Map<string, typeof anchorA | null>([["kv cache", anchorA]]);
+    const midStep = stepInterpolatedPlacements({
+      current: startMap,
+      targets: [targetPlacement],
+      targetAnchors: anchorsMap,
+      centerRect,
+      dtMs: 16,
+    });
+    expect(midStep.settled).toBe(false);
+    expect(midStep.placements[0].y).toBeGreaterThan(120);
+    expect(midStep.placements[0].y).toBeLessThan(320);
+    expect(midStep.placements[0].connector).not.toBeNull();
+    // Tether endX stays locked to the interpolated card's right edge (x + width)
+    expect(midStep.placements[0].connector?.endX).toBeCloseTo(120 + 280, 0);
+
+    // After repeated frames, damped motion settles cleanly to exact target
+    let curMap = midStep.nextMap;
+    let lastSettled = false;
+    let finalY = midStep.placements[0].y;
+    for (let f = 0; f < 60; f++) {
+      const s = stepInterpolatedPlacements({
+        current: curMap,
+        targets: [targetPlacement],
+        targetAnchors: anchorsMap,
+        centerRect,
+        dtMs: 16,
+      });
+      curMap = s.nextMap;
+      lastSettled = s.settled;
+      finalY = s.placements[0].y;
+    }
+    expect(lastSettled).toBe(true);
+    expect(finalY).toBeCloseTo(320, 1);
   });
 });

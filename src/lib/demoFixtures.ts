@@ -228,18 +228,40 @@ export function splitBilingualTextIntoChunks(text: string): string[] {
 }
 
 function splitGlossIntoChunks(text: string): string[] {
-  const atoms = text.match(/[A-Za-z0-9][A-Za-z0-9._'-]*\s*|[\u4e00-\u9fff]{1,4}|\n|[^\sA-Za-z0-9\u4e00-\u9fff\n]+\s*|\s+/g) ?? [text];
+  const atoms =
+    text.match(
+      /[A-Za-z0-9][A-Za-z0-9._'-]*\s*|[\u4e00-\u9fff]{1,2}|\n|[^\sA-Za-z0-9\u4e00-\u9fff\n]+\s*|\s+/g,
+    ) ?? [text];
   const chunks: string[] = [];
   let buf = "";
   for (const atom of atoms) {
     buf += atom;
-    if (buf.length >= 10 || atom === "\n") {
+    if (buf.length >= 6 || atom === "\n") {
       chunks.push(buf);
       buf = "";
     }
   }
   if (buf) chunks.push(buf);
   return chunks;
+}
+
+/**
+ * Deterministic human-like speech pacing per chunk:
+ * natural slight tempo wave + realistic micro-pauses at commas and sentence boundaries.
+ */
+export function computeDemoChunkDelayMs(chunk: string, chunkIdx: number): number {
+  const trimmed = chunk.trimEnd();
+  // Gentle organic cadence variation without nondeterministic jitter
+  const wave = Math.round(Math.sin(chunkIdx * 1.37) * 28);
+  const lengthBias = Math.min(55, Math.max(0, (trimmed.length - 5) * 9));
+  let delay = 165 + wave + lengthBias;
+
+  if (/[。！？.!?]$/.test(trimmed)) {
+    delay += 460;
+  } else if (/[，、；：,;:]/.test(trimmed.slice(-1))) {
+    delay += 235;
+  }
+  return Math.max(120, delay);
 }
 
 export interface DemoStreamCallbacks {
@@ -287,19 +309,21 @@ export class DemoTalkStreamer {
       glossByKey.set(g.key, g);
     }
 
-    let cursorMs = 60;
+    let cursorMs = 140;
     let latestEventMs = 0;
 
-    for (const utt of demo.utterances) {
+    demo.utterances.forEach((utt, pIdx) => {
       const chunks = splitBilingualTextIntoChunks(utt.text);
       const revealedSpans: ScoredSpan[] = [];
       const triggeredKeys = new Set<string>();
       let prefix = "";
       let livePrefix = "";
       let livePartial = true;
+      let lastCatchAtMs = 0;
 
       for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
-        prefix += chunks[cIdx];
+        const chunk = chunks[cIdx];
+        prefix += chunk;
         const snapPrefix = prefix;
         const isLastChunk = cIdx === chunks.length - 1;
         const emitAtMs = cursorMs;
@@ -318,7 +342,8 @@ export class DemoTalkStreamer {
           });
         }, emitAtMs);
 
-        // Catch any technical term whose end offset just streamed into the live text
+        // Catch any technical term whose end offset just streamed in, with realistic
+        // Stage 2 detection latency (~420-660ms after spoken) and Stage 3 TTFT (~600-820ms)
         for (const sp of utt.spans) {
           const key = normalizePhraseKey(sp.phrase);
           if (triggeredKeys.has(key) || snapPrefix.length < sp.end) continue;
@@ -327,7 +352,10 @@ export class DemoTalkStreamer {
           const fullGloss = glossByKey.get(key);
           if (!fullGloss) continue;
 
-          const catchDelayMs = emitAtMs + 105;
+          const termOrder = triggeredKeys.size - 1;
+          const stage2LatencyMs = 430 + ((pIdx * 3 + termOrder * 7) % 4) * 65;
+          const catchDelayMs = emitAtMs + stage2LatencyMs;
+          lastCatchAtMs = Math.max(lastCatchAtMs, catchDelayMs);
           const glossChunks = splitGlossIntoChunks(fullGloss.gloss);
 
           this.schedule(() => {
@@ -335,11 +363,12 @@ export class DemoTalkStreamer {
             if (snapPrefix.length > livePrefix.length) {
               livePrefix = snapPrefix;
             }
+            const allCaught = revealedSpans.length >= utt.spans.length;
             callbacks.onUtteranceUpdate({
               ...utt,
               text: livePrefix,
               isPartial: livePartial,
-              isScanning: true,
+              isScanning: !allCaught || livePartial,
               spans: [...revealedSpans],
             });
             callbacks.onTermCaught(utt.id, sp, {
@@ -349,32 +378,38 @@ export class DemoTalkStreamer {
             });
           }, catchDelayMs);
 
+          // Pause for tether reach-out + card emergence + realistic Stage 3 TTFT before first token
+          const stage3TtftMs = 620 + ((termOrder * 5 + pIdx) % 3) * 85;
           let gBuf = "";
-          let gCursorMs = catchDelayMs + 120;
-          for (const gChunk of glossChunks) {
+          let gCursorMs = catchDelayMs + stage3TtftMs;
+          for (let gIdx = 0; gIdx < glossChunks.length; gIdx++) {
+            const gChunk = glossChunks[gIdx];
             gBuf += gChunk;
             const gSnap = gBuf;
             const gAt = gCursorMs;
             this.schedule(() => {
               callbacks.onGlossDelta(fullGloss.id, gSnap);
             }, gAt);
-            gCursorMs += 48;
+            const hasLineBreak = gChunk.includes("\n");
+            const tokenPace = 42 + ((gIdx * 11 + termOrder * 5) % 4) * 8;
+            gCursorMs += hasLineBreak ? tokenPace + 150 : tokenPace;
           }
 
-          const gDoneAt = gCursorMs + 20;
+          const gDoneAt = gCursorMs + 40;
           latestEventMs = Math.max(latestEventMs, gDoneAt);
           this.schedule(() => {
             callbacks.onGlossDone(fullGloss.id);
           }, gDoneAt);
         }
 
-        cursorMs += 135;
+        cursorMs += computeDemoChunkDelayMs(chunk, cIdx);
       }
 
-      // Finalize paragraph (turns off scanning band & partial caret)
-      const finalizeAtMs = cursorMs + 160;
+      // Finalize spoken partial state without spoiling pending delayed catches
+      const finalizeAtMs = Math.max(cursorMs + 180, lastCatchAtMs + 80);
       latestEventMs = Math.max(latestEventMs, finalizeAtMs);
       this.schedule(() => {
+        livePartial = false;
         callbacks.onUtteranceUpdate({
           ...utt,
           text: utt.text,
@@ -384,12 +419,13 @@ export class DemoTalkStreamer {
         });
       }, finalizeAtMs);
 
-      cursorMs = finalizeAtMs + 420;
-    }
+      // Give the audience a natural breath to read before the next paragraph rises from the floor
+      cursorMs = finalizeAtMs + 1350;
+    });
 
     this.schedule(() => {
       this.running = false;
       callbacks.onComplete();
-    }, latestEventMs + 180);
+    }, latestEventMs + 240);
   }
 }

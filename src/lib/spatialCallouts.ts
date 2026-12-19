@@ -519,3 +519,110 @@ export function selectPresentWindow(params: {
     hiddenParagraphCount: activeStartIdx,
   };
 }
+
+export interface InterpolatedPlacementState {
+  id: string;
+  key: string;
+  side: "left" | "right";
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Exponentially eases floating callout cards toward their target layout coordinates while
+ * recomputing each curved SVG tether every frame from the live word anchor to the live
+ * interpolated card edge — guaranteeing zero visual detachment between tethers and cards.
+ */
+export function stepInterpolatedPlacements(params: {
+  current: Map<string, InterpolatedPlacementState>;
+  targets: SpatialCalloutPlacement[];
+  targetAnchors: Map<string, RectBox | null>;
+  centerRect: RectBox;
+  dtMs: number;
+  speed?: number;
+}): {
+  nextMap: Map<string, InterpolatedPlacementState>;
+  placements: SpatialCalloutPlacement[];
+  settled: boolean;
+} {
+  const { current, targets, targetAnchors, centerRect, dtMs, speed = 8.8 } = params;
+  const dtSec = clamp(dtMs, 4, 48) / 1000;
+  const alpha = 1 - Math.exp(-dtSec * speed);
+  const SNAP_EPS = 0.35;
+
+  const nextMap = new Map<string, InterpolatedPlacementState>();
+  let settled = true;
+
+  const placements: SpatialCalloutPlacement[] = targets.map((target) => {
+    const prev = current.get(target.key);
+    let x = target.x;
+    let y = target.y;
+    let width = target.width;
+    let height = target.height;
+
+    if (prev && prev.side === target.side) {
+      const dx = target.x - prev.x;
+      const dy = target.y - prev.y;
+      const dw = target.width - prev.width;
+      const dh = target.height - prev.height;
+
+      if (Math.abs(dx) > SNAP_EPS) {
+        x = prev.x + dx * alpha;
+        settled = false;
+      }
+      if (Math.abs(dy) > SNAP_EPS) {
+        y = prev.y + dy * alpha;
+        settled = false;
+      }
+      if (Math.abs(dw) > SNAP_EPS) {
+        width = prev.width + dw * alpha;
+        settled = false;
+      }
+      if (Math.abs(dh) > SNAP_EPS) {
+        height = prev.height + dh * alpha;
+        settled = false;
+      }
+    }
+
+    nextMap.set(target.key, {
+      id: target.id,
+      key: target.key,
+      side: target.side,
+      x,
+      y,
+      width,
+      height,
+    });
+
+    const anchorRect = targetAnchors.get(target.key) ?? null;
+    const cardRect: RectBox = {
+      left: x,
+      top: y,
+      right: x + width,
+      bottom: y + height,
+    };
+    const connector = anchorRect
+      ? buildConnectorPath({
+          anchorRect,
+          cardRect,
+          centerRect,
+          side: target.side,
+        })
+      : null;
+
+    return {
+      id: target.id,
+      key: target.key,
+      side: target.side,
+      x: Math.round(x * 10) / 10,
+      y: Math.round(y * 10) / 10,
+      width: Math.round(width * 10) / 10,
+      height: Math.round(height * 10) / 10,
+      connector,
+    };
+  });
+
+  return { nextMap, placements, settled };
+}

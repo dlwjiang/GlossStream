@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type FormEvent,
   type MutableRefObject,
   type ReactNode,
@@ -29,7 +30,9 @@ import {
   computeSpatialCallouts,
   groupUtterancesIntoParagraphs,
   selectPresentWindow,
+  stepInterpolatedPlacements,
   type CalloutAnchorInput,
+  type InterpolatedPlacementState,
   type RectBox,
   type SpatialCalloutPlacement,
   type SpatialLayoutResult,
@@ -146,7 +149,7 @@ function renderWavePlainSlice(
     }
     const idx = waveCounter.count;
     waveCounter.count += 1;
-    const delayMs = Math.min(idx * 24, 240);
+    const delayMs = Math.min(idx * 28, 260);
     return (
       <span
         key={`${utteranceId}_w_${sliceStartOffset + tok.start}`}
@@ -154,6 +157,23 @@ function renderWavePlainSlice(
         style={{ animationDelay: `${delayMs}ms` }}
       >
         {tok.text}
+      </span>
+    );
+  });
+}
+
+function renderSoftGlossText(text: string, prefix: string): ReactNode {
+  const parts =
+    text.match(
+      /[A-Za-z0-9][A-Za-z0-9._'-]*\s*|[\u4e00-\u9fff]{1,2}|[^\sA-Za-z0-9\u4e00-\u9fff]+\s*|\s+/g,
+    ) ?? [text];
+  let offset = 0;
+  return parts.map((part) => {
+    const start = offset;
+    offset += part.length;
+    return (
+      <span key={`${prefix}_${start}`} className="gloss-token-in">
+        {part}
       </span>
     );
   });
@@ -208,12 +228,14 @@ function renderHighlightedText(
         onMouseEnter={() => onHoverPhrase(key)}
         onMouseLeave={() => onHoverPhrase(null)}
         title={`#${seqNum} ${sp.phrase} — click to focus annotation`}
-        style={{
-          backgroundColor: isActive ? color.bgFocus : color.bg,
-          borderBottom: `1.5px solid ${isActive ? color.ring : color.border}`,
-          boxShadow: isActive ? `0 0 0 1.5px ${color.ring}` : undefined,
-        }}
-        className="highlight-bloom mx-[1px] inline items-baseline rounded-[4px] px-1.5 py-0 text-left font-medium text-zinc-950 transition-colors hover:brightness-95"
+        style={
+          {
+            "--hl-bg": isActive ? color.bgFocus : color.bg,
+            borderBottom: `1.5px solid ${isActive ? color.ring : color.border}`,
+            boxShadow: isActive ? `0 0 0 1.5px ${color.ring}` : undefined,
+          } as CSSProperties
+        }
+        className="highlight-ink-sweep mx-[1px] inline items-baseline rounded-[4px] px-1.5 py-0 text-left font-medium text-zinc-950 transition-[box-shadow,border-color,filter] duration-200 hover:brightness-95"
       >
         <sup
           className="mr-1 font-mono-tabular text-[10px] font-semibold leading-none select-none opacity-90"
@@ -328,7 +350,7 @@ function GlossCalloutBody({
                 EN
               </span>
               <p className="text-[13px] leading-[1.48] tracking-[-0.004em] text-zinc-800">
-                {parsed.en}
+                {renderSoftGlossText(parsed.en, `${entry.id}_en`)}
                 {isStreaming && !parsed.zh && streamingCaret}
               </p>
             </div>
@@ -343,7 +365,7 @@ function GlossCalloutBody({
                 中文
               </span>
               <p className="text-[13px] leading-[1.52] text-zinc-700">
-                {parsed.zh}
+                {renderSoftGlossText(parsed.zh, `${entry.id}_zh`)}
                 {isStreaming && streamingCaret}
               </p>
             </div>
@@ -351,12 +373,12 @@ function GlossCalloutBody({
         </div>
       ) : (showEnOnly || showZhOnly) && singleLangText ? (
         <p className="mt-2 text-[13.5px] leading-[1.52] tracking-[-0.004em] text-zinc-800">
-          {singleLangText}
+          {renderSoftGlossText(singleLangText, `${entry.id}_s`)}
           {isStreaming && streamingCaret}
         </p>
       ) : (
         <p className="mt-2 text-[13px] leading-[1.5] text-zinc-800">
-          {entry.gloss}
+          {renderSoftGlossText(entry.gloss, `${entry.id}_raw`)}
           {isStreaming && streamingCaret}
         </p>
       )}
@@ -420,7 +442,10 @@ export function SpatialStage({
   const cardRoRef = useRef<ResizeObserver | null>(null);
   const sideMemoryRef = useRef<Map<string, "left" | "right">>(new Map());
   const seenLenByUttRef = useRef<Map<string, number>>(new Map());
-  const rafPendingRef = useRef<number | null>(null);
+  const rafLoopRef = useRef<number | null>(null);
+  const lastFrameAtRef = useRef<number>(0);
+  const animUntilRef = useRef<number>(0);
+  const interpolatedMapRef = useRef<Map<string, InterpolatedPlacementState>>(new Map());
   const lastActiveCalloutsRef = useRef<Map<string, FadingCallout>>(new Map());
   const fadeTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const prevParagraphCountRef = useRef<number>(0);
@@ -486,7 +511,9 @@ export function SpatialStage({
     if (utterances.length === 0) {
       seenLenByUttRef.current.clear();
       sideMemoryRef.current.clear();
+      interpolatedMapRef.current.clear();
       lastActiveCalloutsRef.current.clear();
+      animUntilRef.current = 0;
       for (const tid of fadeTimersRef.current) clearTimeout(tid);
       fadeTimersRef.current.clear();
       setFadingCallouts([]);
@@ -526,7 +553,7 @@ export function SpatialStage({
       const tid = setTimeout(() => {
         fadeTimersRef.current.delete(tid);
         setFadingCallouts((prev) => prev.filter((item) => !batchIds.has(item.id)));
-      }, 560);
+      }, 680);
       fadeTimersRef.current.add(tid);
     } else if (presentKeySet.size > 0) {
       // If a retired term gets re-mentioned before finishing its fade, drop its ghost immediately
@@ -585,88 +612,131 @@ export function SpatialStage({
     }
   }, [focusedPhraseKey]);
 
-  const recomputeLayout = useCallback(() => {
-    const stageEl = stageRef.current;
-    const centerEl = centerColRef.current;
-    const scrollEl = scrollRef.current;
-    if (!stageEl || !centerEl || !scrollEl) return;
+  // Step one frame of damped card interpolation + live DOM tether tracking; returns whether settled
+  const stepLayoutFrame = useCallback(
+    (nowMs: number): boolean => {
+      const stageEl = stageRef.current;
+      const centerEl = centerColRef.current;
+      const scrollEl = scrollRef.current;
+      if (!stageEl || !centerEl || !scrollEl) return true;
 
-    const stageRect = stageEl.getBoundingClientRect();
-    if (stageRect.width < 100 || stageRect.height < 100) return;
+      const stageRect = stageEl.getBoundingClientRect();
+      if (stageRect.width < 100 || stageRect.height < 100) return true;
 
-    const cRect = centerEl.getBoundingClientRect();
-    const sRect = scrollEl.getBoundingClientRect();
-    const dockH = dockRef.current ? dockRef.current.getBoundingClientRect().height : 56;
+      const cRect = centerEl.getBoundingClientRect();
+      const sRect = scrollEl.getBoundingClientRect();
+      const dockH = dockRef.current ? dockRef.current.getBoundingClientRect().height : 56;
 
-    const centerRect: RectBox = {
-      left: cRect.left - stageRect.left,
-      top: cRect.top - stageRect.top,
-      right: cRect.right - stageRect.left,
-      bottom: cRect.bottom - stageRect.top,
-    };
+      const centerRect: RectBox = {
+        left: cRect.left - stageRect.left,
+        top: cRect.top - stageRect.top,
+        right: cRect.right - stageRect.left,
+        bottom: cRect.bottom - stageRect.top,
+      };
 
-    const estimatedCardH = displayLang === "AUTO" ? 124 : 88;
+      const estimatedCardH = displayLang === "AUTO" ? 124 : 88;
+      const targetAnchors = new Map<string, RectBox | null>();
 
-    const items: CalloutAnchorInput[] = presentGlosses.map((g, idx) => {
-      const matches = scrollEl.querySelectorAll(`[data-phrase-key="${escapeAttr(g.key)}"]`);
-      let anchorRect: RectBox | null = null;
-      // Prefer the latest occurrence inside an active (non-fading) paragraph visible in the viewport
-      for (let i = matches.length - 1; i >= 0; i--) {
-        if (matches[i].closest('[data-paragraph-fading="true"]')) continue;
-        const r = matches[i].getBoundingClientRect();
-        if (r.width <= 0 || r.height <= 0) continue;
-        if (r.bottom >= sRect.top + 4 && r.top <= sRect.bottom - 4) {
-          anchorRect = {
-            left: r.left - stageRect.left,
-            top: r.top - stageRect.top,
-            right: r.right - stageRect.left,
-            bottom: r.bottom - stageRect.top,
-          };
-          break;
+      const items: CalloutAnchorInput[] = presentGlosses.map((g, idx) => {
+        const matches = scrollEl.querySelectorAll(`[data-phrase-key="${escapeAttr(g.key)}"]`);
+        let anchorRect: RectBox | null = null;
+        // Prefer the latest occurrence inside an active (non-fading) paragraph visible in the viewport
+        for (let i = matches.length - 1; i >= 0; i--) {
+          if (matches[i].closest('[data-paragraph-fading="true"]')) continue;
+          const r = matches[i].getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) continue;
+          if (r.bottom >= sRect.top + 4 && r.top <= sRect.bottom - 4) {
+            anchorRect = {
+              left: r.left - stageRect.left,
+              top: r.top - stageRect.top,
+              right: r.right - stageRect.left,
+              bottom: r.bottom - stageRect.top,
+            };
+            break;
+          }
         }
+        targetAnchors.set(g.key, anchorRect);
+
+        const cardNode = cardRefs.current.get(g.key);
+        const measuredH = cardNode ? cardNode.getBoundingClientRect().height : 0;
+
+        return {
+          id: g.id,
+          key: g.key,
+          anchorRect,
+          cardHeight: measuredH > 32 ? measuredH : estimatedCardH,
+          recencyIdx: idx,
+          isPinned: g.key === activePhraseKey || g.key === focusedPhraseKey,
+          previousSide: sideMemoryRef.current.get(g.key),
+        };
+      });
+
+      const targetLayout = computeSpatialCallouts({
+        stageWidth: stageRect.width,
+        stageHeight: stageRect.height,
+        centerRect,
+        items,
+        topInset: 50,
+        bottomInset: Math.max(88, Math.round(dockH) + 22),
+      });
+
+      for (const p of targetLayout.placements) {
+        sideMemoryRef.current.set(p.key, p.side);
       }
 
-      const cardNode = cardRefs.current.get(g.key);
-      const measuredH = cardNode ? cardNode.getBoundingClientRect().height : 0;
+      if (!targetLayout.spatialMode) {
+        interpolatedMapRef.current.clear();
+        setLayout(targetLayout);
+        return true;
+      }
 
-      return {
-        id: g.id,
-        key: g.key,
-        anchorRect,
-        cardHeight: measuredH > 32 ? measuredH : estimatedCardH,
-        recencyIdx: idx,
-        isPinned: g.key === activePhraseKey || g.key === focusedPhraseKey,
-        previousSide: sideMemoryRef.current.get(g.key),
-      };
-    });
+      const dtMs = lastFrameAtRef.current > 0 ? nowMs - lastFrameAtRef.current : 16;
+      lastFrameAtRef.current = nowMs;
 
-    const next = computeSpatialCallouts({
-      stageWidth: stageRect.width,
-      stageHeight: stageRect.height,
-      centerRect,
-      items,
-      topInset: 50,
-      bottomInset: Math.max(88, Math.round(dockH) + 22),
-    });
+      const stepped = stepInterpolatedPlacements({
+        current: interpolatedMapRef.current,
+        targets: targetLayout.placements,
+        targetAnchors,
+        centerRect,
+        dtMs,
+      });
+      interpolatedMapRef.current = stepped.nextMap;
 
-    for (const p of next.placements) {
-      sideMemoryRef.current.set(p.key, p.side);
+      setLayout({
+        ...targetLayout,
+        placements: stepped.placements,
+      });
+
+      return stepped.settled;
+    },
+    [presentGlosses, displayLang, activePhraseKey, focusedPhraseKey],
+  );
+
+  const stepLayoutFrameRef = useRef(stepLayoutFrame);
+  stepLayoutFrameRef.current = stepLayoutFrame;
+
+  const kickLayoutAnimation = useCallback((minDurationMs = 0) => {
+    const now = performance.now();
+    if (minDurationMs > 0) {
+      animUntilRef.current = Math.max(animUntilRef.current, now + minDurationMs);
     }
+    if (rafLoopRef.current !== null) return;
+    lastFrameAtRef.current = now;
+    const tick = (frameNow: number) => {
+      rafLoopRef.current = null;
+      const settled = stepLayoutFrameRef.current(frameNow);
+      if (!settled || frameNow < animUntilRef.current) {
+        rafLoopRef.current = window.requestAnimationFrame(tick);
+      } else {
+        lastFrameAtRef.current = 0;
+      }
+    };
+    rafLoopRef.current = window.requestAnimationFrame(tick);
+  }, []);
 
-    setLayout(next);
-  }, [presentGlosses, displayLang, activePhraseKey, focusedPhraseKey]);
-
-  const scheduleRecompute = useCallback(() => {
-    if (rafPendingRef.current !== null) return;
-    rafPendingRef.current = window.requestAnimationFrame(() => {
-      rafPendingRef.current = null;
-      recomputeLayout();
-    });
-  }, [recomputeLayout]);
-
-  // Recompute on content, gloss streaming, displayLang, or focus/hover changes
+  // Recompute & smoothly interpolate on content, gloss streaming, displayLang, or focus/hover changes
   useLayoutEffect(() => {
-    scheduleRecompute();
+    kickLayoutAnimation(220);
   }, [
     utterances,
     presentGlosses,
@@ -675,32 +745,22 @@ export function SpatialStage({
     focusedPhraseKey,
     isMicActive,
     inputDockOpen,
-    scheduleRecompute,
+    kickLayoutAnimation,
   ]);
 
-  // Keep SVG leader lines glued frame-by-frame while an expired paragraph collapses & active 2 re-center
+  // Keep tethers & cards smoothly interpolated across full paragraph rise (680ms) and collapse (780ms)
   useEffect(() => {
     const prevCount = prevParagraphCountRef.current;
     prevParagraphCountRef.current = paragraphs.length;
-    if (paragraphs.length <= prevCount || paragraphs.length <= PRESENT_PARAGRAPH_WINDOW) return;
-
-    let rafId = 0;
-    const endAt = performance.now() + 680;
-    const tick = () => {
-      recomputeLayout();
-      if (performance.now() < endAt) {
-        rafId = window.requestAnimationFrame(tick);
-      }
-    };
-    rafId = window.requestAnimationFrame(tick);
-    return () => {
-      if (rafId) window.cancelAnimationFrame(rafId);
-    };
-  }, [paragraphs.length, recomputeLayout]);
+    if (paragraphs.length > prevCount) {
+      kickLayoutAnimation(paragraphs.length > PRESENT_PARAGRAPH_WINDOW ? 900 : 760);
+    }
+  }, [paragraphs.length, kickLayoutAnimation]);
 
   // Keep layout & leader lines synced on resize of stage, center column, prose, dock, or streaming cards
   useEffect(() => {
-    const ro = new ResizeObserver(() => scheduleRecompute());
+    const onResize = () => kickLayoutAnimation(260);
+    const ro = new ResizeObserver(onResize);
     cardRoRef.current = ro;
     if (stageRef.current) ro.observe(stageRef.current);
     if (centerColRef.current) ro.observe(centerColRef.current);
@@ -710,17 +770,17 @@ export function SpatialStage({
       ro.observe(node);
     }
 
-    window.addEventListener("resize", scheduleRecompute);
+    window.addEventListener("resize", onResize);
     return () => {
       cardRoRef.current = null;
       ro.disconnect();
-      window.removeEventListener("resize", scheduleRecompute);
-      if (rafPendingRef.current !== null) {
-        window.cancelAnimationFrame(rafPendingRef.current);
-        rafPendingRef.current = null;
+      window.removeEventListener("resize", onResize);
+      if (rafLoopRef.current !== null) {
+        window.cancelAnimationFrame(rafLoopRef.current);
+        rafLoopRef.current = null;
       }
     };
-  }, [scheduleRecompute, utterances.length]);
+  }, [kickLayoutAnimation, utterances.length]);
 
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
@@ -728,8 +788,8 @@ export function SpatialStage({
       const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
       setIsAutoScrollLocked(distanceFromBottom < 48);
     }
-    scheduleRecompute();
-  }, [scheduleRecompute]);
+    kickLayoutAnimation(180);
+  }, [kickLayoutAnimation]);
 
   const jumpToLive = useCallback(() => {
     const el = scrollRef.current;
@@ -855,19 +915,23 @@ export function SpatialStage({
             return (
               <g key={`fade_conn_${fc.id}`} className="connector-fade-out">
                 <path
+                  pathLength={1}
                   d={fc.placement.connector.pathD}
                   fill="none"
                   stroke="#f7f6f2"
                   strokeWidth={3.5}
                   strokeLinecap="round"
                   opacity={0.78}
+                  className="connector-retract"
                 />
                 <path
+                  pathLength={1}
                   d={fc.placement.connector.pathD}
                   fill="none"
                   stroke={color.border}
                   strokeWidth={1.5}
                   strokeLinecap="round"
+                  className="connector-retract"
                 />
                 <circle
                   cx={fc.placement.connector.startX}
@@ -902,24 +966,28 @@ export function SpatialStage({
                 key={`conn_${p.id}`}
                 style={{
                   opacity: lineOpacity,
-                  transition: "opacity 180ms ease",
+                  transition: "opacity 220ms ease",
                 }}
               >
                 {/* Soft paper halo under the stroke for crisp readability */}
                 <path
+                  pathLength={1}
                   d={p.connector.pathD}
                   fill="none"
                   stroke="#f7f6f2"
                   strokeWidth={isActive ? 5 : 3.5}
                   strokeLinecap="round"
                   opacity={0.78}
+                  className="tether-draw-stroke"
                 />
                 <path
+                  pathLength={1}
                   d={p.connector.pathD}
                   fill="none"
                   stroke={strokeColor}
                   strokeWidth={isActive ? 2.25 : 1.5}
                   strokeLinecap="round"
+                  className="tether-draw-stroke"
                 />
                 <circle
                   cx={p.connector.startX}
@@ -928,6 +996,7 @@ export function SpatialStage({
                   fill={strokeColor}
                   stroke="#ffffff"
                   strokeWidth={1.2}
+                  className="tether-dot-origin"
                 />
                 <circle
                   cx={p.connector.endX}
@@ -936,6 +1005,7 @@ export function SpatialStage({
                   fill={strokeColor}
                   stroke="#ffffff"
                   strokeWidth={1.2}
+                  className="tether-dot-tip"
                 />
               </g>
             );
@@ -979,6 +1049,8 @@ export function SpatialStage({
           const isActive = activePhraseKey === entry.key;
           const isLatest = presentGlosses[0]?.id === entry.id;
 
+          const emergeCls = p.side === "left" ? "callout-emerge-left" : "callout-emerge-right";
+
           return (
             <article
               key={entry.id}
@@ -1002,23 +1074,26 @@ export function SpatialStage({
               style={{
                 width: `${p.width}px`,
                 transform: `translate3d(${p.x}px, ${p.y}px, 0)`,
-                borderColor: isActive ? color.ring : undefined,
-                boxShadow: isActive
-                  ? `0 6px 22px rgba(24,24,27,0.09), 0 0 0 1px ${color.ring}`
-                  : undefined,
-                opacity: hasAnyActive && !isActive ? 0.62 : 1,
-                transition:
-                  "transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, border-color 180ms ease, box-shadow 180ms ease",
+                opacity: hasAnyActive && !isActive ? 0.56 : 1,
+                transition: "opacity 220ms ease",
               }}
-              className={`absolute left-0 top-0 cursor-pointer rounded-xl border bg-white/95 px-4 py-3 backdrop-blur-xs ${
-                isActive
-                  ? "z-40 bg-[#fffefb]"
-                  : isLatest
-                    ? "z-30 border-zinc-300/90 shadow-[0_2px_12px_rgba(24,24,27,0.05)]"
-                    : "z-30 border-[#e5e2da] shadow-[0_1px_6px_rgba(24,24,27,0.03)] hover:border-zinc-300"
-              }`}
+              className={`absolute left-0 top-0 cursor-pointer ${isActive ? "z-40" : "z-30"}`}
             >
-              <div className="gloss-arrive">
+              <div
+                style={{
+                  borderColor: isActive ? color.ring : undefined,
+                  boxShadow: isActive
+                    ? `0 6px 22px rgba(24,24,27,0.09), 0 0 0 1px ${color.ring}`
+                    : undefined,
+                }}
+                className={`${emergeCls} rounded-xl border bg-white/95 px-4 py-3 backdrop-blur-xs transition-[border-color,box-shadow,background-color] duration-200 ${
+                  isActive
+                    ? "bg-[#fffefb]"
+                    : isLatest
+                      ? "border-zinc-300/90 shadow-[0_2px_12px_rgba(24,24,27,0.05)]"
+                      : "border-[#e5e2da] shadow-[0_1px_6px_rgba(24,24,27,0.03)] hover:border-zinc-300"
+                }`}
+              >
                 <GlossCalloutBody
                   entry={entry}
                   seqNum={seqNum}
@@ -1092,14 +1167,14 @@ export function SpatialStage({
                       key={para.id}
                       aria-hidden={para.isFadingOut || undefined}
                       data-paragraph-fading={para.isFadingOut ? "true" : undefined}
-                      className={`grid transition-[grid-template-rows,opacity,transform,margin] duration-[620ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                      className={`grid transition-[grid-template-rows,opacity,transform,filter,margin] duration-[780ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
                         para.isFadingOut
-                          ? "pointer-events-none mb-0 -translate-y-2 grid-rows-[0fr] opacity-0"
-                          : `${isLast ? "mb-0" : "mb-5"} translate-y-0 grid-rows-[1fr] opacity-100`
+                          ? "pointer-events-none mb-0 -translate-y-3.5 grid-rows-[0fr] opacity-0 blur-[1.5px]"
+                          : `${isLast ? "mb-0" : "mb-5"} translate-y-0 grid-rows-[1fr] opacity-100 blur-0`
                       }`}
                     >
                       <div className="overflow-hidden">
-                        <p className="text-[17.5px] xl:text-[19px] leading-[2.05] tracking-[-0.008em] text-zinc-900 break-words">
+                        <p className="paragraph-rise-in text-[17.5px] xl:text-[19px] leading-[2.05] tracking-[-0.008em] text-zinc-900 break-words">
                           {para.utterances.map((utt, uIdx) => {
                             const visibleSpans = filterSpansForThreshold(
                               utt.spans,
