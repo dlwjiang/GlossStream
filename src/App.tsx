@@ -21,6 +21,7 @@ import {
   streamSinglePassGemini,
   transcribeGemini,
 } from "./lib/providers/gemini";
+import { GeminiLiveTranscriber } from "./lib/providers/geminiLive";
 import { extractTermsMock, streamGlossMock } from "./lib/providers/mock";
 import {
   extractTermsOpenAI,
@@ -33,6 +34,7 @@ import type { SinglePassGlossItem } from "./lib/providers/prompts";
 import { OpenAIRealtimeTranscriber } from "./lib/providers/openaiRealtime";
 import { LiveTalkSimulator, SIMULATED_TALKS } from "./lib/providers/simulator";
 import { WebSpeechStreamer } from "./lib/providers/webspeech";
+import { extractReadyRollingClause, relocateAndMergeSpans } from "./lib/rollingScanner";
 import {
   DEFAULT_API_KEYS,
   loadApiKeys,
@@ -135,10 +137,17 @@ export function App() {
   const webSpeechRef = useRef<WebSpeechStreamer | null>(null);
   const micChunkerRef = useRef<VadMicChunker | null>(null);
   const realtimeAsrRef = useRef<OpenAIRealtimeTranscriber | null>(null);
+  const geminiLiveAsrRef = useRef<GeminiLiveTranscriber | null>(null);
   const waveformTapRef = useRef<MicWaveformTap | null>(null);
   const audioSignalRef = useRef<LiveAudioSignal>({ analyser: null, rms: 0, isSpeaking: false });
   const partialTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestPartialSeqRef = useRef<Map<string, number>>(new Map());
+  const rollingScanStateRef = useRef<
+    Map<
+      string,
+      { scannedOffset: number; lastScanAtMs: number; inFlightCount: number; finalizedContext: boolean }
+    >
+  >(new Map());
   const openaiResponseIdRef = useRef<string | null>(null);
   const singlePassQueueRef = useRef<Promise<void>>(Promise.resolve());
   const recentUtterancesRef = useRef<string[]>([]);
@@ -179,12 +188,16 @@ export function App() {
         // If user is still on initial Zero-Key Demo mock glosser, auto-upgrade to best live preset
         setConfig((prev) => {
           if (prev.glosserProvider !== "mock") return prev;
+          const gemLiveDecisions = COMBO_PRESETS.find(
+            (p) => p.id === "gemini-live-decisions",
+          )?.config;
           const oaiDecisionsLuna = COMBO_PRESETS.find(
             (p) => p.id === "openai-decisions-luna",
           )?.config;
           const gemSinglePass = COMBO_PRESETS.find(
             (p) => p.id === "gemini-singlepass-realtime",
           )?.config;
+          if (oai && gem && gemLiveDecisions) return { ...gemLiveDecisions };
           if (oai && oaiDecisionsLuna) return { ...oaiDecisionsLuna };
           if (gem && gemSinglePass) return { ...gemSinglePass };
           return prev;
@@ -328,7 +341,7 @@ export function App() {
   }, [config.triggerProvider, modelProgress.status, loadLocalModel]);
 
   const runStage2Trigger = useCallback(
-    async (text: string, isPartial: boolean, recentContext?: string[]): Promise<TriggerResult> => {
+    async (text: string, recentContext?: string[]): Promise<TriggerResult> => {
       const cfg = configRef.current;
       const k = keysRef.current;
 
@@ -350,18 +363,6 @@ export function App() {
 
       if (cfg.triggerProvider === "mock") {
         return extractTermsMock(text);
-      }
-
-      // Avoid burning cloud LLM calls on every 260ms interim ASR partial
-      if (isPartial) {
-        return {
-          spans: [],
-          domain: "tech",
-          latencyMs: 0,
-          provider: cfg.triggerProvider,
-          model: cfg.triggerModel,
-          savedCloudCall: true,
-        };
       }
 
       const ac = new AbortController();
@@ -544,13 +545,22 @@ export function App() {
       if (!cleaned) return;
       setBannerError(null);
 
-      // Immediately reflect utterance text so transcript feels instant
+      const triggerProvider = configRef.current.triggerProvider;
+      const isLocalTrigger =
+        triggerProvider === "glosstrigger-v2" || triggerProvider === "mock";
+
+      // Immediately reflect utterance text so transcript feels instant (never wipe existing spans)
       setUtterances((prev) => {
         const exists = prev.some((u) => u.id === utteranceId);
         if (exists) {
           return prev.map((u) =>
             u.id === utteranceId
-              ? { ...u, text: cleaned, isPartial, isScanning: !isPartial }
+              ? {
+                  ...u,
+                  text: cleaned,
+                  isPartial,
+                  isScanning: isLocalTrigger ? !isPartial : u.isScanning,
+                }
               : u,
           );
         }
@@ -560,7 +570,7 @@ export function App() {
             id: utteranceId,
             text: cleaned,
             isPartial,
-            isScanning: !isPartial,
+            isScanning: isLocalTrigger ? !isPartial : false,
             domain: "tech",
             spans: [],
             createdAt: Date.now(),
@@ -569,22 +579,171 @@ export function App() {
         ];
       });
 
-      const seq = (latestPartialSeqRef.current.get(utteranceId) ?? 0) + 1;
-      latestPartialSeqRef.current.set(utteranceId, seq);
+      // Path 1 — Ultra-fast local ONNX (`glosstrigger-v2`) or Offline Demo (`mock`): score full text live
+      if (isLocalTrigger) {
+        const seq = (latestPartialSeqRef.current.get(utteranceId) ?? 0) + 1;
+        latestPartialSeqRef.current.set(utteranceId, seq);
 
-      // Single-Pass Streaming Mode (OpenAI /v1/responses stateful OR Gemini Single-Pass)
-      if (isSinglePassTrigger(configRef.current.triggerProvider)) {
-        if (isPartial) {
-          // Live transcript updates immediately above; wait for finalized clause before calling cloud 1-pass
-          return;
+        const recentContextSnapshot = recentUtterancesRef.current.slice(-3);
+        if (!isPartial) {
+          recentUtterancesRef.current = [...recentUtterancesRef.current.slice(-4), cleaned];
         }
 
+        try {
+          const trig = await runStage2Trigger(cleaned, recentContextSnapshot);
+          if (isPartial && latestPartialSeqRef.current.get(utteranceId) !== seq) {
+            return;
+          }
+
+          setUtterances((prev) =>
+            prev.map((u) =>
+              u.id === utteranceId
+                ? {
+                    ...u,
+                    text: cleaned,
+                    isPartial,
+                    isScanning: false,
+                    domain: trig.domain,
+                    spans: trig.spans,
+                    triggerLatencyMs: trig.latencyMs,
+                    triggerProvider: trig.provider,
+                  }
+                : u,
+            ),
+          );
+
+          if (!isPartial || trig.provider === "glosstrigger-v2") {
+            recordTelemetry({
+              kind: "trigger",
+              provider: trig.provider,
+              model: trig.model,
+              latencyMs: trig.latencyMs,
+              inputTokens: trig.inputTokens ?? 0,
+              outputTokens: trig.outputTokens ?? 0,
+              costUsd: estimateTokenCostUsd(
+                trig.model,
+                trig.inputTokens ?? 0,
+                trig.outputTokens ?? 0,
+              ),
+              savedCall: trig.savedCloudCall,
+            });
+          }
+
+          const activeSpans = filterSpansForThreshold(
+            trig.spans,
+            thresholdRef.current,
+            knownSetRef.current,
+          );
+          for (const sp of activeSpans) {
+            const spKey = normalizePhraseKey(sp.phrase);
+            const isNewForGloss =
+              !glossedKeysRef.current.has(spKey) && !knownSetRef.current.has(spKey);
+            if (!isPartial) {
+              if (isNewForGloss) {
+                emitConceptCatchFx(utteranceId, sp.phrase, spKey);
+              }
+              void triggerGlossForSpan(utteranceId, cleaned, trig.domain, sp, recentContextSnapshot);
+            } else if (
+              trig.provider === "glosstrigger-v2" &&
+              sp.end <= cleaned.length - 4 &&
+              sp.conf >= 0.55
+            ) {
+              if (isNewForGloss) {
+                emitConceptCatchFx(utteranceId, sp.phrase, spKey);
+              }
+              void triggerGlossForSpan(utteranceId, cleaned, trig.domain, sp, recentContextSnapshot);
+            }
+          }
+        } catch (err) {
+          setUtterances((prev) =>
+            prev.map((u) => (u.id === utteranceId ? { ...u, isScanning: false } : u)),
+          );
+          const msg = err instanceof Error ? err.message : String(err);
+          setBannerError(msg);
+        }
+        return;
+      }
+
+      // Path 2 — Decoupled Continuous Background Rolling Scanner ("transparent agents layer")
+      // Never blocks on silence: slices completed clauses while the speaker is still talking and
+      // runs Stage 2 + Stage 3 streams in parallel, snapping spans verbatim onto the live text.
+      let scanState = rollingScanStateRef.current.get(utteranceId);
+      if (!scanState) {
+        scanState = {
+          scannedOffset: 0,
+          lastScanAtMs: 0,
+          inFlightCount: 0,
+          finalizedContext: false,
+        };
+        rollingScanStateRef.current.set(utteranceId, scanState);
+      }
+      scanState.scannedOffset = Math.min(scanState.scannedOffset, cleaned.length);
+
+      const nowMs = Date.now();
+      const slice = extractReadyRollingClause({
+        fullText: cleaned,
+        scannedOffset: scanState.scannedOffset,
+        lastScanAtMs: scanState.lastScanAtMs,
+        nowMs,
+        isFinal: !isPartial,
+      });
+
+      const priorTalkContext = recentUtterancesRef.current.slice(-2);
+      if (!isPartial && !scanState.finalizedContext) {
+        scanState.finalizedContext = true;
+        recentUtterancesRef.current = [...recentUtterancesRef.current.slice(-4), cleaned];
+      }
+
+      if (!slice) {
+        if (!isPartial && scanState.inFlightCount === 0) {
+          rollingScanStateRef.current.delete(utteranceId);
+          setUtterances((prev) =>
+            prev.map((u) => (u.id === utteranceId && u.isScanning ? { ...u, isScanning: false } : u)),
+          );
+        }
+        return;
+      }
+
+      // Synchronously advance cursor before any await so concurrent partials never double-scan
+      scanState.scannedOffset = slice.end;
+      scanState.lastScanAtMs = nowMs;
+      scanState.inFlightCount += 1;
+
+      setUtterances((prev) =>
+        prev.map((u) => (u.id === utteranceId ? { ...u, isScanning: true } : u)),
+      );
+
+      const prefixText = cleaned.slice(0, slice.start).trim();
+      const clauseContext = prefixText ? [...priorTalkContext, prefixText] : priorTalkContext;
+
+      const finishScanSlot = () => {
+        const st = rollingScanStateRef.current.get(utteranceId);
+        if (!st) {
+          setUtterances((prev) =>
+            prev.map((u) => (u.id === utteranceId ? { ...u, isScanning: false } : u)),
+          );
+          return;
+        }
+        st.inFlightCount = Math.max(0, st.inFlightCount - 1);
+        const stillScanning = st.inFlightCount > 0;
+        if (!stillScanning && st.finalizedContext) {
+          rollingScanStateRef.current.delete(utteranceId);
+        }
+        setUtterances((prev) =>
+          prev.map((u) => (u.id === utteranceId ? { ...u, isScanning: stillScanning } : u)),
+        );
+      };
+
+      // Branch 2A — Single-Pass Streaming Mode (OpenAI /v1/responses OR Gemini Single-Pass)
+      if (isSinglePassTrigger(triggerProvider)) {
         const runSinglePass = async () => {
           const cfg = configRef.current;
-          if (!isSinglePassTrigger(cfg.triggerProvider)) return;
+          if (!isSinglePassTrigger(cfg.triggerProvider)) {
+            finishScanSlot();
+            return;
+          }
           const k = keysRef.current;
           const level = levelFromThreshold(thresholdRef.current);
-          // Always request bilingual (EN + ZH) so Both / EN / 中文 switches every card live (<1ms)
           const currentLang: LangPref = "AUTO";
           const ac = new AbortController();
           activeAbortRef.current.add(ac);
@@ -592,8 +751,6 @@ export function App() {
           const skipTerms = Array.from(
             new Set([...knownSetRef.current, ...glossedKeysRef.current]),
           );
-          const recentContext = recentUtterancesRef.current.slice(-3);
-          recentUtterancesRef.current = [...recentUtterancesRef.current.slice(-4), cleaned];
 
           let currentDomain: Utterance["domain"] = "tech";
           const glosserProvider: "openai" | "gemini" =
@@ -629,19 +786,15 @@ export function App() {
               return;
             }
 
-            // Attach verbatim span to utterance so color-matched inline highlight appears immediately
+            // Snap verbatim span back onto the live growing paragraph without wiping prior spans
             setUtterances((prev) =>
               prev.map((u) => {
                 if (u.id !== utteranceId) return u;
-                const alreadyHas = u.spans.some(
-                  (s) => s.start === item.span.start && s.end === item.span.end,
-                );
-                if (alreadyHas) return u;
-                const nextSpans = [...u.spans, item.span].sort((a, b) => a.start - b.start);
+                const mergedSpans = relocateAndMergeSpans(u.text, u.spans, slice.start, [item.span]);
                 return {
                   ...u,
                   domain: currentDomain,
-                  spans: nextSpans,
+                  spans: mergedSpans,
                   triggerProvider: cfg.triggerProvider,
                 };
               }),
@@ -662,7 +815,7 @@ export function App() {
               key,
               phrase: item.span.phrase,
               canonicalPhrase: item.canonicalPhrase,
-              context: cleaned,
+              context: slice.text,
               utteranceId,
               domain: currentDomain,
               depth: item.span.depth,
@@ -685,8 +838,8 @@ export function App() {
             const res =
               cfg.triggerProvider === "openai-responses"
                 ? await streamSinglePassOpenAIResponses({
-                    utterance: cleaned,
-                    recentContext,
+                    utterance: slice.text,
+                    recentContext: clauseContext,
                     skipTerms,
                     level,
                     lang: currentLang,
@@ -700,8 +853,8 @@ export function App() {
                     onItem,
                   })
                 : await streamSinglePassGemini({
-                    utterance: cleaned,
-                    recentContext,
+                    utterance: slice.text,
+                    recentContext: clauseContext,
                     skipTerms,
                     level,
                     lang: currentLang,
@@ -748,7 +901,6 @@ export function App() {
               savedCall: false,
             });
             if (res.items.length > 0) {
-              // Record TTFT for the Gloss TTFT readout without double-counting cost or tokens
               recordTelemetry({
                 kind: "gloss",
                 provider: glosserProvider,
@@ -765,39 +917,31 @@ export function App() {
             setBannerError(msg);
           } finally {
             activeAbortRef.current.delete(ac);
-            setUtterances((prev) =>
-              prev.map((u) => (u.id === utteranceId ? { ...u, isScanning: false } : u)),
-            );
+            finishScanSlot();
           }
         };
 
-        // Serialize finalized utterances so OpenAI previous_response_id chains strictly in order
-        singlePassQueueRef.current = singlePassQueueRef.current.then(runSinglePass, runSinglePass);
+        if (triggerProvider === "openai-responses") {
+          // Chain OpenAI stateful previous_response_id in order (now firing mid-sentence on rolling clauses)
+          singlePassQueueRef.current = singlePassQueueRef.current.then(runSinglePass, runSinglePass);
+        } else {
+          // Gemini Single-Pass is stateless — fire every rolling clause completely in parallel!
+          void runSinglePass();
+        }
         return;
       }
 
-      const recentContextSnapshot = recentUtterancesRef.current.slice(-3);
-      if (!isPartial) {
-        recentUtterancesRef.current = [...recentUtterancesRef.current.slice(-4), cleaned];
-      }
-
+      // Branch 2B — 3-Stage Parallel (`openai-decisions`, `openai`, `gemini`): fire clause immediately
       try {
-        const trig = await runStage2Trigger(cleaned, isPartial, recentContextSnapshot);
-        // Drop stale partial result if a newer partial or final update already arrived
-        if (isPartial && latestPartialSeqRef.current.get(utteranceId) !== seq) {
-          return;
-        }
+        const trig = await runStage2Trigger(slice.text, clauseContext);
 
         setUtterances((prev) =>
           prev.map((u) =>
             u.id === utteranceId
               ? {
                   ...u,
-                  text: cleaned,
-                  isPartial,
-                  isScanning: false,
                   domain: trig.domain,
-                  spans: trig.spans,
+                  spans: relocateAndMergeSpans(u.text, u.spans, slice.start, trig.spans),
                   triggerLatencyMs: trig.latencyMs,
                   triggerProvider: trig.provider,
                 }
@@ -805,28 +949,21 @@ export function App() {
           ),
         );
 
-        if (!isPartial || trig.provider === "glosstrigger-v2") {
-          recordTelemetry({
-            kind: "trigger",
-            provider: trig.provider,
-            model: trig.model,
-            latencyMs: trig.latencyMs,
-            inputTokens: trig.inputTokens ?? 0,
-            outputTokens: trig.outputTokens ?? 0,
-            costUsd: estimateTokenCostUsd(
-              trig.model,
-              trig.inputTokens ?? 0,
-              trig.outputTokens ?? 0,
-            ),
-            savedCall: trig.savedCloudCall,
-          });
-        }
+        recordTelemetry({
+          kind: "trigger",
+          provider: trig.provider,
+          model: trig.model,
+          latencyMs: trig.latencyMs,
+          inputTokens: trig.inputTokens ?? 0,
+          outputTokens: trig.outputTokens ?? 0,
+          costUsd: estimateTokenCostUsd(
+            trig.model,
+            trig.inputTokens ?? 0,
+            trig.outputTokens ?? 0,
+          ),
+          savedCall: trig.savedCloudCall,
+        });
 
-        // Speculative real-time glossing:
-        // - Final utterances: dispatch every active span above threshold.
-        // - Partial utterances (with local GlossTrigger-v2): dispatch stable, already-completed
-        //   mid-sentence spans (trailing buffer >= 4 chars & conf >= 0.55) immediately so cards
-        //   stream in WHILE the speaker is still talking!
         const activeSpans = filterSpansForThreshold(
           trig.spans,
           thresholdRef.current,
@@ -834,29 +971,18 @@ export function App() {
         );
         for (const sp of activeSpans) {
           const spKey = normalizePhraseKey(sp.phrase);
-          const isNewForGloss = !glossedKeysRef.current.has(spKey) && !knownSetRef.current.has(spKey);
-          if (!isPartial) {
-            if (isNewForGloss) {
-              emitConceptCatchFx(utteranceId, sp.phrase, spKey);
-            }
-            void triggerGlossForSpan(utteranceId, cleaned, trig.domain, sp, recentContextSnapshot);
-          } else if (
-            trig.provider === "glosstrigger-v2" &&
-            sp.end <= cleaned.length - 4 &&
-            sp.conf >= 0.55
-          ) {
-            if (isNewForGloss) {
-              emitConceptCatchFx(utteranceId, sp.phrase, spKey);
-            }
-            void triggerGlossForSpan(utteranceId, cleaned, trig.domain, sp, recentContextSnapshot);
+          const isNewForGloss =
+            !glossedKeysRef.current.has(spKey) && !knownSetRef.current.has(spKey);
+          if (isNewForGloss) {
+            emitConceptCatchFx(utteranceId, sp.phrase, spKey);
           }
+          void triggerGlossForSpan(utteranceId, slice.text, trig.domain, sp, clauseContext);
         }
       } catch (err) {
-        setUtterances((prev) =>
-          prev.map((u) => (u.id === utteranceId ? { ...u, isScanning: false } : u)),
-        );
         const msg = err instanceof Error ? err.message : String(err);
         setBannerError(msg);
+      } finally {
+        finishScanSlot();
       }
     },
     [emitConceptCatchFx, markGlossFreshFx, recordTelemetry, runStage2Trigger, triggerGlossForSpan],
@@ -868,10 +994,9 @@ export function App() {
       setThreshold(nextThreshold);
       thresholdRef.current = nextThreshold;
 
-      // Any previously scored span that just crossed the lowered threshold gets glossed immediately
+      // Any previously scored span (including mid-sentence rolling spans) that just crossed the lowered threshold gets glossed immediately
       if (!isSinglePassTrigger(configRef.current.triggerProvider)) {
         for (const utt of utterances) {
-          if (utt.isPartial) continue;
           const newlyVisible = filterSpansForThreshold(utt.spans, nextThreshold, knownSetRef.current);
           for (const sp of newlyVisible) {
             if (!glossedKeysRef.current.has(normalizePhraseKey(sp.phrase))) {
@@ -918,11 +1043,15 @@ export function App() {
       const cfg = configRef.current;
       const k = keysRef.current;
       const useGemini = cfg.asrProvider === "gemini";
+      const restGeminiModel =
+        cfg.asrProvider === "gemini" && cfg.asrModel !== "gemini-transcribe-live-1"
+          ? cfg.asrModel
+          : "gemini-3.5-flash-lite";
       const restOpenAIModel =
         cfg.asrProvider === "openai" && cfg.asrModel !== "gpt-live-transcribe"
           ? cfg.asrModel
           : "gpt-transcribe";
-      const asrModel = useGemini ? cfg.asrModel : restOpenAIModel;
+      const asrModel = useGemini ? restGeminiModel : restOpenAIModel;
 
       try {
         if (useGemini) {
@@ -983,6 +1112,7 @@ export function App() {
       webSpeechRef.current?.stop();
       micChunkerRef.current?.stop();
       realtimeAsrRef.current?.stop();
+      geminiLiveAsrRef.current?.stop();
       waveformTapRef.current?.stop();
       setIsMicActive(false);
       resetAudioSignal();
@@ -1049,13 +1179,58 @@ export function App() {
           if (partialTimerRef.current) clearTimeout(partialTimerRef.current);
           partialTimerRef.current = setTimeout(() => {
             void processUtterance(id, txt, true);
-          }, 28);
+          }, 24);
         },
         onFinal: (id, txt, latencyMs, audioSeconds) => {
           if (partialTimerRef.current) clearTimeout(partialTimerRef.current);
           recordTelemetry({
             kind: "asr",
             provider: "openai",
+            model: cfg.asrModel,
+            latencyMs,
+            audioSeconds,
+            costUsd: estimateAudioCostUsd(cfg.asrModel, audioSeconds),
+          });
+          void processUtterance(id, txt, false, latencyMs);
+        },
+        onError: (msg) => {
+          setBannerError(msg);
+          setIsMicActive(false);
+          resetAudioSignal();
+        },
+      });
+      return;
+    }
+
+    // True continuous WebSocket streaming ASR (`gemini-transcribe-live-1`, 16 kHz PCM16, zero client-side silence gating)
+    if (cfg.asrProvider === "gemini" && cfg.asrModel === "gemini-transcribe-live-1") {
+      if (!geminiLiveAsrRef.current) geminiLiveAsrRef.current = new GeminiLiveTranscriber();
+      setIsMicActive(true);
+      await geminiLiveAsrRef.current.start({
+        model: cfg.asrModel,
+        apiKey: k.geminiApiKey,
+        baseUrl: k.geminiBaseUrl,
+        onAnalyser: (analyser) => {
+          audioSignalRef.current.analyser = analyser;
+        },
+        onSpeechState: (speaking) => {
+          audioSignalRef.current.isSpeaking = speaking;
+        },
+        onLevel: (rms) => {
+          audioSignalRef.current.rms = rms;
+          setMicLevel(rms);
+        },
+        onPartial: (id, txt) => {
+          if (partialTimerRef.current) clearTimeout(partialTimerRef.current);
+          partialTimerRef.current = setTimeout(() => {
+            void processUtterance(id, txt, true);
+          }, 24);
+        },
+        onFinal: (id, txt, latencyMs, audioSeconds) => {
+          if (partialTimerRef.current) clearTimeout(partialTimerRef.current);
+          recordTelemetry({
+            kind: "asr",
+            provider: "gemini",
             model: cfg.asrModel,
             latencyMs,
             audioSeconds,
@@ -1122,6 +1297,7 @@ export function App() {
     webSpeechRef.current?.stop();
     micChunkerRef.current?.stop();
     realtimeAsrRef.current?.stop();
+    geminiLiveAsrRef.current?.stop();
     waveformTapRef.current?.stop();
     audioSignalRef.current = { analyser: null, rms: 0, isSpeaking: false };
     setMicLevel(0);
@@ -1141,6 +1317,7 @@ export function App() {
     setJustFinishedGlossIds(new Set());
     glossedKeysRef.current.clear();
     phraseColorIndexRef.current.clear();
+    rollingScanStateRef.current.clear();
     openaiResponseIdRef.current = null;
     recentUtterancesRef.current = [];
     singlePassQueueRef.current = Promise.resolve();
@@ -1159,6 +1336,7 @@ export function App() {
       webSpeechRef.current?.stop();
       micChunkerRef.current?.stop();
       realtimeAsrRef.current?.stop();
+      geminiLiveAsrRef.current?.stop();
       waveformTapRef.current?.stop();
       for (const ac of activeAbortRef.current) ac.abort();
       for (const tid of fxTimersRef.current) clearTimeout(tid);
@@ -1175,7 +1353,6 @@ export function App() {
       else hiddenKeys.add(g.key);
     }
     for (const utt of utterances) {
-      if (utt.isPartial) continue;
       for (const sp of utt.spans) {
         const key = normalizePhraseKey(sp.phrase);
         if (!key || knownSet.has(key)) continue;

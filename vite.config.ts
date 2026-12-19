@@ -138,103 +138,135 @@ function attachEnvProxyMiddleware(
 
 function attachRealtimeWsProxy(httpServer: HttpServer | null, rootDir: string) {
   if (!httpServer) return;
-  const wss = new WebSocketServer({
+  const openaiWss = new WebSocketServer({
     noServer: true,
     handleProtocols: (protocols) => (protocols.has("realtime") ? "realtime" : false),
   });
+  const geminiWss = new WebSocketServer({ noServer: true });
+
+  const safeClose = (ws: UpstreamWebSocket, code: number, reason: string) => {
+    if (ws.readyState === UpstreamWebSocket.OPEN || ws.readyState === UpstreamWebSocket.CONNECTING) {
+      const validCode =
+        code >= 1000 && code <= 4999 && code !== 1005 && code !== 1006 ? code : 1000;
+      try {
+        ws.close(validCode, reason.slice(0, 120));
+      } catch {
+        ws.terminate();
+      }
+    }
+  };
+
+  const bridgeSockets = (
+    clientWs: UpstreamWebSocket,
+    upstream: UpstreamWebSocket,
+    upstreamErrorLabel: string,
+  ) => {
+    const pending: (string | Buffer)[] = [];
+
+    upstream.on("open", () => {
+      while (pending.length > 0) {
+        const msg = pending.shift();
+        if (msg !== undefined) upstream.send(msg);
+      }
+    });
+
+    upstream.on("message", (data, isBinary) => {
+      if (clientWs.readyState === UpstreamWebSocket.OPEN) {
+        clientWs.send(isBinary ? data : data.toString());
+      }
+    });
+
+    upstream.on("error", (err) => {
+      if (clientWs.readyState === UpstreamWebSocket.OPEN) {
+        clientWs.send(
+          JSON.stringify({
+            type: "error",
+            error: { message: err.message || upstreamErrorLabel },
+          }),
+        );
+        safeClose(clientWs, 1011, err.message || "Upstream error");
+      }
+    });
+
+    upstream.on("close", (code, reasonBuf) => {
+      safeClose(clientWs, code, reasonBuf.toString());
+    });
+
+    clientWs.on("message", (data, isBinary) => {
+      const payload = isBinary ? (Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer)) : data.toString();
+      if (upstream.readyState === UpstreamWebSocket.OPEN) {
+        upstream.send(payload);
+      } else if (upstream.readyState === UpstreamWebSocket.CONNECTING) {
+        pending.push(payload);
+      }
+    });
+
+    clientWs.on("close", (code, reasonBuf) => {
+      safeClose(upstream, code, reasonBuf.toString());
+    });
+
+    clientWs.on("error", () => {
+      safeClose(upstream, 1011, "Client error");
+    });
+  };
 
   httpServer.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const rawUrl = req.url || "";
-    if (!rawUrl.startsWith("/__gloss_proxy/openai-realtime")) {
-      return;
-    }
 
-    const protoHeader =
-      typeof req.headers["sec-websocket-protocol"] === "string"
-        ? req.headers["sec-websocket-protocol"]
-        : "";
-    const clientKeyProto = protoHeader
-      .split(",")
-      .map((s) => s.trim())
-      .find((s) => s.startsWith("openai-insecure-api-key."));
-    const clientKey = clientKeyProto ? clientKeyProto.slice("openai-insecure-api-key.".length) : "";
-    const apiKey = clientKey || readLocalEnvKeys(rootDir).openaiKey;
+    if (rawUrl.startsWith("/__gloss_proxy/openai-realtime")) {
+      const protoHeader =
+        typeof req.headers["sec-websocket-protocol"] === "string"
+          ? req.headers["sec-websocket-protocol"]
+          : "";
+      const clientKeyProto = protoHeader
+        .split(",")
+        .map((s) => s.trim())
+        .find((s) => s.startsWith("openai-insecure-api-key."));
+      const clientKey = clientKeyProto ? clientKeyProto.slice("openai-insecure-api-key.".length) : "";
+      const apiKey = clientKey || readLocalEnvKeys(rootDir).openaiKey;
 
-    if (!apiKey) {
-      socket.write("HTTP/1.1 401 Unauthorized\r\nContent-Type: text/plain\r\n\r\nOPENAI_API_KEY not found in .env\r\n");
-      socket.destroy();
-      return;
-    }
+      if (!apiKey) {
+        socket.write(
+          "HTTP/1.1 401 Unauthorized\r\nContent-Type: text/plain\r\n\r\nOPENAI_API_KEY not found in .env\r\n",
+        );
+        socket.destroy();
+        return;
+      }
 
-    wss.handleUpgrade(req, socket, head, (clientWs) => {
-      const upstream = new UpstreamWebSocket(
-        "wss://api.openai.com/v1/realtime?intent=transcription",
-        {
-          headers: {
-            Authorization: `Bearer ${apiKey}`,
+      openaiWss.handleUpgrade(req, socket, head, (clientWs) => {
+        const upstream = new UpstreamWebSocket(
+          "wss://api.openai.com/v1/realtime?intent=transcription",
+          {
+            headers: {
+              Authorization: `Bearer ${apiKey}`,
+            },
           },
-        },
-      );
-
-      const pending: string[] = [];
-
-      const safeClose = (ws: UpstreamWebSocket, code: number, reason: string) => {
-        if (ws.readyState === UpstreamWebSocket.OPEN || ws.readyState === UpstreamWebSocket.CONNECTING) {
-          const validCode = code >= 1000 && code <= 4999 && code !== 1005 && code !== 1006 ? code : 1000;
-          try {
-            ws.close(validCode, reason.slice(0, 120));
-          } catch {
-            ws.terminate();
-          }
-        }
-      };
-
-      upstream.on("open", () => {
-        while (pending.length > 0) {
-          const msg = pending.shift();
-          if (msg !== undefined) upstream.send(msg);
-        }
+        );
+        bridgeSockets(clientWs, upstream, "Upstream OpenAI Realtime WS error");
       });
+      return;
+    }
 
-      upstream.on("message", (data, isBinary) => {
-        if (clientWs.readyState === UpstreamWebSocket.OPEN) {
-          clientWs.send(isBinary ? data : data.toString());
-        }
-      });
+    if (rawUrl.startsWith("/__gloss_proxy/gemini-live")) {
+      const urlObj = new URL(rawUrl, "http://127.0.0.1");
+      const queryKey = urlObj.searchParams.get("key") || "";
+      const apiKey = queryKey || readLocalEnvKeys(rootDir).geminiKey;
 
-      upstream.on("error", (err) => {
-        if (clientWs.readyState === UpstreamWebSocket.OPEN) {
-          clientWs.send(
-            JSON.stringify({
-              type: "error",
-              error: { message: err.message || "Upstream OpenAI Realtime WS error" },
-            }),
-          );
-          safeClose(clientWs, 1011, err.message || "Upstream error");
-        }
-      });
+      if (!apiKey) {
+        socket.write(
+          "HTTP/1.1 401 Unauthorized\r\nContent-Type: text/plain\r\n\r\nGEMINI_API_KEY not found in .env\r\n",
+        );
+        socket.destroy();
+        return;
+      }
 
-      upstream.on("close", (code, reasonBuf) => {
-        safeClose(clientWs, code, reasonBuf.toString());
+      geminiWss.handleUpgrade(req, socket, head, (clientWs) => {
+        const upstream = new UpstreamWebSocket(
+          `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(apiKey)}`,
+        );
+        bridgeSockets(clientWs, upstream, "Upstream Gemini Live WS error");
       });
-
-      clientWs.on("message", (data) => {
-        const text = typeof data === "string" ? data : data.toString();
-        if (upstream.readyState === UpstreamWebSocket.OPEN) {
-          upstream.send(text);
-        } else if (upstream.readyState === UpstreamWebSocket.CONNECTING) {
-          pending.push(text);
-        }
-      });
-
-      clientWs.on("close", (code, reasonBuf) => {
-        safeClose(upstream, code, reasonBuf.toString());
-      });
-
-      clientWs.on("error", () => {
-        safeClose(upstream, 1011, "Client error");
-      });
-    });
+    }
   });
 }
 

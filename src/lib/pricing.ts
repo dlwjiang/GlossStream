@@ -38,7 +38,8 @@ export const PRICING_TABLE: Record<string, ModelPricing> = {
   "gpt-4o-mini": { inputPerMillion: 0.15, outputPerMillion: 0.6 },
   "gpt-5-mini": { inputPerMillion: 0.25, outputPerMillion: 2.0 },
 
-  // Google Gemini (Dec 2026 text + inline audio approximation)
+  // Google Gemini (Dec 2026 live audio + text)
+  "gemini-transcribe-live-1": { audioPerMinute: 0.006 },
   "gemini-3.5-flash-lite": { inputPerMillion: 0.3, outputPerMillion: 2.5, audioPerMinute: 0.004 },
   "gemini-3.6-flash": { inputPerMillion: 0.75, outputPerMillion: 3.75, audioPerMinute: 0.006 },
   "gemini-3.8-flash": { inputPerMillion: 0.75, outputPerMillion: 3.75, audioPerMinute: 0.006 },

@@ -28,11 +28,22 @@ import { normalizeAudioLevel } from "../src/components/LiveWaveformBar";
 import { tokenizeForWave } from "../src/components/TranscriptPane";
 import { downsampleToRate } from "../src/lib/providers/audioCapture";
 import {
+  buildOpenAIRealtimeSessionUpdate,
   createRealtimeVadState,
   evaluateRealtimeVadStep,
   parseOpenAIRealtimeEvent,
   resolveOpenAIRealtimeTarget,
 } from "../src/lib/providers/openaiRealtime";
+import {
+  buildGeminiLiveSetupPayload,
+  mergeLiveTranscriptChunk,
+  parseGeminiLiveServerMessage,
+  resolveGeminiLiveTarget,
+} from "../src/lib/providers/geminiLive";
+import {
+  extractReadyRollingClause,
+  relocateAndMergeSpans,
+} from "../src/lib/rollingScanner";
 import {
   buildGlosserSystemPrompt,
   buildGlossUserPrompt,
@@ -162,6 +173,185 @@ describe("OpenAI & Gemini SSE parsers", () => {
       url: "wss://api.openai.com/v1/realtime?intent=transcription",
       protocols: ["realtime", "openai-insecure-api-key.sk-test"],
     });
+
+    // Native 2026 gpt-live-transcribe session config (languages[], delay=low, near_field noise reduction)
+    const fullUpdate = buildOpenAIRealtimeSessionUpdate("gpt-live-transcribe", false) as {
+      type: string;
+      session: {
+        audio: {
+          input: {
+            noise_reduction?: { type: string };
+            transcription: {
+              model: string;
+              languages?: string[];
+              delay?: string;
+              language?: string;
+            };
+            turn_detection: null;
+          };
+        };
+      };
+    };
+    expect(fullUpdate.type).toBe("session.update");
+    expect(fullUpdate.session.audio.input.noise_reduction).toEqual({ type: "near_field" });
+    expect(fullUpdate.session.audio.input.transcription.languages).toEqual(["en", "zh-cn"]);
+    expect(fullUpdate.session.audio.input.transcription.language).toBeUndefined();
+    expect(fullUpdate.session.audio.input.transcription.delay).toBe("low");
+    expect(fullUpdate.session.audio.input.turn_detection).toBeNull();
+
+    const fallbackUpdate = buildOpenAIRealtimeSessionUpdate("gpt-live-transcribe", true) as {
+      session: { audio: { input: { noise_reduction?: unknown; transcription: { languages?: unknown; delay?: unknown } } } };
+    };
+    expect(fallbackUpdate.session.audio.input.noise_reduction).toBeUndefined();
+    expect(fallbackUpdate.session.audio.input.transcription.languages).toBeUndefined();
+    expect(fallbackUpdate.session.audio.input.transcription.delay).toBeUndefined();
+  });
+
+  it("builds Gemini Live (gemini-transcribe-live-1) WS targets, setup payloads, and transcript chunk merges", () => {
+    expect(
+      resolveGeminiLiveTarget({
+        baseUrl: "/__gloss_proxy/gemini/v1beta",
+        apiKey: "",
+        locationProtocol: "http:",
+        locationHost: "localhost:5173",
+      }),
+    ).toBe("ws://localhost:5173/__gloss_proxy/gemini-live");
+
+    expect(
+      resolveGeminiLiveTarget({
+        baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+        apiKey: "AIza-test",
+      }),
+    ).toBe(
+      "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=AIza-test",
+    );
+
+    const setup = buildGeminiLiveSetupPayload("gemini-transcribe-live-1") as {
+      setup: {
+        model: string;
+        generationConfig: { responseModalities: string[] };
+        inputAudioTranscription: { languageCodes?: string[] };
+      };
+    };
+    expect(setup.setup.model).toBe("models/gemini-transcribe-live-1");
+    expect(setup.setup.generationConfig.responseModalities).toEqual(["TEXT"]);
+    expect(setup.setup.inputAudioTranscription).toEqual({ languageCodes: ["en-US", "zh-CN"] });
+
+    expect(parseGeminiLiveServerMessage(JSON.stringify({ setupComplete: {} }))).toEqual({
+      kind: "setup_complete",
+    });
+    expect(
+      parseGeminiLiveServerMessage(
+        JSON.stringify({
+          serverContent: { inputTranscription: { text: "ergodicity 就是", finished: false } },
+        }),
+      ),
+    ).toEqual({ kind: "transcript", text: "ergodicity 就是", isFinal: false });
+    expect(
+      parseGeminiLiveServerMessage(
+        JSON.stringify({
+          serverContent: {
+            modelTurn: { parts: [{ text: "basis risk " }, { text: "和久期错配" }] },
+            turnComplete: true,
+          },
+        }),
+      ),
+    ).toEqual({ kind: "transcript", text: "basis risk 和久期错配", isFinal: true });
+    expect(
+      parseGeminiLiveServerMessage(JSON.stringify({ serverContent: { turnComplete: true } })),
+    ).toEqual({ kind: "turn_complete" });
+    expect(
+      parseGeminiLiveServerMessage(JSON.stringify({ error: { message: "Bad key" } })),
+    ).toEqual({ kind: "error", message: "Bad key" });
+
+    // Cumulative replacement vs delta append vs CJK spacing
+    expect(mergeLiveTranscriptChunk("So ergodicity", "So ergodicity is like")).toBe(
+      "So ergodicity is like",
+    );
+    expect(mergeLiveTranscriptChunk("So ergodicity", "is like")).toBe("So ergodicity is like");
+    expect(mergeLiveTranscriptChunk("我们看", "标准差")).toBe("我们看标准差");
+    expect(mergeLiveTranscriptChunk("KV cache", "KV cache")).toBe("KV cache");
+  });
+
+  it("extracts continuous non-blocking rolling clauses and relocates async spans onto growing live text", () => {
+    // 1) Punctuation boundary triggers immediately once >= 10 non-space chars arrive
+    const s1 = extractReadyRollingClause({
+      fullText: "Okay,",
+      scannedOffset: 0,
+      lastScanAtMs: 0,
+      nowMs: 1000,
+      isFinal: false,
+    });
+    expect(s1).toBeNull(); // too short to burn a cloud call
+
+    // Ignores decimal points like "3.14"
+    const decimal = extractReadyRollingClause({
+      fullText: "Pi is roughly 3.14159",
+      scannedOffset: 0,
+      lastScanAtMs: 900,
+      nowMs: 1000,
+      isFinal: false,
+    });
+    expect(decimal).toBeNull();
+
+    const punc = extractReadyRollingClause({
+      fullText: "Today we discuss ergodicity, and how Russian Roulette differs",
+      scannedOffset: 0,
+      lastScanAtMs: 0,
+      nowMs: 1000,
+      isFinal: false,
+    });
+    expect(punc).toEqual({
+      start: 0,
+      end: 28,
+      text: "Today we discuss ergodicity,",
+      reason: "punctuation",
+    });
+
+    // 2) Unpunctuated continuous monologue slices cleanly at a safe boundary leaving a 4-char tail
+    const mono =
+      "So instrumental convergence comes out of effective altruism and AI alignment research";
+    const rolling = extractReadyRollingClause({
+      fullText: mono,
+      scannedOffset: 0,
+      lastScanAtMs: 0,
+      nowMs: 2000,
+      isFinal: false,
+    });
+    expect(rolling?.reason).toBe("rolling_window");
+    expect(rolling?.start).toBe(0);
+    expect(rolling!.end).toBeLessThanOrEqual(mono.length - 4);
+    expect(mono.slice(rolling!.start, rolling!.end)).toBe(rolling!.text);
+
+    // 3) Final flushes only the remaining unscanned tail
+    const tail = extractReadyRollingClause({
+      fullText: mono,
+      scannedOffset: rolling!.end,
+      lastScanAtMs: 2000,
+      nowMs: 2300,
+      isFinal: true,
+    });
+    expect(tail?.reason).toBe("final");
+    expect(tail?.text).toBe(mono.slice(rolling!.end).trim());
+
+    // 4) Async span relocation handles exact offsets, shifted ASR revisions, and overlap deduplication
+    const liveParagraph =
+      "Well, today we discuss ergodicity, and also basis risk in interest rate swaps.";
+    const initialSpans = relocateAndMergeSpans(liveParagraph, [], 0, [
+      { phrase: "ergodicity", start: 17, end: 27, depth: 0.72, conf: 0.9 },
+    ]);
+    expect(initialSpans).toHaveLength(1);
+    expect(liveParagraph.slice(initialSpans[0].start, initialSpans[0].end)).toBe("ergodicity");
+
+    const merged = relocateAndMergeSpans(liveParagraph, initialSpans, 35, [
+      { phrase: "basis risk", start: 9, end: 19, depth: 0.78, conf: 0.92 },
+      // Overlapping duplicate should be ignored
+      { phrase: "ergodicity", start: -12, end: -2, depth: 0.6, conf: 0.8 },
+    ]);
+    expect(merged.map((s) => s.phrase)).toEqual(["ergodicity", "basis risk"]);
+    for (const sp of merged) {
+      expect(liveParagraph.slice(sp.start, sp.end)).toBe(sp.phrase);
+    }
   });
 
   it("holds continuous speech across quiet syllables and commits only on real pauses (adaptive VAD + fractional resampler)", () => {

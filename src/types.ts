@@ -386,8 +386,9 @@ export const ASR_MODELS: Record<AsrProvider, { value: string; label: string }[]>
     { value: "gpt-transcribe", label: "gpt-transcribe (REST chunks · $0.0045/m)" },
   ],
   gemini: [
-    { value: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite (Fast Audio)" },
-    { value: "gemini-3.6-flash", label: "gemini-3.6-flash (Audio)" },
+    { value: "gemini-transcribe-live-1", label: "gemini-transcribe-live-1 (Live WS · EN/ZH)" },
+    { value: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite (REST Audio)" },
+    { value: "gemini-3.6-flash", label: "gemini-3.6-flash (REST Audio)" },
   ],
 };
 
@@ -436,6 +437,20 @@ export const GLOSSER_MODELS: Record<GlosserProvider, { value: string; label: str
 
 export const COMBO_PRESETS: ComboPreset[] = [
   {
+    id: "gemini-live-decisions",
+    name: "Gemini Live + Decisions",
+    tagline:
+      "gemini-transcribe-live-1 WS (continuous EN/ZH) + OpenAI /v1/decisions (gpt-6-luna) + gpt-6-luna parallel bilingual SSE",
+    config: {
+      asrProvider: "gemini",
+      asrModel: "gemini-transcribe-live-1",
+      triggerProvider: "openai-decisions",
+      triggerModel: "gpt-6-luna",
+      glosserProvider: "openai",
+      glosserModel: "gpt-6-luna",
+    },
+  },
+  {
     id: "openai-decisions-luna",
     name: "Decisions + Luna (3-Stage)",
     tagline:
@@ -479,12 +494,12 @@ export const COMBO_PRESETS: ComboPreset[] = [
   },
   {
     id: "gemini-singlepass-realtime",
-    name: "Gemini (1-Pass)",
+    name: "Gemini Live (1-Pass)",
     tagline:
-      "Web Speech ($0) + Gemini 3.5 Flash-Lite single-pass streaming extract + bilingual EN/ZH gloss",
+      "gemini-transcribe-live-1 WS (continuous EN/ZH) + Gemini 3.5 Flash-Lite 1-pass streaming extract & bilingual gloss",
     config: {
-      asrProvider: "webspeech",
-      asrModel: "zh-CN",
+      asrProvider: "gemini",
+      asrModel: "gemini-transcribe-live-1",
       triggerProvider: "gemini-singlepass",
       triggerModel: "gemini-3.5-flash-lite",
       glosserProvider: "gemini",

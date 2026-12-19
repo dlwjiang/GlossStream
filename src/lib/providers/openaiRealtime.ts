@@ -46,6 +46,58 @@ export function parseOpenAIRealtimeEvent(raw: string): OpenAIRealtimeEvent {
   }
 }
 
+/**
+ * Builds the `session.update` payload for OpenAI `gpt-live-transcribe`.
+ * Uses native multi-language hints (`languages: ["en", "zh-cn"]`), low streaming delay
+ * (`delay: "low"`), and `near_field` noise reduction for fast, accurate EN/ZH code-switching.
+ */
+export function buildOpenAIRealtimeSessionUpdate(
+  model = "gpt-live-transcribe",
+  minimalFallback = false,
+): Record<string, unknown> {
+  const prompt =
+    "Bilingual English and Simplified Mandarin Chinese talk. Speaker freely code-switches mid-sentence (e.g., 怎么说呢, 就是, 比如说, 然后, 那个, 概念, 子弹). Transcribe verbatim without translating, using natural sentence punctuation. 仅限英文与简体中文双语混合转录，严禁输出日文假名或韩文。";
+
+  if (minimalFallback) {
+    return {
+      type: "session.update",
+      session: {
+        type: "transcription",
+        audio: {
+          input: {
+            format: { type: "audio/pcm", rate: 24000 },
+            transcription: {
+              model: model || "gpt-live-transcribe",
+              prompt,
+            },
+            turn_detection: null,
+          },
+        },
+      },
+    };
+  }
+
+  return {
+    type: "session.update",
+    session: {
+      type: "transcription",
+      audio: {
+        input: {
+          format: { type: "audio/pcm", rate: 24000 },
+          noise_reduction: { type: "near_field" },
+          transcription: {
+            model: model || "gpt-live-transcribe",
+            languages: ["en", "zh-cn"],
+            delay: "low",
+            prompt,
+          },
+          turn_detection: null,
+        },
+      },
+    },
+  };
+}
+
 export function resolveOpenAIRealtimeTarget(params: {
   baseUrl?: string;
   apiKey: string;
@@ -153,9 +205,9 @@ export function evaluateRealtimeVadStep(params: {
   const minPauseSamples = 26400; // 1.1s @ 24kHz
   const minPunctSamples = 24000; // 1.0s @ 24kHz
 
-  const naturalPauseReady = nextSamples >= minPauseSamples && nextSilenceMs >= 760;
+  const naturalPauseReady = nextSamples >= minPauseSamples && nextSilenceMs >= 650;
   const punctuatedPauseReady =
-    endsWithSentencePunct && nextSamples >= minPunctSamples && nextSilenceMs >= 360;
+    endsWithSentencePunct && nextSamples >= minPunctSamples && nextSilenceMs >= 320;
   const longMonologueBreathReady = nextSpeechMs >= 7500 && nextSilenceMs >= 260;
   const hardCeilingReady =
     nextSpeechMs >= 15000 || (nextSpeechMs >= 13500 && rms < holdThreshold * 1.4);
@@ -206,6 +258,7 @@ export class OpenAIRealtimeTranscriber {
   private lastCommitMs = 0;
   private lastCommitAudioSec = 0;
   private sessionReady = false;
+  private retriedMinimalSession = false;
   private stopped = false;
 
   async start(options: {
@@ -227,6 +280,7 @@ export class OpenAIRealtimeTranscriber {
     this.stop();
     this.stopped = false;
     this.sessionReady = false;
+    this.retriedMinimalSession = false;
     this.vad = createRealtimeVadState();
 
     let target: { url: string; protocols?: string[] };
@@ -270,23 +324,7 @@ export class OpenAIRealtimeTranscriber {
 
       ws.onopen = () => {
         if (this.stopped) return;
-        sendJson({
-          type: "session.update",
-          session: {
-            type: "transcription",
-            audio: {
-              input: {
-                format: { type: "audio/pcm", rate: 24000 },
-                transcription: {
-                  model: options.model || "gpt-live-transcribe",
-                  prompt:
-                    "Strictly English and Simplified Mandarin Chinese ONLY. Never output Japanese (hiragana/katakana), Korean, or other scripts. The speaker freely code-switches between English and Mandarin within the same sentence (e.g., 怎么说呢, 就是, 比如说, 然后, 那个, 子弹, 概念). Transcribe verbatim without translating, using natural sentence punctuation and capitalization. 仅限英文与简体中文双语混合转录，严禁输出日文假名或韩文。",
-                },
-                turn_detection: null,
-              },
-            },
-          },
-        });
+        sendJson(buildOpenAIRealtimeSessionUpdate(options.model || "gpt-live-transcribe", false));
       };
 
       ws.onmessage = (ev) => {
@@ -315,6 +353,16 @@ export class OpenAIRealtimeTranscriber {
             options.onFinal(`rt_${parsed.itemId}`, finalText, lat, audioSec);
           }
         } else if (parsed.kind === "error") {
+          // If an upstream endpoint/proxy rejects optional fields before session ready, fall back cleanly once
+          if (
+            !this.sessionReady &&
+            !this.retriedMinimalSession &&
+            /languages|delay|noise_reduction|unknown_parameter|invalid/i.test(parsed.message)
+          ) {
+            this.retriedMinimalSession = true;
+            sendJson(buildOpenAIRealtimeSessionUpdate(options.model || "gpt-live-transcribe", true));
+            return;
+          }
           // Ignore benign empty-buffer commits if silence raced a commit
           if (!/buffer too small|empty/i.test(parsed.message)) {
             options.onError(`OpenAI Live Transcribe: ${parsed.message}`);
@@ -356,7 +404,8 @@ export class OpenAIRealtimeTranscriber {
       this.analyser = analyser;
       options.onAnalyser?.(analyser);
 
-      const processor = ctx.createScriptProcessor(2048, 1, 1);
+      // 1024 samples @ 24kHz = ~42ms capture frame (half the input latency of 2048)
+      const processor = ctx.createScriptProcessor(1024, 1, 1);
       this.processor = processor;
 
       const appendPcm = (pcm24k: Float32Array) => {
