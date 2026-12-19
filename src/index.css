@@ -260,26 +260,29 @@
   will-change: transform, opacity;
 }
 
-/* Left-to-right crisp editorial underline sweep (Style 09) when a concept is recognized */
+/* Left-to-right crisp editorial underline + translucent word wash sweep when a concept is recognized */
 @keyframes highlightUnderlineSweep {
   0% {
-    background-size: 0% 1.5px;
+    background-size: 0% 1.5px, 0% 100%;
   }
   100% {
-    background-size: 100% 1.5px;
+    background-size: 100% 1.5px, 100% 100%;
   }
 }
 
 .highlight-underline-sweep {
-  background-image: linear-gradient(90deg, var(--hl-line, #b45309), var(--hl-line, #b45309));
-  background-repeat: no-repeat;
-  background-position: left bottom;
-  background-size: 100% 1.5px;
+  --hl-fill: var(--hl-bg, rgba(217, 119, 6, 0.13));
+  background-image:
+    linear-gradient(90deg, var(--hl-line, #b45309), var(--hl-line, #b45309)),
+    linear-gradient(90deg, var(--hl-fill), var(--hl-fill));
+  background-repeat: no-repeat, no-repeat;
+  background-position: left bottom, left center;
+  background-size: 100% 1.5px, 100% 100%;
   animation: highlightUnderlineSweep 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .highlight-underline-sweep:hover {
-  background-color: var(--hl-hover, rgba(217, 119, 6, 0.16));
+  --hl-fill: var(--hl-hover, rgba(217, 119, 6, 0.22));
 }
 
 /* Overhead-projector translucent highlighter wash & animated scribble strokes */
@@ -577,6 +580,7 @@
   .connector-retract,
   .connector-fade-out,
   .word-wave-in,
+  .highlight-underline-sweep,
   .highlight-ink-sweep,
   .projector-highlight-band,
   .projector-scanner-glide,

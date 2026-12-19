@@ -314,11 +314,11 @@ function renderHighlightedText(
         style={
           {
             "--hl-line": isActive ? color.dot : color.border,
+            "--hl-bg": isActive ? color.bgFocus : color.bg,
             "--hl-hover": color.bgHover,
-            backgroundColor: isActive ? color.bgFocus : undefined,
           } as CSSProperties
         }
-        className="highlight-underline-sweep mx-[1px] inline cursor-pointer rounded-[3px] px-[3px] pb-[1px] text-left font-semibold text-zinc-950 transition-colors duration-150"
+        className="highlight-underline-sweep mx-[1px] inline cursor-pointer rounded-[3px] px-[3px] py-[1px] text-left font-semibold text-zinc-950 transition-colors duration-150"
       >
         {renderWaveSlice(utteranceId, text.slice(sp.start, sp.end), sp.start, wave)}
       </button>,
