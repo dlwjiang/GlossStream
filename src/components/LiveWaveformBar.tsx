@@ -82,6 +82,7 @@ interface LiveWaveformBarProps {
   isActive: boolean;
   signalRef: MutableRefObject<LiveAudioSignal>;
   onStop?: () => void;
+  className?: string;
 }
 
 const RING_SIZE = 320; // ~5.3s at 60Hz timeline clock
@@ -91,7 +92,12 @@ const BAR_WIDTH = 4;
 const BAR_GAP = 4;
 const BAR_STEP = BAR_WIDTH + BAR_GAP;
 
-export function LiveWaveformBar({ isActive, signalRef, onStop }: LiveWaveformBarProps) {
+export function LiveWaveformBar({
+  isActive,
+  signalRef,
+  onStop,
+  className,
+}: LiveWaveformBarProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [speakingLabel, setSpeakingLabel] = useState(false);
@@ -311,7 +317,10 @@ export function LiveWaveformBar({ isActive, signalRef, onStop }: LiveWaveformBar
   return (
     <div
       aria-label="Live microphone waveform"
-      className="flex shrink-0 items-center gap-3 border-t border-[#e5e2da] bg-[#faf9f6] px-4 py-2.5"
+      className={
+        className ??
+        "flex shrink-0 items-center gap-3 border-t border-[#e5e2da] bg-[#faf9f6] px-4 py-2.5"
+      }
     >
       <div className="flex shrink-0 items-center gap-1.5">
         <span

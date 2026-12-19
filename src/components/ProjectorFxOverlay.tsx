@@ -344,11 +344,15 @@ export function ProjectorFxOverlay({
           });
         }
 
-        // Dispatch Scribe out of the right wall at this card's exact vertical height y
+        // Dispatch Scribe out of the nearest left/right stage wall at this card's exact vertical height y
         if (relRect.top + relRect.height > 8 && relRect.top < glossClip.height - 8) {
+          const isLeftWing = relRect.left + relRect.width / 2 < glossClip.width * 0.5;
+          const targetX = isLeftWing
+            ? clamp(relRect.left + 8, 8, Math.max(8, glossClip.width - 28))
+            : clamp(relRect.left + relRect.width - 34, 16, Math.max(16, glossClip.width - 28));
           scribeTargets.push({
             id: glossId,
-            x: clamp(relRect.left + relRect.width - 34, 16, Math.max(16, glossClip.width - 28)),
+            x: targetX,
             y: clamp(relRect.top - 10, 6, Math.max(6, glossClip.height - 26)),
           });
         }

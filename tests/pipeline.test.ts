@@ -55,6 +55,11 @@ import {
   stepPhysicalWorker,
 } from "../src/lib/workerPhysics";
 import {
+  buildConnectorPath,
+  computeSpatialCallouts,
+  resolveColumnVerticalPositions,
+} from "../src/lib/spatialCallouts";
+import {
   buildGlosserSystemPrompt,
   buildGlossUserPrompt,
   buildSinglePassSystemPrompt,
@@ -1213,5 +1218,96 @@ describe("Pricing, telemetry, simulator & mock trigger", () => {
       stepPhysicalWorker(workers[0], 0.016, now, bounds, 480);
     }
     expect(workers[0].phase).toBe("in_wall");
+  });
+
+  it("lays out connected surrounding callouts around centered text without vertical overlap", () => {
+    const centerRect = { left: 450, top: 240, right: 990, bottom: 520 };
+    const result = computeSpatialCallouts({
+      stageWidth: 1440,
+      stageHeight: 820,
+      centerRect,
+      items: [
+        {
+          id: "g1",
+          key: "ergodicity",
+          anchorRect: { left: 470, top: 320, right: 570, bottom: 348 },
+          cardHeight: 116,
+          recencyIdx: 0,
+          isPinned: false,
+        },
+        {
+          id: "g2",
+          key: "basis risk",
+          anchorRect: { left: 490, top: 356, right: 590, bottom: 384 },
+          cardHeight: 116,
+          recencyIdx: 1,
+          isPinned: false,
+        },
+        {
+          id: "g3",
+          key: "yield curve",
+          anchorRect: { left: 860, top: 356, right: 965, bottom: 384 },
+          cardHeight: 116,
+          recencyIdx: 2,
+          isPinned: false,
+        },
+      ],
+    });
+
+    expect(result.spatialMode).toBe(true);
+    expect(result.placements).toHaveLength(3);
+    expect(result.overflowKeys).toEqual([]);
+
+    const leftCards = result.placements.filter((p) => p.side === "left").sort((a, b) => a.y - b.y);
+    const rightCards = result.placements.filter((p) => p.side === "right");
+    expect(leftCards).toHaveLength(2);
+    expect(rightCards).toHaveLength(1);
+
+    // Zero vertical overlap between stacked left-wing cards
+    expect(leftCards[1].y).toBeGreaterThanOrEqual(leftCards[0].y + leftCards[0].height + 12);
+    // Cards sit outside the centered text column on their respective wings
+    expect(leftCards[0].x + leftCards[0].width).toBeLessThan(centerRect.left);
+    expect(rightCards[0].x).toBeGreaterThan(centerRect.right);
+
+    // Every anchored card has a valid cubic Bezier leader line connecting phrase -> card edge
+    for (const p of result.placements) {
+      expect(p.connector).not.toBeNull();
+      expect(p.connector?.pathD).toMatch(/^M .+ C .+$/);
+    }
+
+    // Mid-line word exits vertically from top/bottom edge rather than cutting horizontally across text
+    const midConn = buildConnectorPath({
+      anchorRect: { left: 660, top: 340, right: 760, bottom: 368 },
+      cardRect: { left: 1024, top: 200, right: 1320, bottom: 316 },
+      centerRect,
+      side: "right",
+    });
+    expect(midConn.startX).toBe(710);
+    expect(midConn.startY).toBe(339);
+
+    // 1D column relaxation guarantees bounds and spacing even under tight vertical packing
+    const ys = resolveColumnVerticalPositions(
+      [
+        { desiredY: 200, height: 100 },
+        { desiredY: 210, height: 100 },
+        { desiredY: 220, height: 100 },
+      ],
+      50,
+      460,
+      12,
+    );
+    expect(ys[0]).toBeGreaterThanOrEqual(50);
+    expect(ys[1]).toBeGreaterThanOrEqual(ys[0] + 112);
+    expect(ys[2]).toBeGreaterThanOrEqual(ys[1] + 112);
+    expect(ys[2] + 100).toBeLessThanOrEqual(460);
+
+    // Narrow viewport gracefully switches off spatial mode
+    const narrow = computeSpatialCallouts({
+      stageWidth: 760,
+      stageHeight: 700,
+      centerRect: { left: 100, top: 100, right: 660, bottom: 400 },
+      items: [],
+    });
+    expect(narrow.spatialMode).toBe(false);
   });
 });

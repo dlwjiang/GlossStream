@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiKeyModal } from "./components/ApiKeyModal";
-import { GlossMarginPane } from "./components/GlossMarginPane";
 import { HeaderBar } from "./components/HeaderBar";
 import { MetaPromptPanel } from "./components/MetaPromptPanel";
 import { PipelineToolbar } from "./components/PipelineToolbar";
 import { ProjectorFxOverlay } from "./components/ProjectorFxOverlay";
+import { SpatialStage } from "./components/SpatialStage";
 import { TelemetryBar } from "./components/TelemetryBar";
 import { type LiveAudioSignal } from "./components/LiveWaveformBar";
-import { TranscriptPane } from "./components/TranscriptPane";
 import { filterSpansForThreshold, sharedGlossTriggerEngine } from "./lib/glosstrigger";
 import {
   aggregateTelemetry,
@@ -1517,41 +1516,29 @@ export function App() {
         </div>
       )}
 
-      {/* Full-Viewport Split Live Stage (~90% of 100vh, 100vw edge-to-edge) */}
-      <main className="grid flex-1 min-h-0 grid-cols-1 lg:grid-cols-12">
-        <div className="min-h-[42vh] lg:col-span-4 lg:h-full lg:min-h-0">
-          <TranscriptPane
-            utterances={utterances}
-            threshold={threshold}
-            knownKeys={knownSet}
-            phraseColorMap={phraseColorMap}
-            activePhraseKey={activePhraseKey}
-            metaPrompt={metaPrompt}
-            isMicActive={isMicActive}
-            audioSignalRef={audioSignalRef}
-            onToggleMic={() => void handleToggleMic()}
-            onSelectPhrase={setFocusedPhraseKey}
-            onHoverPhrase={setHoveredPhraseKey}
-            onSubmitText={(txt) => void processUtterance(`txt_${Date.now()}`, txt, false)}
-          />
-        </div>
-        <div className="min-h-[50vh] lg:col-span-8 lg:h-full lg:min-h-0">
-          <GlossMarginPane
-            glosses={glosses}
-            threshold={threshold}
-            knownTerms={knownTerms}
-            filteredSpanCount={filteredByDepthCount}
-            phraseColorMap={phraseColorMap}
-            focusedPhraseKey={focusedPhraseKey}
-            activePhraseKey={activePhraseKey}
-            metaPrompt={metaPrompt}
-            displayLang={lang}
-            onDisplayLangChange={setLang}
-            onShowAllTerms={() => handleThresholdChange(0.34)}
-            onSelectPhrase={setFocusedPhraseKey}
-            onHoverPhrase={setHoveredPhraseKey}
-          />
-        </div>
+      {/* Unified Centered Spatial Canvas with Connected Surrounding Annotations */}
+      <main className="flex flex-1 min-h-0 flex-col">
+        <SpatialStage
+          utterances={utterances}
+          glosses={glosses}
+          threshold={threshold}
+          knownTerms={knownTerms}
+          knownKeys={knownSet}
+          filteredSpanCount={filteredByDepthCount}
+          phraseColorMap={phraseColorMap}
+          focusedPhraseKey={focusedPhraseKey}
+          activePhraseKey={activePhraseKey}
+          metaPrompt={metaPrompt}
+          displayLang={lang}
+          isMicActive={isMicActive}
+          audioSignalRef={audioSignalRef}
+          onDisplayLangChange={setLang}
+          onShowAllTerms={() => handleThresholdChange(0.34)}
+          onToggleMic={() => void handleToggleMic()}
+          onSelectPhrase={(key) => setFocusedPhraseKey((prev) => (prev === key ? null : key))}
+          onHoverPhrase={setHoveredPhraseKey}
+          onSubmitText={(txt) => void processUtterance(`txt_${Date.now()}`, txt, false)}
+        />
       </main>
 
       {/* Transparent Overhead-Projector Animation Layer (zero impact on underlying text/card layout) */}

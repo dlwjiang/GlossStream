@@ -1,0 +1,1127 @@
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type MutableRefObject,
+  type ReactNode,
+} from "react";
+import {
+  ArrowDown,
+  ArrowRight,
+  ChevronDown,
+  ChevronUp,
+  Keyboard,
+  Layers,
+  Mic,
+  X,
+} from "lucide-react";
+import { LiveWaveformBar, type LiveAudioSignal } from "./LiveWaveformBar";
+import { tokenizeForWave } from "./TranscriptPane";
+import { getGlossColor } from "../lib/glossColors";
+import { filterSpansForThreshold } from "../lib/glosstrigger";
+import { parseBilingualGloss } from "../lib/providers/prompts";
+import {
+  computeSpatialCallouts,
+  type CalloutAnchorInput,
+  type RectBox,
+  type SpatialLayoutResult,
+} from "../lib/spatialCallouts";
+import {
+  CATCH_SENSITIVITY_PRESETS,
+  getMetaPromptPreset,
+  normalizePhraseKey,
+  sensitivityFromThreshold,
+  type Domain,
+  type GlossEntry,
+  type LangPref,
+  type MetaPromptConfig,
+  type ScoredSpan,
+  type Utterance,
+} from "../types";
+
+interface SpatialStageProps {
+  utterances: Utterance[];
+  glosses: GlossEntry[];
+  threshold: number;
+  knownTerms: string[];
+  knownKeys: Set<string>;
+  filteredSpanCount?: number;
+  phraseColorMap: Map<string, number>;
+  focusedPhraseKey: string | null;
+  activePhraseKey: string | null;
+  metaPrompt: MetaPromptConfig;
+  displayLang: LangPref;
+  isMicActive: boolean;
+  audioSignalRef: MutableRefObject<LiveAudioSignal>;
+  onDisplayLangChange: (next: LangPref) => void;
+  onShowAllTerms?: () => void;
+  onToggleMic: () => void;
+  onSelectPhrase: (phraseKey: string) => void;
+  onHoverPhrase: (phraseKey: string | null) => void;
+  onSubmitText: (text: string) => void;
+}
+
+const DOMAIN_DOT: Record<Domain, string> = {
+  tech: "bg-sky-600",
+  finance: "bg-emerald-600",
+  science: "bg-violet-600",
+  business: "bg-amber-600",
+  everyday: "bg-zinc-400",
+};
+
+const DISPLAY_LANG_OPTIONS: { id: LangPref; label: string }[] = [
+  { id: "AUTO", label: "Both" },
+  { id: "EN", label: "EN" },
+  { id: "ZH", label: "中文" },
+];
+
+const QUICK_TEST_SENTENCES: { label: string; text: string }[] = [
+  {
+    label: "AI Infra",
+    text: "我们把 KV cache 做了一个 INT4 quantization，配合 speculative decoding 把 TTFT 压到了 100 毫秒以内。",
+  },
+  {
+    label: "L2 Idioms",
+    text: "Don't take this opportunity for granted — if we cut corners now, we'll end up 画蛇添足 and have to start from scratch.",
+  },
+  {
+    label: "Finance",
+    text: "这笔利率互换存在明显的 basis risk 和久期错配，做市商在 yield curve 倒挂时迅速拉宽了 bid-ask spread。",
+  },
+  {
+    label: "Polysemy",
+    text: "这个 distributed lock 在高并发下导致了明显的 tail latency，不过楼下咖啡厅今天的 yield 倒是很稳定，排队很快。",
+  },
+];
+
+function escapeAttr(val: string): string {
+  return val.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+}
+
+function joinSeparator(prevText: string, nextText: string): string {
+  const prev = prevText.trimEnd();
+  const next = nextText.trimStart();
+  if (!prev || !next) return "";
+  const lastChar = prev[prev.length - 1];
+  const firstChar = next[0];
+  const lastIsCjk = /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/.test(lastChar);
+  const firstIsCjk = /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/.test(firstChar);
+  const firstIsPunct = /^[,.;:!?，。；：！？、]/.test(firstChar);
+  if (firstIsPunct || (lastIsCjk && firstIsCjk)) return "";
+  return " ";
+}
+
+function renderWavePlainSlice(
+  utteranceId: string,
+  slice: string,
+  sliceStartOffset: number,
+  prevSeenLen: number,
+  waveCounter: { count: number },
+): ReactNode {
+  if (!slice) return null;
+  if (sliceStartOffset + slice.length <= prevSeenLen) {
+    return slice;
+  }
+
+  const tokens = tokenizeForWave(slice);
+  return tokens.map((tok) => {
+    const absEnd = sliceStartOffset + tok.end;
+    const isFresh = absEnd > prevSeenLen && tok.text.trim().length > 0;
+    if (!isFresh) {
+      return (
+        <span key={`${utteranceId}_s_${sliceStartOffset + tok.start}`}>
+          {tok.text}
+        </span>
+      );
+    }
+    const idx = waveCounter.count;
+    waveCounter.count += 1;
+    const delayMs = Math.min(idx * 24, 240);
+    return (
+      <span
+        key={`${utteranceId}_w_${sliceStartOffset + tok.start}`}
+        className="word-wave-in"
+        style={{ animationDelay: `${delayMs}ms` }}
+      >
+        {tok.text}
+      </span>
+    );
+  });
+}
+
+function renderHighlightedText(
+  utteranceId: string,
+  text: string,
+  spans: ScoredSpan[],
+  prevSeenLen: number,
+  phraseColorMap: Map<string, number>,
+  activePhraseKey: string | null,
+  onSelectPhrase: (key: string) => void,
+  onHoverPhrase: (key: string | null) => void,
+) {
+  const waveCounter = { count: 0 };
+  if (spans.length === 0) {
+    return renderWavePlainSlice(utteranceId, text, 0, prevSeenLen, waveCounter);
+  }
+  const sorted = [...spans].sort((a, b) => a.start - b.start);
+  const nodes: ReactNode[] = [];
+  let cursor = 0;
+
+  for (const sp of sorted) {
+    if (sp.start < cursor || sp.end > text.length) continue;
+    if (sp.start > cursor) {
+      nodes.push(
+        <span key={`t_${cursor}`}>
+          {renderWavePlainSlice(
+            utteranceId,
+            text.slice(cursor, sp.start),
+            cursor,
+            prevSeenLen,
+            waveCounter,
+          )}
+        </span>,
+      );
+    }
+    const key = normalizePhraseKey(sp.phrase);
+    const colorIdx = phraseColorMap.get(key) ?? 0;
+    const seqNum = colorIdx + 1;
+    const color = getGlossColor(colorIdx);
+    const isActive = activePhraseKey === key;
+
+    nodes.push(
+      <button
+        key={`s_${sp.start}_${sp.end}`}
+        type="button"
+        data-phrase-key={key}
+        data-utt-span={`${utteranceId}:${key}`}
+        onClick={() => onSelectPhrase(key)}
+        onMouseEnter={() => onHoverPhrase(key)}
+        onMouseLeave={() => onHoverPhrase(null)}
+        title={`#${seqNum} ${sp.phrase} — click to focus annotation`}
+        style={{
+          backgroundColor: isActive ? color.bgFocus : color.bg,
+          borderBottom: `1.5px solid ${isActive ? color.ring : color.border}`,
+          boxShadow: isActive ? `0 0 0 1.5px ${color.ring}` : undefined,
+        }}
+        className="highlight-bloom mx-[1px] inline items-baseline rounded-[4px] px-1.5 py-0 text-left font-medium text-zinc-950 transition-colors hover:brightness-95"
+      >
+        <sup
+          className="mr-1 font-mono-tabular text-[10px] font-semibold leading-none select-none opacity-90"
+          style={{ color: color.dot }}
+        >
+          {seqNum}
+        </sup>
+        <span>{text.slice(sp.start, sp.end)}</span>
+      </button>,
+    );
+    cursor = sp.end;
+  }
+
+  if (cursor < text.length) {
+    nodes.push(
+      <span key={`tail_${cursor}`}>
+        {renderWavePlainSlice(utteranceId, text.slice(cursor), cursor, prevSeenLen, waveCounter)}
+      </span>,
+    );
+  }
+  return nodes;
+}
+
+function GlossCalloutBody({
+  entry,
+  seqNum,
+  colorIdx,
+  isActive,
+  isLatest,
+  displayLang,
+}: {
+  entry: GlossEntry;
+  seqNum: number;
+  colorIdx: number;
+  isActive: boolean;
+  isLatest: boolean;
+  displayLang: LangPref;
+}) {
+  const color = getGlossColor(colorIdx);
+  const isStreaming = entry.status === "streaming";
+  const parsed = parseBilingualGloss(entry.gloss);
+  const hasBilingual = parsed.isBilingual;
+  const showBoth = displayLang === "AUTO";
+  const showEnOnly = displayLang === "EN";
+  const showZhOnly = displayLang === "ZH";
+
+  const singleLangText = showEnOnly
+    ? parsed.en || (!hasBilingual ? entry.gloss : "")
+    : parsed.zh || (!hasBilingual ? entry.gloss : "");
+
+  const streamingCaret = (
+    <span className="ml-1 inline-block h-3 w-[2px] align-middle bg-zinc-400 animate-pulse" />
+  );
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span
+          className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-[4px] px-1 font-mono-tabular text-[10px] font-semibold leading-none"
+          style={{
+            backgroundColor: isActive ? color.bgFocus : color.bg,
+            color: color.dot,
+            border: `1px solid ${color.border}`,
+          }}
+        >
+          {seqNum}
+        </span>
+
+        <h3
+          className="text-[14.5px] font-semibold leading-snug tracking-[-0.015em] text-zinc-950"
+          style={{ borderBottom: `1.5px solid ${color.border}` }}
+        >
+          {entry.phrase}
+        </h3>
+
+        {entry.canonicalPhrase && (
+          <span
+            title={`ASR heard "${entry.phrase}" — interpreted as ${entry.canonicalPhrase}`}
+            className="text-[12px] font-normal text-zinc-500"
+          >
+            → {entry.canonicalPhrase}
+          </span>
+        )}
+
+        {(isLatest || isStreaming) && (
+          <span className="ml-auto inline-flex items-center gap-1 font-mono-tabular text-[9.5px] font-medium uppercase tracking-[0.07em] text-zinc-400">
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                isStreaming ? "bg-amber-500 animate-pulse" : "bg-emerald-600"
+              }`}
+            />
+            {isStreaming ? "live" : "new"}
+          </span>
+        )}
+      </div>
+
+      {entry.status === "error" ? (
+        <p className="mt-2 text-xs leading-relaxed text-rose-700">
+          {entry.errorMessage ?? "Gloss request failed."}
+        </p>
+      ) : !entry.gloss ? (
+        <div className="mt-2.5 flex items-center gap-1.5">
+          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-zinc-300" />
+          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-zinc-300 [animation-delay:120ms]" />
+          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-zinc-300 [animation-delay:240ms]" />
+        </div>
+      ) : showBoth && hasBilingual ? (
+        <div className="mt-2 space-y-1.5">
+          {parsed.en && (
+            <div className="grid grid-cols-[24px_1fr] items-baseline gap-1.5">
+              <span className="font-mono-tabular text-[9.5px] font-medium uppercase tracking-[0.06em] text-zinc-400">
+                EN
+              </span>
+              <p className="text-[13px] leading-[1.48] tracking-[-0.004em] text-zinc-800">
+                {parsed.en}
+                {isStreaming && !parsed.zh && streamingCaret}
+              </p>
+            </div>
+          )}
+          {parsed.zh && (
+            <div
+              className={`grid grid-cols-[24px_1fr] items-baseline gap-1.5 ${
+                parsed.en ? "border-t border-[#efede7] pt-1.5" : ""
+              }`}
+            >
+              <span className="font-mono-tabular text-[9.5px] font-medium tracking-[0.03em] text-zinc-400">
+                中文
+              </span>
+              <p className="text-[13px] leading-[1.52] text-zinc-700">
+                {parsed.zh}
+                {isStreaming && streamingCaret}
+              </p>
+            </div>
+          )}
+        </div>
+      ) : (showEnOnly || showZhOnly) && singleLangText ? (
+        <p className="mt-2 text-[13.5px] leading-[1.52] tracking-[-0.004em] text-zinc-800">
+          {singleLangText}
+          {isStreaming && streamingCaret}
+        </p>
+      ) : (
+        <p className="mt-2 text-[13px] leading-[1.5] text-zinc-800">
+          {entry.gloss}
+          {isStreaming && streamingCaret}
+        </p>
+      )}
+    </>
+  );
+}
+
+const EMPTY_LAYOUT: SpatialLayoutResult = {
+  spatialMode: true,
+  cardWidth: 280,
+  placements: [],
+  overflowKeys: [],
+};
+
+export function SpatialStage({
+  utterances,
+  glosses,
+  threshold,
+  knownTerms,
+  knownKeys,
+  filteredSpanCount,
+  phraseColorMap,
+  focusedPhraseKey,
+  activePhraseKey,
+  metaPrompt,
+  displayLang,
+  isMicActive,
+  audioSignalRef,
+  onDisplayLangChange,
+  onShowAllTerms,
+  onToggleMic,
+  onSelectPhrase,
+  onHoverPhrase,
+  onSubmitText,
+}: SpatialStageProps) {
+  const [draft, setDraft] = useState("");
+  const [isAutoScrollLocked, setIsAutoScrollLocked] = useState(true);
+  const [inputDockOpen, setInputDockOpen] = useState(false);
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [layout, setLayout] = useState<SpatialLayoutResult>(EMPTY_LAYOUT);
+
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const centerColRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const dockRef = useRef<HTMLDivElement | null>(null);
+  const cardRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const cardRoRef = useRef<ResizeObserver | null>(null);
+  const sideMemoryRef = useRef<Map<string, "left" | "right">>(new Map());
+  const seenLenByUttRef = useRef<Map<string, number>>(new Map());
+  const rafPendingRef = useRef<number | null>(null);
+
+  const visibleGlosses = useMemo(
+    () => glosses.filter((g) => g.depth >= threshold && !knownTerms.includes(g.key)),
+    [glosses, threshold, knownTerms],
+  );
+  const glossByKey = useMemo(() => {
+    const m = new Map<string, GlossEntry>();
+    for (const g of visibleGlosses) m.set(g.key, g);
+    return m;
+  }, [visibleGlosses]);
+
+  const hiddenByDepthCount =
+    filteredSpanCount ??
+    glosses.filter((g) => g.depth < threshold && !knownTerms.includes(g.key)).length;
+
+  const activePreset = getMetaPromptPreset(metaPrompt.modeId);
+  const activeFilterPreset =
+    CATCH_SENSITIVITY_PRESETS.find((p) => p.id === sensitivityFromThreshold(threshold)) ??
+    CATCH_SENSITIVITY_PRESETS[0];
+
+  const latestUtt = utterances.length > 0 ? utterances[utterances.length - 1] : null;
+  const latestSubstantiveUtt = useMemo(() => {
+    for (let i = utterances.length - 1; i >= 0; i--) {
+      const u = utterances[i];
+      if ((u.triggerLatencyMs ?? 0) > 0 || u.spans.length > 0) return u;
+    }
+    return latestUtt;
+  }, [utterances, latestUtt]);
+
+  // Group continuous utterances into clean editorial paragraphs
+  const paragraphs = useMemo(() => {
+    const groups: Utterance[][] = [];
+    for (const utt of utterances) {
+      const currentGroup = groups[groups.length - 1];
+      if (!currentGroup) {
+        groups.push([utt]);
+        continue;
+      }
+      const prev = currentGroup[currentGroup.length - 1];
+      if (utt.createdAt - prev.createdAt > 15_000) {
+        groups.push([utt]);
+      } else {
+        currentGroup.push(utt);
+      }
+    }
+    return groups;
+  }, [utterances]);
+
+  const quickPills = useMemo(() => {
+    const pills: { label: string; text: string }[] = [
+      { label: `${activePreset.shortLabel} Sample`, text: activePreset.sampleUtterance },
+    ];
+    for (const item of QUICK_TEST_SENTENCES) {
+      if (item.text !== activePreset.sampleUtterance) pills.push(item);
+    }
+    return pills.slice(0, 4);
+  }, [activePreset]);
+
+  // Track seen utterance lengths for word-wave entrance animation
+  useEffect(() => {
+    if (utterances.length === 0) {
+      seenLenByUttRef.current.clear();
+      sideMemoryRef.current.clear();
+      return;
+    }
+    const map = seenLenByUttRef.current;
+    for (const u of utterances) {
+      const prev = map.get(u.id) ?? 0;
+      if (u.text.length > prev) map.set(u.id, u.text.length);
+    }
+  }, [utterances]);
+
+  // Auto-collapse manual test input when live mic turns on
+  useEffect(() => {
+    if (isMicActive) setInputDockOpen(false);
+  }, [isMicActive]);
+
+  // Auto-scroll to bottom when live speech arrives
+  useEffect(() => {
+    if (!isAutoScrollLocked) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [utterances, isAutoScrollLocked]);
+
+  // Scroll transcript to bring a focused/clicked phrase into view
+  useEffect(() => {
+    if (!focusedPhraseKey || !scrollRef.current) return;
+    const matches = scrollRef.current.querySelectorAll(
+      `[data-phrase-key="${escapeAttr(focusedPhraseKey)}"]`,
+    );
+    const target = matches.length > 0 ? matches[matches.length - 1] : null;
+    if (target && typeof target.scrollIntoView === "function") {
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [focusedPhraseKey]);
+
+  const recomputeLayout = useCallback(() => {
+    const stageEl = stageRef.current;
+    const centerEl = centerColRef.current;
+    const scrollEl = scrollRef.current;
+    if (!stageEl || !centerEl || !scrollEl) return;
+
+    const stageRect = stageEl.getBoundingClientRect();
+    if (stageRect.width < 100 || stageRect.height < 100) return;
+
+    const cRect = centerEl.getBoundingClientRect();
+    const sRect = scrollEl.getBoundingClientRect();
+    const dockH = dockRef.current ? dockRef.current.getBoundingClientRect().height : 56;
+
+    const centerRect: RectBox = {
+      left: cRect.left - stageRect.left,
+      top: cRect.top - stageRect.top,
+      right: cRect.right - stageRect.left,
+      bottom: cRect.bottom - stageRect.top,
+    };
+
+    const estimatedCardH = displayLang === "AUTO" ? 124 : 88;
+
+    const items: CalloutAnchorInput[] = visibleGlosses.map((g, idx) => {
+      const matches = scrollEl.querySelectorAll(`[data-phrase-key="${escapeAttr(g.key)}"]`);
+      let anchorRect: RectBox | null = null;
+      // Prefer the latest occurrence currently visible inside the centered transcript viewport
+      for (let i = matches.length - 1; i >= 0; i--) {
+        const r = matches[i].getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) continue;
+        if (r.bottom >= sRect.top + 4 && r.top <= sRect.bottom - 4) {
+          anchorRect = {
+            left: r.left - stageRect.left,
+            top: r.top - stageRect.top,
+            right: r.right - stageRect.left,
+            bottom: r.bottom - stageRect.top,
+          };
+          break;
+        }
+      }
+
+      const cardNode = cardRefs.current.get(g.key);
+      const measuredH = cardNode ? cardNode.getBoundingClientRect().height : 0;
+
+      return {
+        id: g.id,
+        key: g.key,
+        anchorRect,
+        cardHeight: measuredH > 32 ? measuredH : estimatedCardH,
+        recencyIdx: idx,
+        isPinned: g.key === activePhraseKey || g.key === focusedPhraseKey,
+        previousSide: sideMemoryRef.current.get(g.key),
+      };
+    });
+
+    const next = computeSpatialCallouts({
+      stageWidth: stageRect.width,
+      stageHeight: stageRect.height,
+      centerRect,
+      items,
+      topInset: 50,
+      bottomInset: Math.max(88, Math.round(dockH) + 22),
+    });
+
+    for (const p of next.placements) {
+      sideMemoryRef.current.set(p.key, p.side);
+    }
+
+    setLayout(next);
+  }, [visibleGlosses, displayLang, activePhraseKey, focusedPhraseKey]);
+
+  const scheduleRecompute = useCallback(() => {
+    if (rafPendingRef.current !== null) return;
+    rafPendingRef.current = window.requestAnimationFrame(() => {
+      rafPendingRef.current = null;
+      recomputeLayout();
+    });
+  }, [recomputeLayout]);
+
+  // Recompute on content, gloss streaming, displayLang, or focus/hover changes
+  useLayoutEffect(() => {
+    scheduleRecompute();
+  }, [utterances, visibleGlosses, displayLang, activePhraseKey, focusedPhraseKey, isMicActive, inputDockOpen, scheduleRecompute]);
+
+  // Keep layout & leader lines synced on resize of stage, center column, dock, or streaming cards
+  useEffect(() => {
+    const ro = new ResizeObserver(() => scheduleRecompute());
+    cardRoRef.current = ro;
+    if (stageRef.current) ro.observe(stageRef.current);
+    if (centerColRef.current) ro.observe(centerColRef.current);
+    if (dockRef.current) ro.observe(dockRef.current);
+    for (const node of cardRefs.current.values()) {
+      ro.observe(node);
+    }
+
+    window.addEventListener("resize", scheduleRecompute);
+    return () => {
+      cardRoRef.current = null;
+      ro.disconnect();
+      window.removeEventListener("resize", scheduleRecompute);
+      if (rafPendingRef.current !== null) {
+        window.cancelAnimationFrame(rafPendingRef.current);
+        rafPendingRef.current = null;
+      }
+    };
+  }, [scheduleRecompute]);
+
+  const handleScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (el) {
+      const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+      setIsAutoScrollLocked(distanceFromBottom < 48);
+    }
+    scheduleRecompute();
+  }, [scheduleRecompute]);
+
+  const jumpToLive = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    setIsAutoScrollLocked(true);
+  }, []);
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const cleaned = draft.trim();
+    if (!cleaned) return;
+    onSubmitText(cleaned);
+    setDraft("");
+    setIsAutoScrollLocked(true);
+  };
+
+  const triggerLabel =
+    latestSubstantiveUtt?.triggerProvider === "glosstrigger-v2"
+      ? "local"
+      : latestSubstantiveUtt?.triggerProvider === "openai-decisions"
+        ? "decisions"
+        : latestSubstantiveUtt?.triggerProvider === "openai-responses"
+          ? "responses"
+          : latestSubstantiveUtt?.triggerProvider === "gemini-singlepass"
+            ? "gemini 1-pass"
+            : latestSubstantiveUtt?.triggerProvider;
+
+  const hasAnyActive = activePhraseKey !== null;
+
+  return (
+    <section
+      ref={stageRef}
+      data-gloss-landing="true"
+      className="relative flex flex-1 min-h-0 flex-col overflow-hidden bg-[#f7f6f2]"
+    >
+      {/* Subtle Top Corner HUD (keeps the canvas unified and unobstructed) */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-30 flex items-center justify-between gap-2 px-4 py-2.5 sm:px-5">
+        <div className="pointer-events-auto flex flex-wrap items-center gap-2">
+          {latestSubstantiveUtt ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#e4e1d8] bg-white/85 px-2.5 py-0.5 font-mono-tabular text-[11px] font-medium text-zinc-600 backdrop-blur-xs">
+              <span
+                className={`inline-block h-1.5 w-1.5 rounded-full ${DOMAIN_DOT[latestSubstantiveUtt.domain]}`}
+              />
+              <span className="uppercase">{latestSubstantiveUtt.domain}</span>
+              {latestSubstantiveUtt.triggerLatencyMs !== undefined && (
+                <span className="text-zinc-400">
+                  · {triggerLabel} {latestSubstantiveUtt.triggerLatencyMs} ms
+                </span>
+              )}
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#e4e1d8] bg-white/80 px-2.5 py-0.5 font-mono-tabular text-[11px] text-zinc-500 backdrop-blur-xs">
+              <span>{activePreset.shortLabel}</span>
+            </span>
+          )}
+
+          {visibleGlosses.length > 0 && (
+            <span className="font-mono-tabular text-[11px] text-zinc-400">
+              {visibleGlosses.length} {visibleGlosses.length === 1 ? "note" : "notes"}
+            </span>
+          )}
+
+          {hiddenByDepthCount > 0 && onShowAllTerms && (
+            <button
+              type="button"
+              onClick={onShowAllTerms}
+              title={`Currently filtering with "${activeFilterPreset.label}" — click to show all caught terms`}
+              className="rounded-full border border-amber-300/90 bg-amber-50/95 px-2.5 py-0.5 font-mono-tabular text-[11px] font-medium text-amber-900 backdrop-blur-xs transition hover:bg-amber-100"
+            >
+              {hiddenByDepthCount} filtered · Show all
+            </button>
+          )}
+
+          {layout.spatialMode && layout.overflowKeys.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setArchiveOpen(true)}
+              className="inline-flex items-center gap-1 rounded-full border border-[#dcd8ce] bg-white/90 px-2.5 py-0.5 font-mono-tabular text-[11px] font-medium text-zinc-700 backdrop-blur-xs transition hover:border-zinc-400 hover:text-zinc-950"
+            >
+              <Layers className="h-3 w-3 opacity-70" />
+              <span>+{layout.overflowKeys.length} earlier</span>
+            </button>
+          )}
+        </div>
+
+        <div className="pointer-events-auto flex items-center gap-2">
+          <div
+            role="group"
+            aria-label="Gloss display language"
+            title="Switch displayed annotation language instantly"
+            className="inline-flex items-center rounded-lg border border-[#e0ddd4] bg-white/90 p-0.5 text-[11px] backdrop-blur-xs"
+          >
+            {DISPLAY_LANG_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => onDisplayLangChange(opt.id)}
+                className={`rounded-md px-2.5 py-0.5 font-medium transition ${
+                  displayLang === opt.id
+                    ? "bg-zinc-900 text-white shadow-xs"
+                    : "text-zinc-600 hover:text-zinc-950"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* SVG Leader-Line Layer connecting highlighted words to surrounding callout cards */}
+      {layout.spatialMode && layout.placements.length > 0 && (
+        <svg
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-20 h-full w-full overflow-visible"
+        >
+          {layout.placements.map((p) => {
+            if (!p.connector) return null;
+            const colorIdx = phraseColorMap.get(p.key) ?? 0;
+            const color = getGlossColor(colorIdx);
+            const isActive = activePhraseKey === p.key;
+            const lineOpacity = isActive ? 1 : hasAnyActive ? 0.2 : 0.72;
+            const strokeColor = isActive ? color.dot : color.border;
+
+            return (
+              <g
+                key={`conn_${p.id}`}
+                style={{
+                  opacity: lineOpacity,
+                  transition: "opacity 180ms ease",
+                }}
+              >
+                {/* Soft paper halo under the stroke for crisp readability */}
+                <path
+                  d={p.connector.pathD}
+                  fill="none"
+                  stroke="#f7f6f2"
+                  strokeWidth={isActive ? 5 : 3.5}
+                  strokeLinecap="round"
+                  opacity={0.78}
+                />
+                <path
+                  d={p.connector.pathD}
+                  fill="none"
+                  stroke={strokeColor}
+                  strokeWidth={isActive ? 2.25 : 1.5}
+                  strokeLinecap="round"
+                />
+                <circle
+                  cx={p.connector.startX}
+                  cy={p.connector.startY}
+                  r={isActive ? 3.5 : 2.6}
+                  fill={strokeColor}
+                  stroke="#ffffff"
+                  strokeWidth={1.2}
+                />
+                <circle
+                  cx={p.connector.endX}
+                  cy={p.connector.endY}
+                  r={isActive ? 3.5 : 2.6}
+                  fill={strokeColor}
+                  stroke="#ffffff"
+                  strokeWidth={1.2}
+                />
+              </g>
+            );
+          })}
+        </svg>
+      )}
+
+      {/* Surrounding Floating Callout Cards (Left & Right Wings on wide screens) */}
+      {layout.spatialMode &&
+        layout.placements.map((p) => {
+          const entry = glossByKey.get(p.key);
+          if (!entry) return null;
+          const colorIdx = phraseColorMap.get(entry.key) ?? 0;
+          const seqNum = colorIdx + 1;
+          const color = getGlossColor(colorIdx);
+          const isActive = activePhraseKey === entry.key;
+          const isLatest = visibleGlosses[0]?.id === entry.id;
+
+          return (
+            <article
+              key={entry.id}
+              data-gloss-id={entry.id}
+              data-gloss-card={entry.key}
+              ref={(el) => {
+                const prev = cardRefs.current.get(entry.key);
+                if (prev && prev !== el) {
+                  cardRoRef.current?.unobserve(prev);
+                }
+                if (el) {
+                  cardRefs.current.set(entry.key, el);
+                  cardRoRef.current?.observe(el);
+                } else {
+                  cardRefs.current.delete(entry.key);
+                }
+              }}
+              onClick={() => onSelectPhrase(entry.key)}
+              onMouseEnter={() => onHoverPhrase(entry.key)}
+              onMouseLeave={() => onHoverPhrase(null)}
+              style={{
+                width: `${p.width}px`,
+                transform: `translate3d(${p.x}px, ${p.y}px, 0)`,
+                borderColor: isActive ? color.ring : undefined,
+                boxShadow: isActive
+                  ? `0 6px 22px rgba(24,24,27,0.09), 0 0 0 1px ${color.ring}`
+                  : undefined,
+                opacity: hasAnyActive && !isActive ? 0.62 : 1,
+                transition:
+                  "transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, border-color 180ms ease, box-shadow 180ms ease",
+              }}
+              className={`absolute left-0 top-0 cursor-pointer rounded-xl border bg-white/95 px-4 py-3 backdrop-blur-xs ${
+                isActive
+                  ? "z-40 bg-[#fffefb]"
+                  : isLatest
+                    ? "z-30 border-zinc-300/90 shadow-[0_2px_12px_rgba(24,24,27,0.05)]"
+                    : "z-30 border-[#e5e2da] shadow-[0_1px_6px_rgba(24,24,27,0.03)] hover:border-zinc-300"
+              }`}
+            >
+              <div className="gloss-arrive">
+                <GlossCalloutBody
+                  entry={entry}
+                  seqNum={seqNum}
+                  colorIdx={colorIdx}
+                  isActive={isActive}
+                  isLatest={isLatest}
+                  displayLang={displayLang}
+                />
+              </div>
+            </article>
+          );
+        })}
+
+      {/* Horizontally & Vertically Centered Main Speech Body */}
+      <div className="relative z-10 flex flex-1 min-h-0 flex-col items-center px-4 pt-11 pb-2">
+        <div
+          ref={centerColRef}
+          className="relative flex w-full max-w-[520px] xl:max-w-[580px] 2xl:max-w-[620px] flex-1 min-h-0 flex-col"
+        >
+          <div
+            ref={scrollRef}
+            data-transcript-stage="true"
+            onScroll={handleScroll}
+            className="editorial-scroll flex flex-1 min-h-0 flex-col overflow-y-auto px-5 sm:px-7"
+          >
+            {utterances.length === 0 ? (
+              <div className="my-auto flex flex-col items-center py-10 text-center">
+                <p className="font-editorial text-[30px] sm:text-[34px] leading-[1.15] tracking-tight text-zinc-900">
+                  Speak freely in English &amp; 中文.
+                </p>
+                <p className="mt-2.5 max-w-md text-[14px] leading-relaxed text-zinc-500">
+                  Your live transcript stays centered here while bilingual annotations fan out
+                  around the margins, linked directly to each concept.
+                </p>
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onToggleMic}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-zinc-800 active:scale-[0.98]"
+                  >
+                    <Mic className="h-3.5 w-3.5" />
+                    <span>{isMicActive ? "Stop Mic" : "Start Mic"}</span>
+                  </button>
+                  {quickPills.slice(0, 3).map((item) => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      onClick={() => onSubmitText(item.text)}
+                      className="rounded-lg border border-[#dfdCD3] bg-white/90 px-3 py-2 text-xs font-medium text-zinc-700 transition hover:border-zinc-400 hover:bg-white hover:text-zinc-950"
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="my-auto space-y-5 py-8">
+                {paragraphs.map((group, pIdx) => (
+                  <p
+                    key={group[0].id ?? pIdx}
+                    className="text-[17.5px] xl:text-[19px] leading-[2.05] tracking-[-0.008em] text-zinc-900 break-words"
+                  >
+                    {group.map((utt, uIdx) => {
+                      const visibleSpans = filterSpansForThreshold(utt.spans, threshold, knownKeys);
+                      const prevSeenLen = seenLenByUttRef.current.get(utt.id) ?? 0;
+                      const sep = uIdx > 0 ? joinSeparator(group[uIdx - 1].text, utt.text) : "";
+                      return (
+                        <span key={utt.id}>
+                          {sep}
+                          <span
+                            data-utt-clause={utt.id}
+                            className={utt.isPartial ? "text-zinc-500" : undefined}
+                          >
+                            {renderHighlightedText(
+                              utt.id,
+                              utt.text,
+                              visibleSpans,
+                              prevSeenLen,
+                              phraseColorMap,
+                              activePhraseKey,
+                              onSelectPhrase,
+                              onHoverPhrase,
+                            )}
+                            {utt.isPartial && (
+                              <span
+                                data-utt-partial-tail={utt.id}
+                                className="ml-0.5 inline-block h-4 w-[1.5px] align-middle bg-zinc-400 animate-pulse"
+                              />
+                            )}
+                          </span>
+                        </span>
+                      );
+                    })}
+                  </p>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Jump-to-live floating pill when user scrolls up */}
+          {!isAutoScrollLocked && utterances.length > 0 && (
+            <button
+              type="button"
+              onClick={jumpToLive}
+              className="absolute bottom-3 left-1/2 z-30 -translate-x-1/2 inline-flex items-center gap-1 rounded-full bg-zinc-900/90 px-3 py-1.5 text-xs font-medium text-white shadow-md backdrop-blur-xs transition hover:bg-zinc-900"
+            >
+              <ArrowDown className="h-3.5 w-3.5" />
+              <span>Jump to live</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Narrow-Viewport Fallback Shelf (< 960px where left/right wings don't fit) */}
+      {!layout.spatialMode && visibleGlosses.length > 0 && (
+        <div className="editorial-scroll relative z-20 max-h-[34vh] shrink-0 overflow-y-auto border-t border-[#e5e2da] bg-[#f4f2ec] px-4 py-3">
+          <div className="mx-auto grid max-w-2xl grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {visibleGlosses.map((entry, idx) => {
+              const colorIdx = phraseColorMap.get(entry.key) ?? idx;
+              const seqNum = colorIdx + 1;
+              const color = getGlossColor(colorIdx);
+              const isActive = activePhraseKey === entry.key;
+              return (
+                <article
+                  key={entry.id}
+                  data-gloss-id={entry.id}
+                  data-gloss-card={entry.key}
+                  onClick={() => onSelectPhrase(entry.key)}
+                  onMouseEnter={() => onHoverPhrase(entry.key)}
+                  onMouseLeave={() => onHoverPhrase(null)}
+                  style={
+                    isActive
+                      ? { borderColor: color.ring, boxShadow: `0 0 0 1px ${color.ring}` }
+                      : undefined
+                  }
+                  className="cursor-pointer rounded-xl border border-[#e5e2da] bg-white px-3.5 py-2.5"
+                >
+                  <GlossCalloutBody
+                    entry={entry}
+                    seqNum={seqNum}
+                    colorIdx={colorIdx}
+                    isActive={isActive}
+                    isLatest={idx === 0}
+                    displayLang={displayLang}
+                  />
+                </article>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Centered Bottom Audio Waveform & Natural-Mapping Transport / Test Dock */}
+      <div
+        ref={dockRef}
+        className="relative z-30 shrink-0 px-4 pb-2.5 pt-1"
+      >
+        <div className="mx-auto flex w-full max-w-[520px] xl:max-w-[580px] 2xl:max-w-[620px] flex-col gap-1.5">
+          <LiveWaveformBar
+            isActive={isMicActive}
+            signalRef={audioSignalRef}
+            onStop={onToggleMic}
+            className="flex items-center gap-3 rounded-xl border border-[#e2dfd7] bg-[#faf9f6]/95 px-3.5 py-2 shadow-[0_2px_10px_rgba(24,24,27,0.04)] backdrop-blur-xs"
+          />
+
+          <div className="rounded-xl border border-[#e5e2da] bg-[#faf9f6]/90 backdrop-blur-xs">
+            <div className="flex items-center justify-between gap-2 px-3 py-1.5">
+              <button
+                type="button"
+                onClick={() => setInputDockOpen((v) => !v)}
+                className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-1 py-0.5 text-[11px] font-medium text-zinc-500 transition hover:bg-[#f0eee8] hover:text-zinc-800"
+              >
+                <Keyboard className="h-3.5 w-3.5 shrink-0" />
+                <span>Type / Test Samples</span>
+                {inputDockOpen ? (
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                ) : (
+                  <ChevronUp className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                )}
+              </button>
+
+              {!isMicActive && (
+                <button
+                  type="button"
+                  onClick={onToggleMic}
+                  aria-label="Start microphone"
+                  title="Start live microphone"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-zinc-800 active:scale-[0.98]"
+                >
+                  <Mic className="h-3 w-3" />
+                  <span>Start Mic</span>
+                </button>
+              )}
+            </div>
+
+            {inputDockOpen && (
+              <div className="border-t border-[#efede7] px-3 py-2.5">
+                <form onSubmit={handleSubmit} className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    placeholder="Type or paste an EN / 中文 sentence..."
+                    className="min-w-0 flex-1 rounded-md border border-[#dcd8ce] bg-white px-2.5 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-500 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!draft.trim()}
+                    aria-label="Analyze sentence"
+                    className="inline-flex shrink-0 items-center justify-center rounded-md bg-zinc-900 px-2.5 py-1.5 text-white transition hover:bg-zinc-800 disabled:opacity-35"
+                  >
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                </form>
+
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {quickPills.map((item) => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      onClick={() => onSubmitText(item.text)}
+                      className="rounded-full border border-[#e2dfd8] bg-white px-2.5 py-0.5 text-[11px] font-medium text-zinc-600 transition hover:border-zinc-400 hover:bg-zinc-100 hover:text-zinc-950"
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Lightweight Slide-Over Archive for Earlier Annotations in Long Talks */}
+      {archiveOpen && (
+        <div className="fixed inset-0 z-50 flex justify-end bg-zinc-950/15 backdrop-blur-[1px]">
+          <div
+            className="flex h-full w-full max-w-sm flex-col border-l border-[#e4e1d8] bg-[#faf9f6] shadow-xl"
+            role="dialog"
+            aria-label="All session annotations"
+          >
+            <div className="flex items-center justify-between border-b border-[#e5e2da] px-4 py-3">
+              <div>
+                <h2 className="text-xs font-semibold uppercase tracking-[0.08em] text-zinc-700">
+                  All Session Annotations
+                </h2>
+                <p className="mt-0.5 text-[11px] text-zinc-500">
+                  Click any term to jump to it in the transcript.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setArchiveOpen(false)}
+                aria-label="Close annotations drawer"
+                className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-zinc-200/70 hover:text-zinc-900"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="editorial-scroll flex-1 space-y-2.5 overflow-y-auto p-3.5">
+              {visibleGlosses.map((entry, idx) => {
+                const colorIdx = phraseColorMap.get(entry.key) ?? idx;
+                const seqNum = colorIdx + 1;
+                const isActive = activePhraseKey === entry.key;
+                return (
+                  <article
+                    key={`arch_${entry.id}`}
+                    onClick={() => {
+                      onSelectPhrase(entry.key);
+                      setArchiveOpen(false);
+                    }}
+                    className="cursor-pointer rounded-xl border border-[#e5e2da] bg-white px-3.5 py-2.5 transition hover:border-zinc-400"
+                  >
+                    <GlossCalloutBody
+                      entry={entry}
+                      seqNum={seqNum}
+                      colorIdx={colorIdx}
+                      isActive={isActive}
+                      isLatest={idx === 0}
+                      displayLang={displayLang}
+                    />
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

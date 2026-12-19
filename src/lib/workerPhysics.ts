@@ -83,8 +83,7 @@ function launchFromWall(
   nowMs: number,
   minDwellMs: number,
 ): void {
-  const preferRight = w.role === "scribe";
-  const portal = nearestWallX(target.x, bounds.width, preferRight);
+  const portal = nearestWallX(target.x, bounds.width, false);
   w.x = portal.x;
   w.y = Math.max(8, Math.min(bounds.height - 24, target.y));
   w.vx = portal.wall === "left" ? 320 : -320;
@@ -101,8 +100,7 @@ function launchFromWall(
 }
 
 function sendIntoNearestWall(w: PhysicalWorker, bounds: PaneBounds): void {
-  const preferRight = w.role === "scribe";
-  const portal = nearestWallX(w.x, bounds.width, preferRight);
+  const portal = nearestWallX(w.x, bounds.width, false);
   w.assignedId = null;
   w.workSpanWidth = 0;
   w.exitWallX = portal.x;
