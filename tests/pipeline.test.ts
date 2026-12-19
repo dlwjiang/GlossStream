@@ -647,14 +647,17 @@ describe("Prompt helpers & cloud JSON trigger parser", () => {
       expect(it.formattedGloss).toContain("\nZH: ");
     }
 
-    const migratedSinglePass = migratePipelineConfig({
-      asrProvider: "openai",
-      asrModel: "gpt-live-transcribe",
-      triggerProvider: "openai-responses",
-      triggerModel: "gpt-4.1-mini",
-      glosserProvider: "openai",
-      glosserModel: "gpt-5.4-nano",
-    });
+    const migratedSinglePass = migratePipelineConfig(
+      {
+        asrProvider: "openai",
+        asrModel: "gpt-live-transcribe",
+        triggerProvider: "openai-responses",
+        triggerModel: "gpt-4.1-mini",
+        glosserProvider: "openai",
+        glosserModel: "gpt-5.4-nano",
+      },
+      3,
+    );
     expect(migratedSinglePass.triggerProvider).toBe("openai-responses");
     expect(migratedSinglePass.triggerModel).toBe("gpt-5.4-nano");
   });

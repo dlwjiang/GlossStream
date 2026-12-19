@@ -17,6 +17,7 @@ const CONFIG_STORAGE = "glossstream_v2_pipeline_config";
 const KNOWN_STORAGE = "glossstream_v2_known_terms";
 const PREFS_STORAGE = "glossstream_v2_prefs";
 const META_PROMPT_STORAGE = "glossstream_v2_meta_prompt";
+const CURRENT_CONFIG_VERSION = 3;
 
 export const DEFAULT_API_KEYS: ApiKeys = {
   openaiApiKey: "",
@@ -53,16 +54,36 @@ const DEPRECATED_OPENAI_TEXT_MAP: Record<string, string> = {
   "gpt-5-mini": "gpt-5.4-mini",
 };
 
-export function migratePipelineConfig(cfg: PipelineConfig): PipelineConfig {
+export function migratePipelineConfig(
+  cfg: PipelineConfig,
+  configVersion?: number,
+): PipelineConfig {
   const asrProvider = cfg.asrProvider in ASR_MODELS ? cfg.asrProvider : DEFAULT_PIPELINE_CONFIG.asrProvider;
-  const triggerProvider =
+  let triggerProvider =
     cfg.triggerProvider in TRIGGER_MODELS
       ? cfg.triggerProvider
       : DEFAULT_PIPELINE_CONFIG.triggerProvider;
-  const glosserProvider =
+  let glosserProvider =
     cfg.glosserProvider in GLOSSER_MODELS
       ? cfg.glosserProvider
       : DEFAULT_PIPELINE_CONFIG.glosserProvider;
+
+  // v3 migration (Architecture E): upgrade browsers still holding a pre-Architecture-E
+  // saved legacy trigger (rolling-slice single-pass / responses / decisions) to the new
+  // overlapping Discourse Concept Extractor once. Subsequent deliberate user picks are preserved.
+  if ((configVersion ?? 1) < CURRENT_CONFIG_VERSION) {
+    if (
+      triggerProvider === "openai-responses" ||
+      triggerProvider === "openai-decisions" ||
+      triggerProvider === "openai"
+    ) {
+      triggerProvider = "openai-discourse";
+      if (glosserProvider === "mock") glosserProvider = "openai";
+    } else if (triggerProvider === "gemini-singlepass" || triggerProvider === "gemini") {
+      triggerProvider = "gemini-discourse";
+      if (glosserProvider === "mock") glosserProvider = "gemini";
+    }
+  }
 
   const mappedAsrModel =
     asrProvider === "gemini"
@@ -136,8 +157,15 @@ export function loadPipelineConfig(): PipelineConfig {
   try {
     const raw = window.localStorage.getItem(CONFIG_STORAGE);
     if (!raw) return { ...DEFAULT_PIPELINE_CONFIG };
-    const parsed = JSON.parse(raw) as Partial<PipelineConfig>;
-    return migratePipelineConfig({ ...DEFAULT_PIPELINE_CONFIG, ...parsed });
+    const parsed = JSON.parse(raw) as Partial<PipelineConfig> & { configVersion?: number };
+    const migrated = migratePipelineConfig(
+      { ...DEFAULT_PIPELINE_CONFIG, ...parsed },
+      parsed.configVersion,
+    );
+    if ((parsed.configVersion ?? 1) < CURRENT_CONFIG_VERSION) {
+      savePipelineConfig(migrated);
+    }
+    return migrated;
   } catch {
     return { ...DEFAULT_PIPELINE_CONFIG };
   }
@@ -146,7 +174,10 @@ export function loadPipelineConfig(): PipelineConfig {
 export function savePipelineConfig(cfg: PipelineConfig): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(CONFIG_STORAGE, JSON.stringify(cfg));
+    window.localStorage.setItem(
+      CONFIG_STORAGE,
+      JSON.stringify({ ...cfg, configVersion: CURRENT_CONFIG_VERSION }),
+    );
   } catch {
     // ignore
   }

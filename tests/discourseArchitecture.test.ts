@@ -41,6 +41,7 @@ import {
   parseOpenAIRealtimeEvent,
 } from "../src/lib/providers/openaiRealtime";
 import { computeSpatialCallouts, type CalloutAnchorInput } from "../src/lib/spatialCallouts";
+import { migratePipelineConfig } from "../src/lib/storage";
 import {
   buildOverlappingWindow,
   createTranscriptDocument,
@@ -1682,5 +1683,47 @@ describe("Architecture E — Staff Review Regression Suite (P1/P2 Fixes)", () =>
     expect(glossEv).toBeDefined();
     expect(glossEv?.provider).toBe("openai");
     expect(glossEv?.model).toBe("gpt-6-luna");
+  });
+
+  it("auto-migrates pre-v3 saved localStorage legacy triggers to Architecture E while preserving explicit v3 selections", () => {
+    const legacyOai = migratePipelineConfig(
+      {
+        asrProvider: "gemini",
+        asrModel: "gemini-transcribe-live-1",
+        triggerProvider: "openai-responses",
+        triggerModel: "gpt-5.4-nano",
+        glosserProvider: "openai",
+        glosserModel: "gpt-6-luna",
+      },
+      undefined,
+    );
+    expect(legacyOai.triggerProvider).toBe("openai-discourse");
+
+    const legacyGem = migratePipelineConfig(
+      {
+        asrProvider: "gemini",
+        asrModel: "gemini-transcribe-live-1",
+        triggerProvider: "gemini-singlepass",
+        triggerModel: "gemini-3.5-flash-lite",
+        glosserProvider: "gemini",
+        glosserModel: "gemini-3.5-flash-lite",
+      },
+      2,
+    );
+    expect(legacyGem.triggerProvider).toBe("gemini-discourse");
+
+    // Deliberate v3 selection of a legacy trigger is respected
+    const explicitV3 = migratePipelineConfig(
+      {
+        asrProvider: "openai",
+        asrModel: "gpt-live-transcribe",
+        triggerProvider: "openai-responses",
+        triggerModel: "gpt-5.4-nano",
+        glosserProvider: "openai",
+        glosserModel: "gpt-5.4-nano",
+      },
+      3,
+    );
+    expect(explicitV3.triggerProvider).toBe("openai-responses");
   });
 });
