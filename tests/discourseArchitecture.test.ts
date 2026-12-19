@@ -40,7 +40,11 @@ import {
   OpenAICommitTracker,
   parseOpenAIRealtimeEvent,
 } from "../src/lib/providers/openaiRealtime";
-import { computeSpatialCallouts, type CalloutAnchorInput } from "../src/lib/spatialCallouts";
+import {
+  computeLiveAttention,
+  computeSpatialCallouts,
+  type CalloutAnchorInput,
+} from "../src/lib/spatialCallouts";
 import { migratePipelineConfig } from "../src/lib/storage";
 import {
   buildOverlappingWindow,
@@ -1725,5 +1729,103 @@ describe("Architecture E — Staff Review Regression Suite (P1/P2 Fixes)", () =>
       3,
     );
     expect(explicitV3.triggerProvider).toBe("openai-responses");
+  });
+});
+
+describe("Live Attention Stage — Focal Horizon, Salience Interpolation & Calm Card Bounds", () => {
+  it("gives peak opacity, scale, saturation, and tether weight to cards near mid-center and smoothly dissolves older cards upward", () => {
+    const stageHeight = 820;
+
+    const focalNewest = computeLiveAttention({
+      cardTop: 370,
+      cardHeight: 110,
+      anchorMidY: 430,
+      stageHeight,
+      recencyIdx: 0,
+    });
+
+    const midOlder = computeLiveAttention({
+      cardTop: 200,
+      cardHeight: 110,
+      anchorMidY: 240,
+      stageHeight,
+      recencyIdx: 3,
+    });
+
+    const nearTopExit = computeLiveAttention({
+      cardTop: 52,
+      cardHeight: 110,
+      anchorMidY: 74,
+      stageHeight,
+      recencyIdx: 5,
+    });
+
+    const hoveredOld = computeLiveAttention({
+      cardTop: 52,
+      cardHeight: 110,
+      anchorMidY: 74,
+      stageHeight,
+      recencyIdx: 5,
+      isActive: true,
+    });
+
+    expect(focalNewest.cardOpacity).toBeGreaterThan(0.95);
+    expect(focalNewest.cardScale).toBeGreaterThan(1.0);
+    expect(focalNewest.cardSaturation).toBeGreaterThan(0.95);
+    expect(focalNewest.tetherOpacity).toBeGreaterThan(0.6);
+
+    // Monotonic smooth attenuation as cards recede upward
+    expect(midOlder.cardOpacity).toBeLessThan(focalNewest.cardOpacity);
+    expect(midOlder.cardOpacity).toBeGreaterThan(nearTopExit.cardOpacity);
+    expect(midOlder.cardScale).toBeLessThan(focalNewest.cardScale);
+    expect(midOlder.cardSaturation).toBeLessThan(focalNewest.cardSaturation);
+    expect(midOlder.tetherWidth).toBeLessThan(focalNewest.tetherWidth);
+
+    // Near top exit dissolves smoothly toward 0
+    expect(nearTopExit.cardOpacity).toBeLessThan(0.2);
+    expect(nearTopExit.tetherOpacity).toBeLessThan(0.15);
+
+    // Hovering / clicking any visible receding card lifts it back to 100% focus
+    expect(hoveredOld.cardOpacity).toBe(1);
+    expect(hoveredOld.cardSaturation).toBe(1);
+    expect(hoveredOld.tetherOpacity).toBeGreaterThan(0.8);
+  });
+
+  it("enforces maxPlacements density cap and keeps all placed cards above the mid-center blank floor", () => {
+    const stageHeight = 820;
+    const bottomInset = Math.round(stageHeight * 0.34); // 279px blank lower third
+    const maxY = stageHeight - bottomInset;
+
+    const items: CalloutAnchorInput[] = Array.from({ length: 10 }, (_, i) => ({
+      id: `gl_${i}`,
+      key: `term_${i}`,
+      anchorRect: {
+        left: 520,
+        right: 760,
+        top: 120 + i * 40,
+        bottom: 146 + i * 40,
+      },
+      cardHeight: 108,
+      recencyIdx: i,
+      isPinned: false,
+      salienceScore: 1.0,
+    }));
+
+    const layout = computeSpatialCallouts({
+      stageWidth: 1440,
+      stageHeight,
+      centerRect: { left: 420, right: 1020, top: 60, bottom: 720 },
+      items,
+      topInset: 48,
+      bottomInset,
+      maxPlacements: 6,
+    });
+
+    expect(layout.spatialMode).toBe(true);
+    expect(layout.placements.length).toBeLessThanOrEqual(6);
+    expect(layout.overflowKeys.length).toBeGreaterThanOrEqual(4);
+    for (const p of layout.placements) {
+      expect(p.y + p.height).toBeLessThanOrEqual(maxY + 1);
+    }
   });
 });

@@ -175,7 +175,7 @@
   animation: glossTokenIn 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-/* Graceful upward drift & dissolve for expired callouts and retracting tethers */
+/* Graceful upward Star-Wars-style drift & dissolve for expired callouts and retracting tethers */
 @keyframes calloutFadeOut {
   0% {
     opacity: 1;
@@ -184,8 +184,8 @@
   }
   100% {
     opacity: 0;
-    transform: translateY(-16px) scale(0.96);
-    filter: blur(2px);
+    transform: translateY(-24px) scale(0.92);
+    filter: blur(2.5px);
   }
 }
 
@@ -602,27 +602,34 @@
   }
 }
 
-/* Smooth top gradient fade mask for continuous upward-scrolling transcript (never covers tethers behind text) */
+/* Smooth Star-Wars-style gradual upward fade from mid-center focal horizon to top edge
+   (with a gentle lower-edge feather if the user manually scrolls back into history) */
 .transcript-top-fade {
   -webkit-mask-image: linear-gradient(
     to bottom,
     rgba(0, 0, 0, 0) 0%,
-    rgba(0, 0, 0, 0.06) 5%,
-    rgba(0, 0, 0, 0.24) 11%,
-    rgba(0, 0, 0, 0.62) 17%,
-    rgba(0, 0, 0, 0.92) 22%,
-    rgba(0, 0, 0, 1) 26%,
-    rgba(0, 0, 0, 1) 100%
+    rgba(0, 0, 0, 0.05) 8%,
+    rgba(0, 0, 0, 0.18) 18%,
+    rgba(0, 0, 0, 0.42) 29%,
+    rgba(0, 0, 0, 0.74) 40%,
+    rgba(0, 0, 0, 0.95) 48%,
+    rgba(0, 0, 0, 1) 53%,
+    rgba(0, 0, 0, 1) 74%,
+    rgba(0, 0, 0, 0.35) 88%,
+    rgba(0, 0, 0, 0) 98%
   );
   mask-image: linear-gradient(
     to bottom,
     rgba(0, 0, 0, 0) 0%,
-    rgba(0, 0, 0, 0.06) 5%,
-    rgba(0, 0, 0, 0.24) 11%,
-    rgba(0, 0, 0, 0.62) 17%,
-    rgba(0, 0, 0, 0.92) 22%,
-    rgba(0, 0, 0, 1) 26%,
-    rgba(0, 0, 0, 1) 100%
+    rgba(0, 0, 0, 0.05) 8%,
+    rgba(0, 0, 0, 0.18) 18%,
+    rgba(0, 0, 0, 0.42) 29%,
+    rgba(0, 0, 0, 0.74) 40%,
+    rgba(0, 0, 0, 0.95) 48%,
+    rgba(0, 0, 0, 1) 53%,
+    rgba(0, 0, 0, 1) 74%,
+    rgba(0, 0, 0, 0.35) 88%,
+    rgba(0, 0, 0, 0) 98%
   );
 }
 

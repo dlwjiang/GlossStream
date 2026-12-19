@@ -32,6 +32,7 @@ import {
   WAVE_APPEAR_DURATION_MS,
 } from "../lib/textWave";
 import {
+  computeLiveAttention,
   computeScrollViewportFade,
   computeSpatialCallouts,
   groupUtterancesIntoParagraphs,
@@ -484,6 +485,8 @@ interface FadingCallout {
   entry: GlossEntry;
   seqNum: number;
   colorIdx: number;
+  exitOpacity: number;
+  exitScale: number;
 }
 
 export function SpatialStage({
@@ -525,6 +528,8 @@ export function SpatialStage({
   const cardRoRef = useRef<ResizeObserver | null>(null);
   const sideMemoryRef = useRef<Map<string, "left" | "right">>(new Map());
   const anchorFadeOpacityRef = useRef<Map<string, number>>(new Map());
+  const anchorMidYMapRef = useRef<Map<string, number>>(new Map());
+  const stageHeightRef = useRef<number>(800);
   const charBirthsByUttRef = useRef<Map<string, number[]>>(new Map());
   const waveRafRef = useRef<number | null>(null);
   const [waveNow, setWaveNow] = useState<number>(() => performance.now());
@@ -549,6 +554,14 @@ export function SpatialStage({
   const visibleGlossByKey = useMemo(() => {
     const m = new Map<string, GlossEntry>();
     for (const g of visibleGlosses) m.set(g.key, g);
+    return m;
+  }, [visibleGlosses]);
+
+  const visibleGlossIndexByKey = useMemo(() => {
+    const m = new Map<string, number>();
+    for (let i = 0; i < visibleGlosses.length; i++) {
+      m.set(visibleGlosses[i].key, i);
+    }
     return m;
   }, [visibleGlosses]);
 
@@ -614,6 +627,7 @@ export function SpatialStage({
     if (utterances.length === 0) {
       charBirthsByUttRef.current.clear();
       anchorFadeOpacityRef.current.clear();
+      anchorMidYMapRef.current.clear();
       sideMemoryRef.current.clear();
       interpolatedMapRef.current.clear();
       lastActiveCalloutsRef.current.clear();
@@ -695,7 +709,7 @@ export function SpatialStage({
     const currentKeys = new Set(layout.placements.map((p) => p.key));
     const newlyExited: FadingCallout[] = [];
     for (const [key, prevItem] of lastActiveCalloutsRef.current.entries()) {
-      if (!currentKeys.has(key) && visibleGlossByKey.has(key)) {
+      if (!currentKeys.has(key) && visibleGlossByKey.has(key) && prevItem.exitOpacity >= 0.06) {
         newlyExited.push(prevItem);
       }
     }
@@ -725,16 +739,34 @@ export function SpatialStage({
       const entry = visibleGlossByKey.get(p.key);
       if (!entry) continue;
       const colorIdx = phraseColorMap.get(entry.key) ?? 0;
+      const recencyIdx = visibleGlossIndexByKey.get(p.key) ?? 0;
+      const attn = computeLiveAttention({
+        cardTop: p.y,
+        cardHeight: p.height,
+        anchorMidY: anchorMidYMapRef.current.get(p.key) ?? null,
+        stageHeight: stageHeightRef.current,
+        recencyIdx,
+        isStreaming: entry.status === "streaming",
+      });
       nextActive.set(p.key, {
         id: entry.id,
         placement: p,
         entry,
         seqNum: colorIdx + 1,
         colorIdx,
+        exitOpacity: attn.cardOpacity,
+        exitScale: attn.cardScale,
       });
     }
     lastActiveCalloutsRef.current = nextActive;
-  }, [layout.placements, layout.spatialMode, phraseColorMap, visibleGlossByKey, utterances.length]);
+  }, [
+    layout.placements,
+    layout.spatialMode,
+    phraseColorMap,
+    visibleGlossByKey,
+    visibleGlossIndexByKey,
+    utterances.length,
+  ]);
 
   // Auto-collapse manual test input when live mic turns on
   useEffect(() => {
@@ -771,6 +803,7 @@ export function SpatialStage({
 
       const stageRect = stageEl.getBoundingClientRect();
       if (stageRect.width < 100 || stageRect.height < 100) return true;
+      stageHeightRef.current = stageRect.height;
 
       const cRect = centerEl.getBoundingClientRect();
       const sRect = scrollEl.getBoundingClientRect();
@@ -786,6 +819,7 @@ export function SpatialStage({
       const estimatedCardH = displayLang === "AUTO" ? 124 : 88;
       const targetAnchors = new Map<string, RectBox | null>();
       const nextFadeOpacities = new Map<string, number>();
+      const nextAnchorMidYs = new Map<string, number>();
 
       const items: CalloutAnchorInput[] = [];
       for (let idx = 0; idx < visibleGlosses.length; idx++) {
@@ -821,6 +855,9 @@ export function SpatialStage({
 
         targetAnchors.set(g.key, anchorRect);
         nextFadeOpacities.set(g.key, anchorRect ? anchorOpacity : 1);
+        if (anchorRect) {
+          nextAnchorMidYs.set(g.key, (anchorRect.top + anchorRect.bottom) * 0.5);
+        }
 
         const cardNode = cardRefs.current.get(g.key);
         const measuredH = cardNode ? cardNode.getBoundingClientRect().height : 0;
@@ -837,14 +874,17 @@ export function SpatialStage({
         });
       }
       anchorFadeOpacityRef.current = nextFadeOpacities;
+      anchorMidYMapRef.current = nextAnchorMidYs;
 
+      const midCenterFloorInset = Math.round(stageRect.height * 0.34);
       const targetLayout = computeSpatialCallouts({
         stageWidth: stageRect.width,
         stageHeight: stageRect.height,
         centerRect,
         items,
-        topInset: 50,
-        bottomInset: Math.max(88, Math.round(dockH) + 22),
+        topInset: 48,
+        bottomInset: Math.max(Math.round(dockH) + 28, midCenterFloorInset),
+        maxPlacements: 6,
       });
 
       for (const p of targetLayout.placements) {
@@ -866,6 +906,7 @@ export function SpatialStage({
         targetAnchors,
         centerRect,
         dtMs,
+        speed: 7.4,
       });
       interpolatedMapRef.current = stepped.nextMap;
 
@@ -941,8 +982,8 @@ export function SpatialStage({
       const dtMs = lastScrollFrameAtRef.current > 0 ? now - lastScrollFrameAtRef.current : 16;
       lastScrollFrameAtRef.current = now;
       const dtSec = Math.min(0.05, Math.max(0.004, dtMs / 1000));
-      const alpha = 1 - Math.exp(-dtSec * 7.8);
-      const stepPx = Math.max(0.75, diff * alpha);
+      const alpha = 1 - Math.exp(-dtSec * 5.2);
+      const stepPx = Math.max(0.55, diff * alpha);
       const nextTop = Math.min(nextTarget, virtualScrollTopRef.current + stepPx);
       virtualScrollTopRef.current = nextTop;
       lastProgrammaticScrollTopRef.current = nextTop;
@@ -1159,48 +1200,65 @@ export function SpatialStage({
             if (!fc.placement.connector) return null;
             const color = getGlossColor(fc.colorIdx);
             return (
-              <g key={`fade_conn_${fc.id}`} className="connector-fade-out">
-                <path
-                  pathLength={1}
-                  d={fc.placement.connector.pathD}
-                  fill="none"
-                  stroke={color.border}
-                  strokeWidth={1.05}
-                  strokeLinecap="round"
-                  className="connector-retract"
-                />
-                <circle
-                  cx={fc.placement.connector.startX}
-                  cy={fc.placement.connector.startY}
-                  r={2.1}
-                  fill={color.border}
-                />
-                <circle
-                  cx={fc.placement.connector.endX}
-                  cy={fc.placement.connector.endY}
-                  r={2.1}
-                  fill={color.border}
-                />
+              <g key={`fade_conn_${fc.id}`} style={{ opacity: fc.exitOpacity }}>
+                <g className="connector-fade-out">
+                  <path
+                    pathLength={1}
+                    d={fc.placement.connector.pathD}
+                    fill="none"
+                    stroke={color.border}
+                    strokeWidth={1.05}
+                    strokeLinecap="round"
+                    className="connector-retract"
+                  />
+                  <circle
+                    cx={fc.placement.connector.startX}
+                    cy={fc.placement.connector.startY}
+                    r={2.1}
+                    fill={color.border}
+                  />
+                  <circle
+                    cx={fc.placement.connector.endX}
+                    cy={fc.placement.connector.endY}
+                    r={2.1}
+                    fill={color.border}
+                  />
+                </g>
               </g>
             );
           })}
 
           {layout.placements.map((p) => {
             if (!p.connector) return null;
+            const entry = visibleGlossByKey.get(p.key);
             const colorIdx = phraseColorMap.get(p.key) ?? 0;
             const color = getGlossColor(colorIdx);
             const isActive = activePhraseKey === p.key;
+            const recencyIdx = visibleGlossIndexByKey.get(p.key) ?? 0;
+            const attn = computeLiveAttention({
+              cardTop: p.y,
+              cardHeight: p.height,
+              anchorMidY: anchorMidYMapRef.current.get(p.key) ?? null,
+              stageHeight: stageHeightRef.current,
+              recencyIdx,
+              isActive,
+              isStreaming: entry?.status === "streaming",
+              hasAnyActive,
+            });
             const topFade = anchorFadeOpacityRef.current.get(p.key) ?? 1;
-            const baseOpacity = isActive ? 0.92 : hasAnyActive ? 0.12 : 0.42;
-            const lineOpacity = isActive ? baseOpacity : baseOpacity * (0.22 + 0.78 * topFade);
-            const strokeColor = isActive ? color.dot : color.border;
+            const lineOpacity = isActive
+              ? attn.tetherOpacity
+              : Math.min(attn.tetherOpacity, attn.tetherOpacity * (0.28 + 0.72 * topFade));
+            const strokeColor =
+              isActive || attn.salience > 0.84 ? color.dot : color.border;
+            const dotRadius = isActive ? 3.1 : 1.7 + 0.9 * attn.salience;
 
             return (
               <g
                 key={`conn_${p.id}`}
                 style={{
                   opacity: lineOpacity,
-                  transition: "opacity 200ms ease",
+                  transition: "opacity 220ms ease",
                 }}
               >
                 <path
@@ -1208,21 +1266,21 @@ export function SpatialStage({
                   d={p.connector.pathD}
                   fill="none"
                   stroke={strokeColor}
-                  strokeWidth={isActive ? 1.85 : 1.05}
+                  strokeWidth={attn.tetherWidth}
                   strokeLinecap="round"
                   className="tether-draw-stroke"
                 />
                 <circle
                   cx={p.connector.startX}
                   cy={p.connector.startY}
-                  r={isActive ? 3.1 : 2.1}
+                  r={dotRadius}
                   fill={strokeColor}
                   className="tether-dot-origin"
                 />
                 <circle
                   cx={p.connector.endX}
                   cy={p.connector.endY}
-                  r={isActive ? 3.1 : 2.1}
+                  r={dotRadius}
                   fill={strokeColor}
                   className="tether-dot-tip"
                 />
@@ -1240,7 +1298,9 @@ export function SpatialStage({
             aria-hidden="true"
             style={{
               width: `${fc.placement.width}px`,
-              transform: `translate3d(${fc.placement.x}px, ${fc.placement.y}px, 0)`,
+              transform: `translate3d(${fc.placement.x}px, ${fc.placement.y}px, 0) scale(${fc.exitScale.toFixed(3)})`,
+              transformOrigin: fc.placement.side === "left" ? "right center" : "left center",
+              opacity: fc.exitOpacity,
             }}
             className="pointer-events-none absolute left-0 top-0 z-20"
           >
@@ -1266,7 +1326,21 @@ export function SpatialStage({
           const seqNum = colorIdx + 1;
           const color = getGlossColor(colorIdx);
           const isActive = activePhraseKey === entry.key;
-          const isLatest = visibleGlosses[0]?.id === entry.id;
+          const recencyIdx = visibleGlossIndexByKey.get(entry.key) ?? 0;
+          const isLatest = recencyIdx === 0;
+          const attn = computeLiveAttention({
+            cardTop: p.y,
+            cardHeight: p.height,
+            anchorMidY: anchorMidYMapRef.current.get(entry.key) ?? null,
+            stageHeight: stageHeightRef.current,
+            recencyIdx,
+            isActive,
+            isStreaming: entry.status === "streaming",
+            hasAnyActive,
+          });
+          const isFocal = isActive || attn.salience >= 0.78;
+          const shadowAlpha = (0.015 + 0.055 * attn.salience).toFixed(3);
+          const shadowBlur = Math.round(4 + 14 * attn.salience);
 
           const emergeCls = p.side === "left" ? "callout-emerge-left" : "callout-emerge-right";
 
@@ -1292,9 +1366,14 @@ export function SpatialStage({
               onMouseLeave={() => onHoverPhrase(null)}
               style={{
                 width: `${p.width}px`,
-                transform: `translate3d(${p.x}px, ${p.y}px, 0)`,
-                opacity: hasAnyActive && !isActive ? 0.56 : 1,
-                transition: "opacity 220ms ease",
+                transform: `translate3d(${p.x}px, ${p.y}px, 0) scale(${attn.cardScale.toFixed(3)})`,
+                transformOrigin: p.side === "left" ? "right center" : "left center",
+                opacity: attn.cardOpacity,
+                filter:
+                  attn.cardSaturation < 0.98
+                    ? `saturate(${attn.cardSaturation.toFixed(2)})`
+                    : undefined,
+                transition: "opacity 240ms ease, filter 280ms ease",
               }}
               className={`absolute left-0 top-0 cursor-pointer ${isActive ? "z-40" : "z-30"}`}
             >
@@ -1302,15 +1381,15 @@ export function SpatialStage({
                 style={{
                   borderColor: isActive ? color.ring : undefined,
                   boxShadow: isActive
-                    ? `0 6px 22px rgba(24,24,27,0.09), 0 0 0 1px ${color.ring}`
-                    : undefined,
+                    ? `0 8px 24px rgba(24,24,27,0.10), 0 0 0 1px ${color.ring}`
+                    : `0 2px ${shadowBlur}px rgba(24,24,27,${shadowAlpha})`,
                 }}
-                className={`${emergeCls} rounded-xl border bg-white/95 px-4 py-3 backdrop-blur-xs transition-[border-color,box-shadow,background-color] duration-200 ${
+                className={`${emergeCls} rounded-xl border px-4 py-3 backdrop-blur-xs transition-[border-color,box-shadow,background-color] duration-200 ${
                   isActive
                     ? "bg-[#fffefb]"
-                    : isLatest
-                      ? "border-zinc-300/90 shadow-[0_2px_12px_rgba(24,24,27,0.05)]"
-                      : "border-[#e5e2da] shadow-[0_1px_6px_rgba(24,24,27,0.03)] hover:border-zinc-300"
+                    : isFocal
+                      ? "border-zinc-300/95 bg-white"
+                      : "border-[#e6e3db] bg-[#faf9f5]/90 hover:border-zinc-300"
                 }`}
               >
                 <GlossCalloutBody
@@ -1340,13 +1419,13 @@ export function SpatialStage({
             className="editorial-scroll-quiet transcript-top-fade flex flex-1 min-h-0 flex-col overflow-y-auto px-5 sm:px-7"
           >
             {utterances.length === 0 ? (
-              <div className="my-auto flex flex-col items-center py-10 text-center">
+              <div className="my-auto flex flex-col items-center pb-[14vh] pt-10 text-center">
                 <p className="font-editorial text-[30px] sm:text-[34px] leading-[1.15] tracking-tight text-zinc-900">
                   Speak freely in English &amp; 中文.
                 </p>
                 <p className="mt-2.5 max-w-md text-[14px] leading-relaxed text-zinc-500">
-                  Your live transcript stays centered here while bilingual annotations fan out
-                  around the margins, linked directly to each concept.
+                  What was just said stays anchored at mid-center while bilingual notes fan out
+                  beside it — older speech and cards softly fade upward as the talk moves on.
                 </p>
                 <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
                   <button
@@ -1379,7 +1458,10 @@ export function SpatialStage({
                 </div>
               </div>
             ) : (
-              <div ref={proseRef} className="my-auto pt-24 pb-8">
+              <div
+                ref={proseRef}
+                className="flex min-h-full flex-col justify-end pt-[32vh] pb-[38vh]"
+              >
                 {paragraphs.map((group, pIdx) => {
                   const isLast = pIdx === paragraphs.length - 1;
                   const paraId = group[0]?.id ?? `para_${pIdx}`;
@@ -1387,9 +1469,7 @@ export function SpatialStage({
                   return (
                     <p
                       key={paraId}
-                      className={`${
-                        isLast ? "mb-0" : "mb-5"
-                      } text-[17.5px] xl:text-[19px] leading-[2.05] tracking-[-0.008em] text-zinc-900 break-words`}
+                      className={`${isLast ? "mb-0 text-zinc-950" : "mb-5 text-zinc-800"} text-[17.5px] xl:text-[19px] leading-[2.05] tracking-[-0.008em] break-words transition-colors duration-300`}
                     >
                       {group.map((utt, uIdx) => {
                         const visibleSpans = filterSpansForThreshold(

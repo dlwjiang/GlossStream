@@ -1,6 +1,7 @@
 import {
   ChevronDown,
   ChevronUp,
+  HelpCircle,
   KeyRound,
   Mic,
   MicOff,
@@ -35,6 +36,7 @@ interface HeaderBarProps {
   onToggleMic: () => void;
   onClear: () => void;
   onOpenKeys: () => void;
+  onOpenHowItWorks: () => void;
 }
 
 function StatusDot({ state }: { state: "ready" | "loading" | "warn" | "idle" }) {
@@ -65,6 +67,7 @@ export function HeaderBar({
   onToggleMic,
   onClear,
   onOpenKeys,
+  onOpenHowItWorks,
 }: HeaderBarProps) {
   const hasOpenAI = Boolean(keys.openaiApiKey.trim()) || !keys.openaiBaseUrl.includes("api.openai.com");
   const hasGemini = Boolean(keys.geminiApiKey.trim()) || !keys.geminiBaseUrl.includes("googleapis.com");
@@ -240,8 +243,18 @@ export function HeaderBar({
           </div>
         </div>
 
-        {/* Right: Pipeline Drawer Toggle + API Keys + Clear */}
+        {/* Right: How it works + Pipeline Drawer Toggle + API Keys + Clear */}
         <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onOpenHowItWorks}
+            title="See how GlossStream listens, merges concepts, and manages live attention"
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-600 transition hover:bg-[#f4f2ec] hover:text-zinc-950"
+          >
+            <HelpCircle className="h-3.5 w-3.5 text-zinc-400" />
+            <span className="hidden sm:inline">How it works</span>
+          </button>
+
           <button
             type="button"
             onClick={onTogglePipeline}

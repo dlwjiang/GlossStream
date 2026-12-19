@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiKeyModal } from "./components/ApiKeyModal";
 import { HeaderBar } from "./components/HeaderBar";
+import { HowItWorksModal } from "./components/HowItWorksModal";
 import { MetaPromptPanel } from "./components/MetaPromptPanel";
 import { PipelineToolbar } from "./components/PipelineToolbar";
 import { SpatialStage } from "./components/SpatialStage";
@@ -86,6 +87,7 @@ export function App() {
   const [refilterMs, setRefilterMs] = useState<number>(0);
 
   const [keysOpen, setKeysOpen] = useState(false);
+  const [howItWorksOpen, setHowItWorksOpen] = useState(false);
   const [pipelineOpen, setPipelineOpen] = useState(false);
   const [metaPromptOpen, setMetaPromptOpen] = useState(false);
   const [selectedTalkId, setSelectedTalkId] = useState<string>(SIMULATED_TALKS[0].id);
@@ -1538,6 +1540,7 @@ export function App() {
         onToggleMic={() => void handleToggleMic()}
         onClear={handleClear}
         onOpenKeys={() => setKeysOpen(true)}
+        onOpenHowItWorks={() => setHowItWorksOpen(true)}
       />
 
       {/* Floating Meta-Prompt Mode & Custom Prompt Popover */}
@@ -1651,6 +1654,8 @@ export function App() {
         onSave={setKeys}
         onClose={() => setKeysOpen(false)}
       />
+
+      <HowItWorksModal isOpen={howItWorksOpen} onClose={() => setHowItWorksOpen(false)} />
     </div>
   );
 }

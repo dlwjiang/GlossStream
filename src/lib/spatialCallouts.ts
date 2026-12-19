@@ -62,6 +62,116 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  if (edge1 <= edge0) return x >= edge1 ? 1 : 0;
+  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+export interface LiveAttentionVisuals {
+  /** Combined 0..1 focal + recency salience score (1 = peak live attention) */
+  salience: number;
+  /** Smooth card opacity (approaches 0 at the top fade horizon) */
+  cardOpacity: number;
+  /** Subtle Star-Wars-like receding scale (1.015 at focal line -> 0.94 near top) */
+  cardScale: number;
+  /** Saturation multiplier so older cards softly recede into the warm paper canvas */
+  cardSaturation: number;
+  /** Smooth SVG leader-line opacity */
+  tetherOpacity: number;
+  /** Smooth SVG leader-line stroke width */
+  tetherWidth: number;
+}
+
+/**
+ * Computes continuous live-attention visual parameters (opacity, scale, saturation, tether weight)
+ * for a callout card and its connector based on vertical proximity to the mid-center focal horizon
+ * and recency. Keeps audience attention locked on what was *just* said while older concepts smoothly
+ * soften, recede, and dissolve upward.
+ */
+export function computeLiveAttention(params: {
+  cardTop: number;
+  cardHeight: number;
+  anchorMidY?: number | null;
+  stageHeight: number;
+  focalHorizonY?: number;
+  recencyIdx: number;
+  isActive?: boolean;
+  isStreaming?: boolean;
+  hasAnyActive?: boolean;
+}): LiveAttentionVisuals {
+  const {
+    cardTop,
+    cardHeight,
+    anchorMidY,
+    stageHeight,
+    recencyIdx,
+    isActive = false,
+    isStreaming = false,
+    hasAnyActive = false,
+  } = params;
+
+  if (isActive) {
+    return {
+      salience: 1,
+      cardOpacity: 1,
+      cardScale: 1.015,
+      cardSaturation: 1,
+      tetherOpacity: 0.9,
+      tetherWidth: 1.85,
+    };
+  }
+
+  const H = Math.max(240, stageHeight);
+  const focalY = params.focalHorizonY ?? H * 0.56;
+  const topExitY = Math.min(58, H * 0.08);
+  const focalBandTop = focalY * 0.74;
+  const cardMidY = cardTop + cardHeight * 0.5;
+  const refY =
+    anchorMidY !== undefined && anchorMidY !== null
+      ? 0.62 * anchorMidY + 0.38 * cardMidY
+      : cardMidY;
+
+  // Smooth upward fade envelope matching the Star-Wars-style upper gradient crawl
+  const topEnvelope = smoothstep(topExitY, topExitY + H * 0.28, refY);
+  // Vertical proximity to the mid-center focal horizon
+  const verticalFocus = smoothstep(topExitY, focalBandTop, refY);
+
+  // Recency emphasis: newest 1-2 concepts & actively streaming cards command peak contrast
+  let recencyFocus =
+    recencyIdx <= 0
+      ? 1.0
+      : recencyIdx === 1
+        ? 0.92
+        : Math.max(0.32, 0.84 - (recencyIdx - 1) * 0.13);
+  if (isStreaming) {
+    recencyFocus = Math.max(recencyFocus, 0.98);
+  }
+
+  const combined = clamp(0.56 * verticalFocus + 0.44 * recencyFocus, 0, 1);
+  const salience = clamp(combined * (0.25 + 0.75 * topEnvelope), 0, 1);
+
+  const dimMultiplier = hasAnyActive ? 0.5 : 1;
+  const cardOpacity = clamp((0.26 + 0.74 * combined) * topEnvelope * dimMultiplier, 0, 1);
+  const cardScale = 0.935 + 0.08 * salience;
+  const cardSaturation = 0.38 + 0.62 * salience;
+  const tetherOpacity = clamp(
+    (hasAnyActive ? 0.1 : 0.14 + 0.58 * combined) * topEnvelope,
+    0,
+    0.85,
+  );
+  const tetherWidth = 0.9 + 0.62 * salience;
+
+  return {
+    salience,
+    cardOpacity,
+    cardScale,
+    cardSaturation,
+    tetherOpacity,
+    tetherWidth,
+  };
+}
+
 export interface ScrollViewportFade {
   visible: boolean;
   /** 0..1 visibility factor ramping smoothly across the top gradient fade zone */
@@ -81,8 +191,8 @@ export function computeScrollViewportFade(params: {
 }): ScrollViewportFade {
   const { anchorTop, anchorBottom, viewportTop, viewportBottom } = params;
   const viewportH = Math.max(1, viewportBottom - viewportTop);
-  const topExitY = viewportTop + Math.min(54, viewportH * 0.08);
-  const fadeFullY = viewportTop + Math.min(185, viewportH * 0.25);
+  const topExitY = viewportTop + Math.min(64, viewportH * 0.09);
+  const fadeFullY = viewportTop + Math.min(320, viewportH * 0.46);
   const anchorMidY = (anchorTop + anchorBottom) * 0.5;
 
   if (anchorMidY < topExitY || anchorTop > viewportBottom - 4) {
@@ -93,7 +203,7 @@ export function computeScrollViewportFade(params: {
     return { visible: true, opacity: 1 };
   }
 
-  const opacity = clamp((anchorMidY - topExitY) / Math.max(1, fadeFullY - topExitY), 0, 1);
+  const opacity = smoothstep(topExitY, fadeFullY, anchorMidY);
   return { visible: true, opacity };
 }
 
@@ -192,6 +302,8 @@ export function computeSpatialCallouts(params: {
   items: CalloutAnchorInput[];
   topInset?: number;
   bottomInset?: number;
+  /** Optional cap on simultaneous visible callouts for calm live-stage density */
+  maxPlacements?: number;
 }): SpatialLayoutResult {
   const {
     stageWidth,
@@ -200,6 +312,7 @@ export function computeSpatialCallouts(params: {
     items,
     topInset = 50,
     bottomInset = 104,
+    maxPlacements,
   } = params;
 
   const leftGutter = centerRect.left - OUTER_PAD - INNER_GAP;
@@ -252,6 +365,13 @@ export function computeSpatialCallouts(params: {
   };
 
   for (const item of prioritized) {
+    if (
+      maxPlacements !== undefined &&
+      leftBucket.length + rightBucket.length >= maxPlacements
+    ) {
+      overflowKeys.push(item.key);
+      continue;
+    }
     const h = Math.max(68, item.cardHeight);
     let preferred: "left" | "right";
     if (item.previousSide) {
