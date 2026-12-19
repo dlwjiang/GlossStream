@@ -16,15 +16,14 @@ import {
   ArrowRight,
   ChevronDown,
   ChevronUp,
-  FileText,
   Keyboard,
   Layers,
-  Mic,
+  Play,
+  Square,
   X,
 } from "lucide-react";
-import { BrandMark } from "./BrandMark";
 import { LiveWaveformBar, type LiveAudioSignal } from "./LiveWaveformBar";
-import { Button, HairlineDivider, PillBadge, StatusDot } from "./ui/DesignPrimitives";
+import { Button, StatusDot } from "./ui/DesignPrimitives";
 import { getGlossColor } from "../lib/glossColors";
 import { filterSpansForThreshold } from "../lib/glosstrigger";
 import { parseBilingualGloss } from "../lib/providers/prompts";
@@ -332,6 +331,152 @@ function renderHighlightedText(
   return nodes;
 }
 
+function EmptyStageSpecimen({
+  isDemoStreaming,
+  onLoadTechDemo,
+  quickPills,
+  onSubmitText,
+}: {
+  isDemoStreaming: boolean;
+  onLoadTechDemo: () => void;
+  quickPills: { label: string; text: string }[];
+  onSubmitText: (text: string) => void;
+}) {
+  const [specimenHovered, setSpecimenHovered] = useState(false);
+  const swatch = getGlossColor(1); // cerulean
+
+  return (
+    <div className="my-auto flex w-full flex-col items-center py-6 text-center">
+      <h1 className="font-editorial text-[42px] leading-[1.08] tracking-[-0.02em] text-[var(--gs-ink-1)] sm:text-[46px]">
+        Speak freely.
+        <br />
+        English or 中文.
+      </h1>
+
+      <p className="mt-3 max-w-[420px] text-[15px] leading-[1.55] text-[var(--gs-ink-muted)]">
+        GlossStream explains unfamiliar terms beside your words as you speak.
+      </p>
+
+      {/* Live-styled bilingual annotation specimen — demonstrates the product before a word is spoken */}
+      <div
+        onMouseEnter={() => setSpecimenHovered(true)}
+        onMouseLeave={() => setSpecimenHovered(false)}
+        className="mt-8 w-full max-w-[500px] text-left"
+      >
+        <p className="text-center text-[18px] leading-[1.65] tracking-[-0.008em] text-[var(--gs-ink-1)] sm:text-[19px]">
+          “The model exhibits{" "}
+          <span
+            style={{
+              backgroundColor: specimenHovered ? swatch.bgFocus : swatch.bg,
+              borderBottom: `1.5px solid ${swatch.border}`,
+            }}
+            className="rounded-[4px] px-1 py-0.5 font-medium text-[var(--gs-ink-1)] transition-colors duration-150"
+          >
+            instrumental convergence
+          </span>
+          .”
+        </p>
+
+        {/* Crisp curved leader line descending from phrase to bilingual marginalia card */}
+        <div className="relative mx-auto flex h-9 w-full max-w-[340px] justify-center" aria-hidden="true">
+          <svg
+            viewBox="0 0 340 36"
+            className="h-full w-full overflow-visible"
+            fill="none"
+          >
+            <circle
+              cx="198"
+              cy="4"
+              r={specimenHovered ? 2.8 : 2.3}
+              fill={specimenHovered ? swatch.dot : swatch.border}
+            />
+            <path
+              d="M 198 4 C 198 20, 170 16, 170 33"
+              stroke={specimenHovered ? swatch.dot : swatch.border}
+              strokeWidth={specimenHovered ? 1.65 : 1.25}
+              strokeLinecap="round"
+            />
+            <circle
+              cx="170"
+              cy="33"
+              r={specimenHovered ? 2.5 : 2.1}
+              fill={specimenHovered ? swatch.dot : swatch.border}
+            />
+          </svg>
+        </div>
+
+        <div
+          style={{
+            borderColor: specimenHovered ? swatch.ring : "var(--gs-border)",
+            boxShadow: specimenHovered
+              ? `0 0 0 1px ${swatch.ring}, var(--gs-shadow-sm)`
+              : "var(--gs-shadow-xs)",
+          }}
+          className="mx-auto max-w-[340px] rounded-[var(--gs-radius-card)] border bg-[var(--gs-surface)] p-4 transition-[border-color,box-shadow] duration-150"
+        >
+          <div className="flex items-start gap-2.5">
+            <span
+              className="mt-0.5 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-[5px] px-1 font-mono-tabular text-[11px] font-semibold"
+              style={{ backgroundColor: swatch.bg, color: swatch.dot }}
+            >
+              01
+            </span>
+            <div className="min-w-0">
+              <div className="text-[15px] font-semibold leading-[1.35] text-[var(--gs-ink-1)]">
+                Instrumental convergence
+              </div>
+              <div className="mt-0.5 text-[13px] text-[var(--gs-ink-muted)]">工具性趋同</div>
+            </div>
+          </div>
+          <div className="mt-2.5 space-y-1.5 text-[14px] leading-[1.5] text-[var(--gs-ink-2)]">
+            <p>Different goals can lead to the same intermediate actions.</p>
+            <p className="text-[var(--gs-ink-muted)]">
+              不同的目标可能导致相同的中间行动。
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Single calm secondary CTA (header holds the single primary Start Mic CTA) */}
+      <div className="mt-7 flex flex-col items-center gap-3">
+        <Button
+          variant={isDemoStreaming ? "danger-soft" : "secondary"}
+          size="md"
+          onClick={onLoadTechDemo}
+          title="Stream a 25-paragraph bilingual conversation live (no API key required)"
+        >
+          {isDemoStreaming ? (
+            <Square className="h-3.5 w-3.5" />
+          ) : (
+            <Play className="h-3.5 w-3.5 text-[var(--gs-ink-2)]" />
+          )}
+          <span>{isDemoStreaming ? "Stop conversation" : "Try a conversation"}</span>
+        </Button>
+
+        {/* Quiet text sample links */}
+        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[13px] text-[var(--gs-ink-muted)]">
+          {quickPills.slice(0, 3).map((item, idx) => (
+            <span key={item.label} className="inline-flex items-center gap-3">
+              {idx > 0 && (
+                <span aria-hidden="true" className="text-[var(--gs-border-strong)]">
+                  ·
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => onSubmitText(item.text)}
+                className="cursor-pointer py-0.5 transition-colors hover:text-[var(--gs-ink-1)] hover:underline underline-offset-4"
+              >
+                {item.label}
+              </button>
+            </span>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function GlossCalloutBody({
   entry,
   seqNum,
@@ -365,96 +510,81 @@ function GlossCalloutBody({
 
   return (
     <>
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex items-start gap-2.5">
         <span
-          className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-[4px] px-1 font-mono-tabular text-[10px] font-semibold leading-none"
+          className="mt-0.5 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-[5px] px-1 font-mono-tabular text-[11px] font-semibold leading-none"
           style={{
             backgroundColor: isActive ? color.bgFocus : color.bg,
             color: color.dot,
-            border: `1px solid ${color.border}`,
           }}
         >
-          {seqNum}
+          {String(seqNum).padStart(2, "0")}
         </span>
 
-        <h3
-          className="text-[14.5px] font-semibold leading-snug tracking-[-0.015em] text-[var(--gs-ink-1)]"
-          style={{ borderBottom: `1.5px solid ${color.border}` }}
-        >
-          {entry.phrase}
-        </h3>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+            <h3 className="text-[15px] font-semibold leading-[1.35] tracking-[-0.012em] text-[var(--gs-ink-1)]">
+              {entry.phrase}
+            </h3>
+            {(isLatest || isStreaming) && (
+              <span className="inline-flex items-center gap-1 font-mono-tabular text-[11px] font-medium text-[var(--gs-ink-muted)]">
+                <StatusDot state={isStreaming ? "loading" : "ready"} />
+                {isStreaming ? "live" : "now"}
+              </span>
+            )}
+          </div>
 
-        {entry.canonicalEn &&
-          entry.canonicalZh &&
-          entry.canonicalZh !== entry.phrase && (
-            <span className="text-[12.5px] font-normal text-[var(--gs-ink-3)]">
-              {entry.canonicalZh}
-            </span>
+          {entry.canonicalEn &&
+            entry.canonicalZh &&
+            entry.canonicalZh !== entry.phrase && (
+              <div className="mt-0.5 text-[13px] leading-[1.35] text-[var(--gs-ink-muted)]">
+                {entry.canonicalZh}
+              </div>
+            )}
+
+          {!entry.canonicalZh && entry.canonicalPhrase && (
+            <div
+              title={`ASR heard "${entry.phrase}" — interpreted as ${entry.canonicalPhrase}`}
+              className="mt-0.5 text-[12px] leading-[1.35] text-[var(--gs-ink-muted)]"
+            >
+              → {entry.canonicalPhrase}
+            </div>
           )}
-
-        {!entry.canonicalZh && entry.canonicalPhrase && (
-          <span
-            title={`ASR heard "${entry.phrase}" — interpreted as ${entry.canonicalPhrase}`}
-            className="text-[12px] font-normal text-[var(--gs-ink-3)]"
-          >
-            → {entry.canonicalPhrase}
-          </span>
-        )}
-
-        {(isLatest || isStreaming) && (
-          <span className="ml-auto inline-flex items-center gap-1 font-mono-tabular text-[9.5px] font-medium uppercase tracking-[0.07em] text-[var(--gs-ink-3)]">
-            <StatusDot state={isStreaming ? "loading" : "ready"} />
-            {isStreaming ? "live" : "new"}
-          </span>
-        )}
+        </div>
       </div>
 
       {entry.status === "error" ? (
-        <p className="mt-2 text-xs leading-relaxed text-[var(--gs-live)]">
+        <p className="mt-2.5 text-[13px] leading-relaxed text-[var(--gs-live)]">
           {entry.errorMessage ?? "Gloss request failed."}
         </p>
       ) : !entry.gloss ? (
-        <div className="mt-2.5 flex items-center gap-1.5">
+        <div className="mt-3 flex items-center gap-1.5">
           <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--gs-border-strong)]" />
           <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--gs-border-strong)] [animation-delay:120ms]" />
           <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--gs-border-strong)] [animation-delay:240ms]" />
         </div>
       ) : showBoth && hasBilingual ? (
-        <div className="mt-2 space-y-1.5">
+        <div className="mt-2.5 space-y-2 text-[14px] leading-[1.52]">
           {parsed.en && (
-            <div className="grid grid-cols-[24px_1fr] items-baseline gap-1.5">
-              <span className="font-mono-tabular text-[9.5px] font-medium uppercase tracking-[0.06em] text-[var(--gs-ink-4)]">
-                EN
-              </span>
-              <p className="text-[13px] leading-[1.48] tracking-[-0.004em] text-[var(--gs-ink-1)]">
-                {renderSoftGlossText(parsed.en, `${entry.id}_en`)}
-                {isStreaming && !parsed.zh && streamingCaret}
-              </p>
-            </div>
+            <p className="tracking-[-0.004em] text-[var(--gs-ink-1)]">
+              {renderSoftGlossText(parsed.en, `${entry.id}_en`)}
+              {isStreaming && !parsed.zh && streamingCaret}
+            </p>
           )}
           {parsed.zh && (
-            <div
-              className={`grid grid-cols-[24px_1fr] items-baseline gap-1.5 ${
-                parsed.en ? "border-t border-[var(--gs-border-subtle)] pt-1.5" : ""
-              }`}
-            >
-              <span className="font-mono-tabular text-[9.5px] font-medium tracking-[0.03em] text-[var(--gs-ink-4)]">
-                中文
-              </span>
-              <p className="text-[13px] leading-[1.52] text-[var(--gs-ink-2)]">
-                {renderSoftGlossText(parsed.zh, `${entry.id}_zh`)}
-                {isStreaming && streamingCaret}
-              </p>
-            </div>
+            <p className="text-[var(--gs-ink-muted)]">
+              {renderSoftGlossText(parsed.zh, `${entry.id}_zh`)}
+              {isStreaming && streamingCaret}
+            </p>
           )}
         </div>
       ) : (showEnOnly || showZhOnly) && singleLangText ? (
-        <p className="mt-2 text-[13.5px] leading-[1.52] tracking-[-0.004em] text-[var(--gs-ink-1)]">
+        <p className="mt-2.5 text-[14px] leading-[1.52] tracking-[-0.004em] text-[var(--gs-ink-1)]">
           {renderSoftGlossText(singleLangText, `${entry.id}_s`)}
           {isStreaming && streamingCaret}
         </p>
       ) : (
-        <p className="mt-2 text-[13px] leading-[1.5] text-[var(--gs-ink-1)]">
+        <p className="mt-2.5 text-[14px] leading-[1.52] text-[var(--gs-ink-1)]">
           {renderSoftGlossText(entry.gloss, `${entry.id}_raw`)}
           {isStreaming && streamingCaret}
         </p>
@@ -462,6 +592,8 @@ function GlossCalloutBody({
     </>
   );
 }
+
+const FOCAL_HORIZON_RATIO = 0.52;
 
 const EMPTY_LAYOUT: SpatialLayoutResult = {
   spatialMode: true,
@@ -520,6 +652,8 @@ export function SpatialStage({
   const anchorFadeOpacityRef = useRef<Map<string, number>>(new Map());
   const anchorMidYMapRef = useRef<Map<string, number>>(new Map());
   const stageHeightRef = useRef<number>(800);
+  const focalHorizonYRef = useRef<number>(416);
+  const [scrollViewportH, setScrollViewportH] = useState<number>(0);
   const charBirthsByUttRef = useRef<Map<string, number[]>>(new Map());
   const waveRafRef = useRef<number | null>(null);
   const [waveNow, setWaveNow] = useState<number>(() => performance.now());
@@ -808,6 +942,17 @@ export function SpatialStage({
       const cRect = centerEl.getBoundingClientRect();
       const sRect = scrollEl.getBoundingClientRect();
       const dockH = dockRef.current ? dockRef.current.getBoundingClientRect().height : 56;
+      const measuredViewportH = Math.round(sRect.height);
+      if (measuredViewportH > 120) {
+        setScrollViewportH((prev) =>
+          Math.abs(prev - measuredViewportH) >= 4 ? measuredViewportH : prev,
+        );
+      }
+      // Single measured focal horizon at 52% of the usable transcript viewport
+      const focalY = Math.round(
+        sRect.top - stageRect.top + sRect.height * FOCAL_HORIZON_RATIO,
+      );
+      focalHorizonYRef.current = focalY;
 
       const centerRect: RectBox = {
         left: cRect.left - stageRect.left,
@@ -876,14 +1021,14 @@ export function SpatialStage({
       anchorFadeOpacityRef.current = nextFadeOpacities;
       anchorMidYMapRef.current = nextAnchorMidYs;
 
-      const midCenterFloorInset = Math.round(stageRect.height * 0.34);
+      const midCenterFloorInset = Math.max(0, Math.round(stageRect.height - focalY - 96));
       const targetLayout = computeSpatialCallouts({
         stageWidth: stageRect.width,
         stageHeight: stageRect.height,
         centerRect,
         items,
         topInset: 48,
-        bottomInset: Math.max(Math.round(dockH) + 28, midCenterFloorInset),
+        bottomInset: Math.max(Math.round(dockH) + 24, midCenterFloorInset),
         maxPlacements: 6,
       });
 
@@ -1115,27 +1260,28 @@ export function SpatialStage({
       data-gloss-landing="true"
       className="gs-stage-paper relative flex flex-1 min-h-0 flex-col overflow-hidden"
     >
-      {/* Live-Only Top-Left Status HUD (hidden on empty state for pure archival paper) */}
+      {/* Quiet Live-Only Stage Status Header (zero boxed chrome for routine info) */}
       {utterances.length > 0 && (
-        <div className="pointer-events-none absolute inset-x-0 top-0 z-30 flex items-center justify-between gap-2 px-4 py-2.5 sm:px-5">
-          <div className="pointer-events-auto flex flex-wrap items-center gap-2">
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-30 flex items-center justify-between gap-2 px-4 py-3 sm:px-6">
+          <div className="pointer-events-auto flex flex-wrap items-center gap-2.5 text-[12px] text-[var(--gs-ink-muted)]">
             {latestSubstantiveUtt && (
-              <PillBadge tone="neutral" className="bg-[var(--gs-surface)]/88 backdrop-blur-xs">
+              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--gs-ink-2)]">
                 <span
+                  aria-hidden="true"
                   className={`inline-block h-1.5 w-1.5 rounded-full ${DOMAIN_DOT[latestSubstantiveUtt.domain]}`}
                 />
-                <span className="uppercase">{latestSubstantiveUtt.domain}</span>
+                <span className="capitalize">{latestSubstantiveUtt.domain}</span>
                 {latestSubstantiveUtt.triggerLatencyMs !== undefined && (
-                  <span className="text-[var(--gs-ink-3)]">
+                  <span className="font-mono-tabular text-[11px] font-normal text-[var(--gs-ink-muted)]">
                     · {triggerLabel} {latestSubstantiveUtt.triggerLatencyMs} ms
                   </span>
                 )}
-              </PillBadge>
+              </span>
             )}
 
             {shownNoteCount > 0 && (
-              <span className="font-mono-tabular text-[10.5px] text-[var(--gs-ink-3)]">
-                {shownNoteCount} {shownNoteCount === 1 ? "note" : "notes"}
+              <span className="font-mono-tabular text-[11px] text-[var(--gs-ink-muted)]">
+                · {shownNoteCount} {shownNoteCount === 1 ? "note" : "notes"}
               </span>
             )}
 
@@ -1144,23 +1290,23 @@ export function SpatialStage({
                 type="button"
                 onClick={onShowAllTerms}
                 title={`Currently filtering with "${activeFilterPreset.label}" — click to show all caught terms`}
-                className="cursor-pointer rounded-full border border-[var(--gs-warn-border)] bg-[var(--gs-warn-soft)]/95 px-2.5 py-0.5 font-mono-tabular text-[10.5px] font-medium text-[var(--gs-warn)] backdrop-blur-xs transition hover:brightness-95"
+                className="cursor-pointer rounded-[var(--gs-radius-sm)] border border-[var(--gs-warn-border)] bg-[var(--gs-warn-soft)] px-2 py-0.5 text-[12px] font-medium text-[var(--gs-warn)] transition hover:brightness-95"
               >
                 {hiddenByDepthCount} filtered · Show all
               </button>
             )}
-
-            {earlierCount > 0 && (
-              <button
-                type="button"
-                onClick={() => setArchiveOpen(true)}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[var(--gs-border)] bg-[var(--gs-surface)]/92 px-2.5 py-0.5 font-mono-tabular text-[10.5px] font-medium text-[var(--gs-ink-2)] backdrop-blur-xs transition hover:border-[var(--gs-border-strong)] hover:text-[var(--gs-ink-1)]"
-              >
-                <Layers className="h-3 w-3 opacity-70" />
-                <span>+{earlierCount} earlier</span>
-              </button>
-            )}
           </div>
+
+          {earlierCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setArchiveOpen(true)}
+              className="pointer-events-auto inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--gs-radius-control)] border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2.5 py-1 text-[12px] font-medium text-[var(--gs-ink-2)] transition hover:border-[var(--gs-border-strong)] hover:text-[var(--gs-ink-1)]"
+            >
+              <Layers className="h-3.5 w-3.5 text-[var(--gs-ink-muted)]" />
+              <span>+{earlierCount} earlier</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -1214,6 +1360,7 @@ export function SpatialStage({
               cardHeight: p.height,
               anchorMidY: anchorMidYMapRef.current.get(p.key) ?? null,
               stageHeight: stageHeightRef.current,
+              focalHorizonY: focalHorizonYRef.current,
               recencyIdx,
               isActive,
               isStreaming: entry?.status === "streaming",
@@ -1278,7 +1425,7 @@ export function SpatialStage({
             }}
             className="pointer-events-none absolute left-0 top-0 z-20"
           >
-            <div className="callout-fade-out rounded-[var(--gs-radius-lg)] border border-[var(--gs-border)] bg-[var(--gs-surface)]/95 px-4 py-3 backdrop-blur-xs">
+            <div className="callout-fade-out rounded-[var(--gs-radius-card)] border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4">
               <GlossCalloutBody
                 entry={fc.entry}
                 seqNum={fc.seqNum}
@@ -1307,20 +1454,21 @@ export function SpatialStage({
             cardHeight: p.height,
             anchorMidY: anchorMidYMapRef.current.get(entry.key) ?? null,
             stageHeight: stageHeightRef.current,
+            focalHorizonY: focalHorizonYRef.current,
             recencyIdx,
             isActive,
             isStreaming: entry.status === "streaming",
             hasAnyActive,
           });
           const isFocal = isActive || attn.salience >= 0.78;
-          const shadowAlpha = (0.015 + 0.055 * attn.salience).toFixed(3);
-          const shadowBlur = Math.round(4 + 14 * attn.salience);
-
           const emergeCls = p.side === "left" ? "callout-emerge-left" : "callout-emerge-right";
 
           return (
             <article
               key={entry.id}
+              role="button"
+              tabIndex={0}
+              aria-pressed={isActive}
               data-gloss-id={entry.id}
               data-gloss-card={entry.key}
               ref={(el) => {
@@ -1336,34 +1484,40 @@ export function SpatialStage({
                 }
               }}
               onClick={() => onSelectPhrase(entry.key)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  onSelectPhrase(entry.key);
+                }
+              }}
               onMouseEnter={() => onHoverPhrase(entry.key)}
               onMouseLeave={() => onHoverPhrase(null)}
+              onFocus={() => onHoverPhrase(entry.key)}
+              onBlur={() => onHoverPhrase(null)}
               style={{
                 width: `${p.width}px`,
                 transform: `translate3d(${p.x}px, ${p.y}px, 0) scale(${attn.cardScale.toFixed(3)})`,
                 transformOrigin: p.side === "left" ? "right center" : "left center",
                 opacity: attn.cardOpacity,
-                filter:
-                  attn.cardSaturation < 0.98
-                    ? `saturate(${attn.cardSaturation.toFixed(2)})`
-                    : undefined,
-                transition: "opacity 240ms ease, filter 280ms ease",
+                transition: "opacity 200ms ease",
               }}
-              className={`absolute left-0 top-0 cursor-pointer ${isActive ? "z-40" : "z-30"}`}
+              className={`absolute left-0 top-0 cursor-pointer rounded-[var(--gs-radius-card)] ${isActive ? "z-40" : "z-30"}`}
             >
               <div
                 style={{
                   borderColor: isActive ? color.ring : undefined,
                   boxShadow: isActive
-                    ? `0 8px 24px rgba(24,24,27,0.10), 0 0 0 1px ${color.ring}`
-                    : `0 2px ${shadowBlur}px rgba(24,24,27,${shadowAlpha})`,
+                    ? `0 0 0 1px ${color.ring}, var(--gs-shadow-md)`
+                    : isFocal
+                      ? "var(--gs-shadow-sm)"
+                      : "none",
                 }}
-                className={`${emergeCls} rounded-[var(--gs-radius-lg)] border px-4 py-3 backdrop-blur-xs transition-[border-color,box-shadow,background-color] duration-200 ${
+                className={`${emergeCls} rounded-[var(--gs-radius-card)] border p-4 transition-[border-color,box-shadow,background-color] duration-180 ${
                   isActive
                     ? "bg-[var(--gs-surface)]"
                     : isFocal
-                      ? "border-[var(--gs-border-strong)]/85 bg-[var(--gs-surface)]"
-                      : "border-[var(--gs-border)]/85 bg-[var(--gs-surface-subtle)]/92 hover:border-[var(--gs-border-strong)]"
+                      ? "border-[var(--gs-border)] bg-[var(--gs-surface)]"
+                      : "border-[var(--gs-border-subtle)] bg-[var(--gs-surface-subtle)] hover:border-[var(--gs-border-strong)]"
                 }`}
               >
                 <GlossCalloutBody
@@ -1385,16 +1539,16 @@ export function SpatialStage({
           ref={centerColRef}
           className="pointer-events-auto relative flex w-full max-w-[520px] xl:max-w-[580px] 2xl:max-w-[620px] flex-1 min-h-0 flex-col"
         >
-          {/* Whisper-quiet focal horizon registration marks when live */}
+          {/* Whisper-quiet focal horizon registration marks locked to unified 52% horizon */}
           {utterances.length > 0 && (
             <>
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute -left-2.5 top-[54%] hidden h-px w-2.5 bg-[var(--gs-border-strong)]/60 sm:block"
+                className="pointer-events-none absolute -left-2.5 top-[52%] hidden h-px w-2.5 bg-[var(--gs-border-strong)]/65 sm:block"
               />
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute -right-2.5 top-[54%] hidden h-px w-2.5 bg-[var(--gs-border-strong)]/60 sm:block"
+                className="pointer-events-none absolute -right-2.5 top-[52%] hidden h-px w-2.5 bg-[var(--gs-border-strong)]/65 sm:block"
               />
             </>
           )}
@@ -1404,72 +1558,29 @@ export function SpatialStage({
             data-transcript-stage="true"
             onScroll={handleScroll}
             onWheel={handleWheel}
-            className="editorial-scroll-quiet transcript-top-fade flex flex-1 min-h-0 flex-col overflow-y-auto px-5 sm:px-7"
+            className={`editorial-scroll-quiet ${utterances.length > 0 ? "transcript-top-fade" : ""} flex flex-1 min-h-0 flex-col overflow-y-auto px-5 sm:px-7`}
           >
             {utterances.length === 0 ? (
-              <div className="my-auto flex flex-col items-center pb-[12vh] pt-8 text-center">
-                <BrandMark
-                  size={44}
-                  variant="paper"
-                  className="mb-4 rounded-[11px] shadow-[var(--gs-shadow-sm)]"
-                />
-                <p className="font-mono-tabular text-[10px] font-medium uppercase tracking-[0.14em] text-[var(--gs-ink-3)]">
-                  Live Bilingual Marginalia
-                </p>
-                <h1 className="mt-2 font-editorial text-[32px] sm:text-[38px] leading-[1.12] tracking-[-0.02em] text-[var(--gs-ink-1)]">
-                  Speak freely in English &amp; 中文.
-                </h1>
-                <p className="mt-3 max-w-[420px] text-[13.5px] leading-[1.6] text-[var(--gs-ink-3)]">
-                  What was just said stays anchored at mid-center while bilingual notes fan out
-                  beside it — older speech and cards softly recede upward as the talk moves on.
-                </p>
-
-                <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
-                  <Button
-                    variant={isMicActive ? "live" : "primary"}
-                    size="md"
-                    onClick={onToggleMic}
-                  >
-                    <Mic className="h-3.5 w-3.5" />
-                    <span>{isMicActive ? "Stop Listening" : "Start Listening"}</span>
-                  </Button>
-                  <Button
-                    variant={isDemoStreaming ? "danger-soft" : "secondary"}
-                    size="md"
-                    onClick={onLoadTechDemo}
-                    title="Stream a 25-paragraph bilingual technical talk live with connected annotations (no API required)"
-                  >
-                    <FileText className="h-3.5 w-3.5 opacity-80" />
-                    <span>{isDemoStreaming ? "Stop 25¶ Stream" : "Stream 25¶ Tech Demo"}</span>
-                  </Button>
-                </div>
-
-                <div className="mt-7 flex w-full max-w-[380px] flex-col items-center gap-2.5">
-                  <div className="flex w-full items-center gap-3">
-                    <HairlineDivider orientation="horizontal" />
-                    <span className="shrink-0 font-mono-tabular text-[10px] uppercase tracking-[0.1em] text-[var(--gs-ink-4)]">
-                      Or try a sample
-                    </span>
-                    <HairlineDivider orientation="horizontal" />
-                  </div>
-                  <div className="flex flex-wrap items-center justify-center gap-1.5">
-                    {quickPills.slice(0, 3).map((item) => (
-                      <button
-                        key={item.label}
-                        type="button"
-                        onClick={() => onSubmitText(item.text)}
-                        className="cursor-pointer rounded-full border border-[var(--gs-border)] bg-[var(--gs-surface)]/85 px-3 py-1 text-[11.5px] font-medium text-[var(--gs-ink-2)] transition hover:border-[var(--gs-border-strong)] hover:bg-[var(--gs-surface)] hover:text-[var(--gs-ink-1)]"
-                      >
-                        {item.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
+              <EmptyStageSpecimen
+                isDemoStreaming={isDemoStreaming}
+                onLoadTechDemo={onLoadTechDemo}
+                quickPills={quickPills}
+                onSubmitText={onSubmitText}
+              />
             ) : (
               <div
                 ref={proseRef}
-                className="flex min-h-full flex-col justify-end pt-[32vh] pb-[38vh]"
+                style={{
+                  paddingTop:
+                    scrollViewportH > 0
+                      ? `${Math.round(scrollViewportH * 0.34)}px`
+                      : "34%",
+                  paddingBottom:
+                    scrollViewportH > 0
+                      ? `${Math.round(scrollViewportH * (1 - FOCAL_HORIZON_RATIO))}px`
+                      : "48%",
+                }}
+                className="flex min-h-full flex-col justify-end"
               >
                 {paragraphs.map((group, pIdx) => {
                   const isLast = pIdx === paragraphs.length - 1;
@@ -1478,7 +1589,7 @@ export function SpatialStage({
                   return (
                     <p
                       key={paraId}
-                      className={`${isLast ? "mb-0 text-[var(--gs-ink-1)]" : "mb-5 text-[var(--gs-ink-2)]"} text-[17.5px] xl:text-[19px] leading-[2.05] tracking-[-0.008em] break-words transition-colors duration-300`}
+                      className={`${isLast ? "mb-0 text-[var(--gs-ink-1)]" : "mb-5 text-[var(--gs-ink-2)]"} text-[19px] xl:text-[20px] leading-[1.92] tracking-[-0.008em] break-words transition-colors duration-200`}
                     >
                       {group.map((utt, uIdx) => {
                         const visibleSpans = filterSpansForThreshold(
@@ -1553,17 +1664,28 @@ export function SpatialStage({
               return (
                 <article
                   key={entry.id}
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={isActive}
                   data-gloss-id={entry.id}
                   data-gloss-card={entry.key}
                   onClick={() => onSelectPhrase(entry.key)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onSelectPhrase(entry.key);
+                    }
+                  }}
                   onMouseEnter={() => onHoverPhrase(entry.key)}
                   onMouseLeave={() => onHoverPhrase(null)}
+                  onFocus={() => onHoverPhrase(entry.key)}
+                  onBlur={() => onHoverPhrase(null)}
                   style={
                     isActive
                       ? { borderColor: color.ring, boxShadow: `0 0 0 1px ${color.ring}` }
                       : undefined
                   }
-                  className="cursor-pointer rounded-[var(--gs-radius-lg)] border border-[var(--gs-border)] bg-[var(--gs-surface)] px-3.5 py-2.5 transition hover:border-[var(--gs-border-strong)]"
+                  className="cursor-pointer rounded-[var(--gs-radius-card)] border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 transition hover:border-[var(--gs-border-strong)]"
                 >
                   <GlossCalloutBody
                     entry={entry}
@@ -1580,36 +1702,35 @@ export function SpatialStage({
         </div>
       )}
 
-      {/* Centered Bottom Audio Waveform & Adaptive Dock */}
+      {/* Centered Adaptive Bottom Dock (Waveform when live, quiet composer when idle) */}
       <div
         ref={dockRef}
-        className="relative z-30 shrink-0 px-4 pb-3 pt-1"
+        className="relative z-30 shrink-0 px-4 pb-3.5 pt-1"
       >
         <div className="mx-auto flex w-full max-w-[520px] xl:max-w-[580px] 2xl:max-w-[620px] flex-col gap-1.5">
           <LiveWaveformBar
             isActive={isMicActive}
             signalRef={audioSignalRef}
             onStop={onToggleMic}
-            className="flex items-center gap-3 rounded-[var(--gs-radius-lg)] border border-[var(--gs-border)] bg-[var(--gs-surface)]/95 px-3.5 py-2 shadow-[var(--gs-shadow-sm)] backdrop-blur-xs"
+            className="flex items-center gap-3 rounded-[var(--gs-radius-card)] border border-[var(--gs-border)] bg-[var(--gs-surface)] px-3.5 py-2 shadow-[var(--gs-shadow-sm)]"
           />
 
           {utterances.length === 0 && !isMicActive ? (
-            /* Serene minimal input bar on empty state — zero duplicate Start Mic / Demo buttons */
             <form
               onSubmit={handleSubmit}
-              className="flex items-center gap-2 rounded-[var(--gs-radius-lg)] border border-[var(--gs-border)] bg-[var(--gs-surface)]/92 px-3 py-1.5 shadow-[var(--gs-shadow-xs)] backdrop-blur-xs transition focus-within:border-[var(--gs-border-strong)]"
+              className="flex items-center gap-2 rounded-[var(--gs-radius-card)] border border-[var(--gs-border)] bg-[var(--gs-surface)] px-3.5 py-2 transition focus-within:border-[var(--gs-border-strong)]"
             >
-              <Keyboard className="h-3.5 w-3.5 shrink-0 text-[var(--gs-ink-4)]" />
+              <Keyboard className="h-4 w-4 shrink-0 text-[var(--gs-ink-3)]" />
               <input
                 type="text"
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
-                placeholder="Type or paste an English / 中文 sentence to test live…"
-                className="min-w-0 flex-1 bg-transparent py-0.5 text-[12.5px] text-[var(--gs-ink-1)] placeholder:text-[var(--gs-ink-4)] focus:outline-none"
+                placeholder="Paste or type a sentence in English or 中文…"
+                className="min-w-0 flex-1 bg-transparent py-0.5 text-[13px] text-[var(--gs-ink-1)] placeholder:text-[var(--gs-ink-3)] focus:outline-none"
               />
               <Button
                 type="submit"
-                variant="primary"
+                variant="secondary"
                 size="xs"
                 disabled={!draft.trim()}
                 aria-label="Analyze sentence"
@@ -1617,16 +1738,16 @@ export function SpatialStage({
                 <ArrowRight className="h-3.5 w-3.5" />
               </Button>
             </form>
-          ) : (
-            <div className="rounded-[var(--gs-radius-lg)] border border-[var(--gs-border)] bg-[var(--gs-surface)]/92 shadow-[var(--gs-shadow-xs)] backdrop-blur-xs">
+          ) : !isMicActive ? (
+            <div className="rounded-[var(--gs-radius-card)] border border-[var(--gs-border)] bg-[var(--gs-surface)]">
               <div className="flex items-center justify-between gap-2 px-3 py-1.5">
                 <button
                   type="button"
                   onClick={() => setInputDockOpen((v) => !v)}
-                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-[var(--gs-radius-sm)] px-1 py-0.5 text-[11px] font-medium text-[var(--gs-ink-3)] transition hover:bg-[var(--gs-surface-muted)]/70 hover:text-[var(--gs-ink-1)]"
+                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-[var(--gs-radius-sm)] px-1 py-0.5 text-[12px] font-medium text-[var(--gs-ink-muted)] transition hover:bg-[var(--gs-surface-muted)]/70 hover:text-[var(--gs-ink-1)]"
                 >
                   <Keyboard className="h-3.5 w-3.5 shrink-0" />
-                  <span>Type / Test Samples</span>
+                  <span>Type or try a sample</span>
                   {inputDockOpen ? (
                     <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-70" />
                   ) : (
@@ -1634,38 +1755,23 @@ export function SpatialStage({
                   )}
                 </button>
 
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <Button
-                    variant={isDemoStreaming ? "danger-soft" : "secondary"}
-                    size="xs"
-                    onClick={onLoadTechDemo}
-                    title={
-                      isDemoStreaming
-                        ? "Stop streaming the 25-paragraph technical demo"
-                        : "Stream 25 paragraphs of bilingual technical text live with connected annotations"
-                    }
-                  >
-                    {isDemoStreaming ? (
-                      <StatusDot state="live" />
-                    ) : (
-                      <FileText className="h-3 w-3 opacity-75" />
-                    )}
-                    <span>{isDemoStreaming ? "Stop Demo" : "Stream 25¶ Demo"}</span>
-                  </Button>
-
-                  {!isMicActive && (
-                    <Button
-                      variant="primary"
-                      size="xs"
-                      onClick={onToggleMic}
-                      aria-label="Start microphone"
-                      title="Start live microphone"
-                    >
-                      <Mic className="h-3 w-3" />
-                      <span>Start Mic</span>
-                    </Button>
+                <Button
+                  variant={isDemoStreaming ? "danger-soft" : "ghost"}
+                  size="xs"
+                  onClick={onLoadTechDemo}
+                  title={
+                    isDemoStreaming
+                      ? "Stop streaming the sample conversation"
+                      : "Stream a 25-paragraph bilingual conversation live"
+                  }
+                >
+                  {isDemoStreaming ? (
+                    <StatusDot state="live" />
+                  ) : (
+                    <Play className="h-3 w-3 text-[var(--gs-ink-muted)]" />
                   )}
-                </div>
+                  <span>{isDemoStreaming ? "Stop demo" : "Try a conversation"}</span>
+                </Button>
               </div>
 
               {inputDockOpen && (
@@ -1675,12 +1781,12 @@ export function SpatialStage({
                       type="text"
                       value={draft}
                       onChange={(e) => setDraft(e.target.value)}
-                      placeholder="Type or paste an EN / 中文 sentence..."
-                      className="min-w-0 flex-1 rounded-[var(--gs-radius-sm)] border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2.5 py-1.5 text-xs text-[var(--gs-ink-1)] placeholder:text-[var(--gs-ink-4)] focus:border-[var(--gs-border-strong)] focus:outline-none"
+                      placeholder="Paste or type a sentence in English or 中文…"
+                      className="min-w-0 flex-1 rounded-[var(--gs-radius-sm)] border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2.5 py-1.5 text-[13px] text-[var(--gs-ink-1)] placeholder:text-[var(--gs-ink-3)] focus:border-[var(--gs-border-strong)] focus:outline-none"
                     />
                     <Button
                       type="submit"
-                      variant="primary"
+                      variant="secondary"
                       size="xs"
                       disabled={!draft.trim()}
                       aria-label="Analyze sentence"
@@ -1689,13 +1795,13 @@ export function SpatialStage({
                     </Button>
                   </form>
 
-                  <div className="mt-2 flex flex-wrap gap-1">
+                  <div className="mt-2.5 flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-[var(--gs-ink-muted)]">
                     {quickPills.map((item) => (
                       <button
                         key={item.label}
                         type="button"
                         onClick={() => onSubmitText(item.text)}
-                        className="cursor-pointer rounded-full border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--gs-ink-2)] transition hover:border-[var(--gs-border-strong)] hover:bg-[var(--gs-surface-subtle)] hover:text-[var(--gs-ink-1)]"
+                        className="cursor-pointer transition hover:text-[var(--gs-ink-1)] hover:underline underline-offset-4"
                       >
                         {item.label}
                       </button>
@@ -1704,7 +1810,7 @@ export function SpatialStage({
                 </div>
               )}
             </div>
-          )}
+          ) : null}
         </div>
       </div>
 
@@ -1723,21 +1829,21 @@ export function SpatialStage({
           >
             <div className="flex items-start justify-between border-b border-[var(--gs-border-subtle)] bg-[var(--gs-surface)] px-5 py-4">
               <div>
-                <p className="font-mono-tabular text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--gs-ink-3)]">
+                <p className="font-mono-tabular text-[11px] font-medium uppercase tracking-[0.1em] text-[var(--gs-ink-muted)]">
                   Archive · {visibleGlosses.length} {visibleGlosses.length === 1 ? "note" : "notes"}
                 </p>
                 <h2 className="mt-0.5 font-editorial text-[22px] leading-tight tracking-[-0.015em] text-[var(--gs-ink-1)]">
                   Session Annotations
                 </h2>
-                <p className="mt-0.5 text-[11.5px] text-[var(--gs-ink-3)]">
-                  Click any note to jump back to where it was spoken.
+                <p className="mt-0.5 text-[12px] text-[var(--gs-ink-muted)]">
+                  Select any note to jump back to where it was spoken.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setArchiveOpen(false)}
                 aria-label="Close annotations drawer"
-                className="cursor-pointer rounded-[var(--gs-radius-sm)] p-1.5 text-[var(--gs-ink-3)] transition hover:bg-[var(--gs-surface-muted)] hover:text-[var(--gs-ink-1)]"
+                className="cursor-pointer rounded-[var(--gs-radius-sm)] p-1.5 text-[var(--gs-ink-muted)] transition hover:bg-[var(--gs-surface-muted)] hover:text-[var(--gs-ink-1)]"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1747,14 +1853,24 @@ export function SpatialStage({
                 const colorIdx = phraseColorMap.get(entry.key) ?? idx;
                 const seqNum = colorIdx + 1;
                 const isActive = activePhraseKey === entry.key;
+                const jumpToNote = () => {
+                  onSelectPhrase(entry.key);
+                  setArchiveOpen(false);
+                };
                 return (
                   <article
                     key={`arch_${entry.id}`}
-                    onClick={() => {
-                      onSelectPhrase(entry.key);
-                      setArchiveOpen(false);
+                    role="button"
+                    tabIndex={0}
+                    aria-pressed={isActive}
+                    onClick={jumpToNote}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        jumpToNote();
+                      }
                     }}
-                    className="cursor-pointer rounded-[var(--gs-radius-lg)] border border-[var(--gs-border)] bg-[var(--gs-surface)] px-3.5 py-2.5 transition hover:border-[var(--gs-border-strong)]"
+                    className="cursor-pointer rounded-[var(--gs-radius-card)] border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 transition hover:border-[var(--gs-border-strong)]"
                   >
                     <GlossCalloutBody
                       entry={entry}

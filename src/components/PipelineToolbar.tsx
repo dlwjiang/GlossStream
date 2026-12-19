@@ -2,11 +2,9 @@ import { useRef } from "react";
 import { Cpu, Play, Square, Upload, X } from "lucide-react";
 import {
   ASR_MODELS,
-  CATCH_SENSITIVITY_PRESETS,
   COMBO_PRESETS,
   GLOSSER_MODELS,
   isSinglePassTrigger,
-  sensitivityFromThreshold,
   TRIGGER_MODELS,
   type AsrProvider,
   type GlosserProvider,
@@ -16,7 +14,7 @@ import {
   type TriggerProvider,
 } from "../types";
 import { SIMULATED_TALKS } from "../lib/providers/simulator";
-import { Button, SegmentedControl, type SegmentedOption } from "./ui/DesignPrimitives";
+import { Button } from "./ui/DesignPrimitives";
 
 interface PipelineToolbarProps {
   config: PipelineConfig;
@@ -36,22 +34,12 @@ interface PipelineToolbarProps {
   onClose: () => void;
 }
 
-const MOBILE_LANG_OPTIONS: readonly SegmentedOption<LangPref>[] = [
-  { value: "AUTO", label: "Both" },
-  { value: "EN", label: "EN" },
-  { value: "ZH", label: "中文" },
-];
-
 const SELECT_CLASS =
   "rounded-[var(--gs-radius-sm)] border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 py-1 text-[12px] text-[var(--gs-ink-1)] focus:border-[var(--gs-border-strong)] focus:bg-[var(--gs-surface)] focus:outline-none";
 
 export function PipelineToolbar({
   config,
   onConfigChange,
-  threshold,
-  onThresholdChange,
-  displayLang,
-  onDisplayLangChange,
   selectedTalkId,
   onSelectTalkId,
   isSimulating,
@@ -59,17 +47,9 @@ export function PipelineToolbar({
   onAudioFile,
   modelProgress,
   onLoadLocalModel,
-  refilterMs,
   onClose,
 }: PipelineToolbarProps) {
   const fileRef = useRef<HTMLInputElement | null>(null);
-  const activeSensitivity = sensitivityFromThreshold(threshold);
-
-  const depthOptions: SegmentedOption<string>[] = CATCH_SENSITIVITY_PRESETS.map((p) => ({
-    value: p.id,
-    label: p.label,
-    title: p.description,
-  }));
 
   const activePresetId =
     COMBO_PRESETS.find(
@@ -381,37 +361,6 @@ export function PipelineToolbar({
               </select>
             </div>
           )}
-        </div>
-      </div>
-
-      {/* Mobile-only Depth + Notes Language controls */}
-      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2.5 border-t border-[var(--gs-border-subtle)] pt-2.5 md:hidden">
-        <div className="flex items-center gap-2">
-          <span className="font-mono-tabular text-[10.5px] font-medium text-[var(--gs-ink-3)]">
-            Depth ({refilterMs.toFixed(1)} ms)
-          </span>
-          <SegmentedControl
-            size="xs"
-            ariaLabel="Filter term difficulty"
-            options={depthOptions}
-            value={activeSensitivity}
-            onChange={(id) => {
-              const preset = CATCH_SENSITIVITY_PRESETS.find((p) => p.id === id);
-              if (preset) onThresholdChange(preset.threshold);
-            }}
-          />
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="font-mono-tabular text-[10.5px] font-medium text-[var(--gs-ink-3)]">
-            Notes
-          </span>
-          <SegmentedControl
-            size="xs"
-            ariaLabel="Annotation language"
-            options={MOBILE_LANG_OPTIONS}
-            value={displayLang}
-            onChange={onDisplayLangChange}
-          />
         </div>
       </div>
     </section>

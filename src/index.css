@@ -10,7 +10,8 @@
   /* Ink Hierarchy — Warm Sumi Charcoal */
   --gs-ink-1: #181715;
   --gs-ink-2: #4a4640;
-  --gs-ink-3: #7a746b;
+  --gs-ink-muted: #625e56;
+  --gs-ink-3: #6f6a61;
   --gs-ink-4: #a6a096;
 
   /* Hairlines & Borders */
@@ -33,14 +34,29 @@
   --gs-warn-soft: #fcf6ea;
   --gs-warn-border: #ebd7b3;
 
-  /* Geometry */
+  /* Layout & Geometry */
+  --gs-header-height: 60px;
+  --gs-footer-height: 36px;
+  --gs-page-gutter: 24px;
+  --gs-control-height: 34px;
+  --gs-control-height-compact: 28px;
+  --gs-control-height-primary: 36px;
+
   --gs-radius-sm: 6px;
+  --gs-radius-control: 8px;
   --gs-radius-md: 9px;
+  --gs-radius-card: 12px;
   --gs-radius-lg: 14px;
+  --gs-radius-modal: 18px;
   --gs-radius-xl: 18px;
 
+  /* Motion Budget */
+  --gs-motion-fast: 120ms;
+  --gs-motion-standard: 180ms;
+  --gs-motion-enter: 240ms;
+
   /* Elevation — Warm-charcoal tinted shadows */
-  --gs-shadow-xs: 0 1px 2px rgba(24, 23, 21, 0.055);
+  --gs-shadow-xs: 0 1px 2px rgba(24, 23, 21, 0.05);
   --gs-shadow-sm: 0 2px 10px rgba(24, 23, 21, 0.045);
   --gs-shadow-md: 0 8px 26px rgba(24, 23, 21, 0.085);
   --gs-shadow-lg: 0 22px 54px rgba(24, 23, 21, 0.14);
@@ -83,9 +99,10 @@
   button:focus-visible,
   input:focus-visible,
   select:focus-visible,
-  textarea:focus-visible {
-    outline: 2px solid rgba(184, 74, 39, 0.45);
-    outline-offset: 1px;
+  textarea:focus-visible,
+  [role="button"]:focus-visible {
+    outline: 2px solid var(--gs-accent);
+    outline-offset: 2px;
   }
 }
 
@@ -118,26 +135,20 @@
   animation: glossArrive 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-/* Smooth upward emergence for newly arriving paragraphs ("rising from the floor") */
+/* Crisp upward emergence for newly arriving paragraphs (no blur delay) */
 @keyframes paragraphRiseIn {
   0% {
     opacity: 0;
-    transform: translateY(22px);
-    filter: blur(2px);
-  }
-  62% {
-    opacity: 1;
-    filter: blur(0);
+    transform: translateY(10px);
   }
   100% {
     opacity: 1;
     transform: translateY(0);
-    filter: blur(0);
   }
 }
 
 .paragraph-rise-in {
-  animation: paragraphRiseIn 680ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: paragraphRiseIn 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
   will-change: transform, opacity;
 }
 
@@ -145,7 +156,7 @@
 @keyframes tetherDotPop {
   0% {
     opacity: 0;
-    transform: scale(0.2);
+    transform: scale(0.35);
   }
   100% {
     opacity: 1;
@@ -156,9 +167,9 @@
 @keyframes tetherDrawOut {
   0% {
     stroke-dashoffset: 1;
-    opacity: 0.35;
+    opacity: 0.4;
   }
-  18% {
+  20% {
     opacity: 1;
   }
   100% {
@@ -170,105 +181,89 @@
 .tether-dot-origin {
   transform-box: fill-box;
   transform-origin: center;
-  animation: tetherDotPop 260ms cubic-bezier(0.16, 1, 0.3, 1) 40ms both;
+  animation: tetherDotPop 160ms cubic-bezier(0.16, 1, 0.3, 1) 20ms both;
 }
 
 .tether-draw-stroke {
   stroke-dasharray: 1;
-  animation: tetherDrawOut 480ms cubic-bezier(0.22, 1, 0.36, 1) 110ms both;
+  animation: tetherDrawOut 240ms cubic-bezier(0.22, 1, 0.36, 1) 30ms both;
 }
 
 .tether-dot-tip {
   transform-box: fill-box;
   transform-origin: center;
-  animation: tetherDotPop 280ms cubic-bezier(0.16, 1, 0.3, 1) 450ms both;
+  animation: tetherDotPop 160ms cubic-bezier(0.16, 1, 0.3, 1) 180ms both;
 }
 
-/* Explanation cards unfold outward from the tether landing tip */
+/* Explanation cards emerge briskly beside the tether tip (never delaying reading) */
 @keyframes calloutEmergeLeft {
   0% {
     opacity: 0;
-    transform: translate3d(18px, 6px, 0) scale(0.93);
-    filter: blur(2.5px);
-  }
-  65% {
-    opacity: 1;
-    filter: blur(0);
+    transform: translate3d(10px, 3px, 0) scale(0.975);
   }
   100% {
     opacity: 1;
     transform: translate3d(0, 0, 0) scale(1);
-    filter: blur(0);
   }
 }
 
 @keyframes calloutEmergeRight {
   0% {
     opacity: 0;
-    transform: translate3d(-18px, 6px, 0) scale(0.93);
-    filter: blur(2.5px);
-  }
-  65% {
-    opacity: 1;
-    filter: blur(0);
+    transform: translate3d(-10px, 3px, 0) scale(0.975);
   }
   100% {
     opacity: 1;
     transform: translate3d(0, 0, 0) scale(1);
-    filter: blur(0);
   }
 }
 
 .callout-emerge-left {
   transform-origin: right center;
-  animation: calloutEmergeLeft 520ms cubic-bezier(0.16, 1, 0.3, 1) 420ms both;
+  animation: calloutEmergeLeft 200ms cubic-bezier(0.16, 1, 0.3, 1) 80ms both;
   will-change: transform, opacity;
 }
 
 .callout-emerge-right {
   transform-origin: left center;
-  animation: calloutEmergeRight 520ms cubic-bezier(0.16, 1, 0.3, 1) 420ms both;
+  animation: calloutEmergeRight 200ms cubic-bezier(0.16, 1, 0.3, 1) 80ms both;
   will-change: transform, opacity;
 }
 
-/* Soft ink-drying entrance for streaming explanation tokens inside cards */
+/* Clean immediate reveal for streaming explanation tokens inside cards */
 @keyframes glossTokenIn {
   0% {
     opacity: 0;
-    filter: blur(1.2px);
   }
   100% {
     opacity: 1;
-    filter: blur(0);
   }
 }
 
 .gloss-token-in {
-  animation: glossTokenIn 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: glossTokenIn 100ms ease-out both;
 }
 
-/* Graceful upward Star-Wars-style drift & dissolve for expired callouts and retracting tethers */
+/* Graceful upward drift & dissolve for retired callouts and retracting tethers */
 @keyframes calloutFadeOut {
   0% {
     opacity: 1;
     transform: translateY(0) scale(1);
-    filter: blur(0);
   }
   100% {
     opacity: 0;
-    transform: translateY(-24px) scale(0.92);
-    filter: blur(2.5px);
+    transform: translateY(-16px) scale(0.96);
   }
 }
 
 .callout-fade-out {
-  animation: calloutFadeOut 640ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: calloutFadeOut 300ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 @keyframes connectorRetract {
   0% {
     stroke-dashoffset: 0;
-    opacity: 0.72;
+    opacity: 0.65;
   }
   100% {
     stroke-dashoffset: 1;
@@ -278,12 +273,12 @@
 
 .connector-retract {
   stroke-dasharray: 1;
-  animation: connectorRetract 560ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  animation: connectorRetract 280ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
 }
 
 @keyframes connectorFadeOut {
   0% {
-    opacity: 0.72;
+    opacity: 0.65;
   }
   100% {
     opacity: 0;
@@ -291,7 +286,7 @@
 }
 
 .connector-fade-out {
-  animation: connectorFadeOut 560ms ease-out forwards;
+  animation: connectorFadeOut 280ms ease-out forwards;
 }
 
 /* Masked baseline-rise / baseline-sink character wave (acxIntro TextMorph style) */
@@ -350,7 +345,7 @@
   background-repeat: no-repeat, no-repeat;
   background-position: left bottom, left center;
   background-size: 100% 1.5px, 100% 100%;
-  animation: highlightUnderlineSweep 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: highlightUnderlineSweep 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .highlight-underline-sweep:hover {
@@ -669,39 +664,40 @@
   .pixel-pulse-fast,
   .pixel-pulse-slow,
   .flying-concept-x,
-  .flying-concept-y {
+  .flying-concept-y,
+  .animate-pulse {
     animation: none !important;
   }
 }
 
-/* Smooth Star-Wars-style gradual upward fade from mid-center focal horizon to top edge
-   (with a gentle lower-edge feather if the user manually scrolls back into history) */
+/* Smooth gradual upward fade anchored to the 52% mid-center focal horizon
+   (applied ONLY to populated live transcripts — never to empty onboarding) */
 .transcript-top-fade {
   -webkit-mask-image: linear-gradient(
     to bottom,
     rgba(0, 0, 0, 0) 0%,
-    rgba(0, 0, 0, 0.05) 8%,
-    rgba(0, 0, 0, 0.18) 18%,
-    rgba(0, 0, 0, 0.42) 29%,
-    rgba(0, 0, 0, 0.74) 40%,
-    rgba(0, 0, 0, 0.95) 48%,
-    rgba(0, 0, 0, 1) 53%,
-    rgba(0, 0, 0, 1) 74%,
-    rgba(0, 0, 0, 0.35) 88%,
-    rgba(0, 0, 0, 0) 98%
+    rgba(0, 0, 0, 0.06) 8%,
+    rgba(0, 0, 0, 0.2) 18%,
+    rgba(0, 0, 0, 0.46) 29%,
+    rgba(0, 0, 0, 0.78) 40%,
+    rgba(0, 0, 0, 0.96) 47%,
+    rgba(0, 0, 0, 1) 50%,
+    rgba(0, 0, 0, 1) 76%,
+    rgba(0, 0, 0, 0.38) 90%,
+    rgba(0, 0, 0, 0) 99%
   );
   mask-image: linear-gradient(
     to bottom,
     rgba(0, 0, 0, 0) 0%,
-    rgba(0, 0, 0, 0.05) 8%,
-    rgba(0, 0, 0, 0.18) 18%,
-    rgba(0, 0, 0, 0.42) 29%,
-    rgba(0, 0, 0, 0.74) 40%,
-    rgba(0, 0, 0, 0.95) 48%,
-    rgba(0, 0, 0, 1) 53%,
-    rgba(0, 0, 0, 1) 74%,
-    rgba(0, 0, 0, 0.35) 88%,
-    rgba(0, 0, 0, 0) 98%
+    rgba(0, 0, 0, 0.06) 8%,
+    rgba(0, 0, 0, 0.2) 18%,
+    rgba(0, 0, 0, 0.46) 29%,
+    rgba(0, 0, 0, 0.78) 40%,
+    rgba(0, 0, 0, 0.96) 47%,
+    rgba(0, 0, 0, 1) 50%,
+    rgba(0, 0, 0, 1) 76%,
+    rgba(0, 0, 0, 0.38) 90%,
+    rgba(0, 0, 0, 0) 99%
   );
 }
 

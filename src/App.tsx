@@ -1643,11 +1643,13 @@ export function App() {
         />
       </main>
 
-      {/* Slim Bottom Telemetry & Known-Terms Strip (~30px) */}
+      {/* Quiet Fixed-Height 36px Status & Telemetry Strip */}
       <TelemetryBar
         stats={stats}
         knownTerms={knownTerms}
         onRestoreKnown={handleRestoreKnown}
+        isMicActive={isMicActive}
+        isStreaming={isDemoStreaming || isSimulating}
       />
 
       <ApiKeyModal

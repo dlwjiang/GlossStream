@@ -1,12 +1,11 @@
+import { useEffect, useRef, useState } from "react";
 import {
-  BookOpen,
   ChevronDown,
-  ChevronUp,
+  CircleHelp,
   KeyRound,
   Mic,
   MicOff,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
 } from "lucide-react";
 import {
@@ -78,6 +77,31 @@ export function HeaderBar({
   onOpenKeys,
   onOpenHowItWorks,
 }: HeaderBarProps) {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsWrapRef = useRef<HTMLDivElement | null>(null);
+  const settingsBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setSettingsOpen(false);
+        settingsBtnRef.current?.focus();
+      }
+    };
+    const onPointerDown = (e: MouseEvent) => {
+      if (settingsWrapRef.current && !settingsWrapRef.current.contains(e.target as Node)) {
+        setSettingsOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("mousedown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("mousedown", onPointerDown);
+    };
+  }, [settingsOpen]);
+
   const hasOpenAI =
     Boolean(keys.openaiApiKey.trim()) || !keys.openaiBaseUrl.includes("api.openai.com");
   const hasGemini =
@@ -140,6 +164,15 @@ export function HeaderBar({
           ? "idle"
           : "ready";
 
+  const statusLabel =
+    overallState === "warn"
+      ? "API key needed"
+      : overallState === "loading"
+        ? "Loading model"
+        : overallState === "ready"
+          ? "Ready"
+          : "Idle";
+
   const pipelineSummary =
     config.triggerProvider === "openai-discourse" ||
     config.triggerProvider === "gemini-discourse"
@@ -147,12 +180,19 @@ export function HeaderBar({
       : config.triggerProvider === "openai-decisions"
         ? `Decisions · ${config.glosserProvider === "openai" ? config.glosserModel : config.glosserProvider}`
         : config.triggerProvider === "openai-responses"
-          ? `Responses 1-Pass`
+          ? "Responses 1-Pass"
           : config.triggerProvider === "gemini-singlepass"
-            ? `Gemini 1-Pass`
+            ? "Gemini 1-Pass"
             : config.triggerProvider === "glosstrigger-v2"
               ? `ONNX · ${config.glosserProvider}`
               : `${config.triggerProvider} · ${config.glosserProvider}`;
+
+  const configuredProviders = [
+    hasOpenAI ? "OpenAI" : null,
+    hasGemini ? "Gemini" : null,
+  ]
+    .filter(Boolean)
+    .join(" + ");
 
   const activeMode = getMetaPromptPreset(metaPrompt.modeId);
   const hasCustomPrompt = metaPrompt.customPrompt.trim().length > 0;
@@ -171,45 +211,31 @@ export function HeaderBar({
   };
 
   return (
-    <header className="shrink-0 border-b border-[var(--gs-border-subtle)] bg-[var(--gs-surface)]/92 px-3 py-2 backdrop-blur-md sm:px-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        {/* Left: Brand Lockup + Mic Transport + Listening Mode */}
-        <div className="flex items-center gap-2 sm:gap-2.5">
+    <header className="relative z-40 shrink-0 border-b border-[var(--gs-border-subtle)] bg-[var(--gs-surface)] px-4 sm:px-6">
+      <div className="grid h-[var(--gs-header-height)] grid-cols-[1fr_auto] items-center gap-3 md:grid-cols-[1fr_auto_1fr]">
+        {/* Left: Brand Identity + Restrained Listening Mode */}
+        <div className="flex min-w-0 items-center gap-3">
           <BrandLockup />
 
-          <HairlineDivider className="hidden sm:inline-block mx-0.5" />
+          <HairlineDivider className="hidden sm:inline-block" />
 
           <Button
-            variant={isMicActive ? "live" : "primary"}
-            size="sm"
-            onClick={onToggleMic}
-            title={isMicActive ? "Stop live microphone" : "Start live bilingual microphone"}
-          >
-            {isMicActive ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
-            <span>{isMicActive ? "Stop Mic" : "Start Mic"}</span>
-            {isMicActive && (
-              <span
-                className="inline-block h-1.5 w-1.5 rounded-full bg-white/95 transition-transform"
-                style={{ transform: `scale(${0.85 + Math.min(0.85, micLevel * 12)})` }}
-              />
-            )}
-          </Button>
-
-          <Button
-            variant="secondary"
+            variant="ghost"
             size="sm"
             active={metaPromptOpen}
             data-metaprompt-toggle="true"
-            onClick={onToggleMetaPrompt}
-            title="Tune extraction & explanation meta-prompt"
+            onClick={() => {
+              setSettingsOpen(false);
+              onToggleMetaPrompt();
+            }}
+            aria-expanded={metaPromptOpen}
+            title="Tune listening mode & explanation prompt"
+            className="hidden sm:inline-flex px-2.5 text-[var(--gs-ink-1)]"
           >
-            <Sparkles className="h-3.5 w-3.5 opacity-75" />
             <span>{activeMode.shortLabel}</span>
             {isCustomEmpty && (
               <span
-                className={`text-[10px] font-medium ${
-                  metaPromptOpen ? "text-amber-300" : "text-[var(--gs-warn)]"
-                }`}
+                className="text-[11px] font-normal text-[var(--gs-warn)]"
                 title="Custom prompt is empty — using Technical defaults"
               >
                 (default)
@@ -217,102 +243,195 @@ export function HeaderBar({
             )}
             {hasCustomPrompt && (
               <span
-                className={`inline-block h-1.5 w-1.5 rounded-full ${
-                  metaPromptOpen ? "bg-[#E07A58]" : "bg-[var(--gs-accent)]"
-                }`}
+                aria-hidden="true"
+                className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--gs-accent)]"
                 title="Custom meta-prompt active"
               />
             )}
-            <ChevronDown className="h-3 w-3 opacity-55" />
+            <ChevronDown className="h-3.5 w-3.5 text-[var(--gs-ink-3)]" />
           </Button>
         </div>
 
-        {/* Center: Unified Depth + Language Segmented Controls */}
+        {/* Center: Reading Preferences (Depth + Notes Language) */}
         <div className="hidden items-center gap-2.5 md:flex">
-          <div className="flex items-center gap-1.5">
-            <span className="hidden font-mono-tabular text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--gs-ink-4)] xl:inline">
-              Depth
-            </span>
-            <SegmentedControl
-              ariaLabel="Term depth filter"
-              options={depthOptions}
-              value={activeSensitivity}
-              onChange={handleDepthSelect}
-              size="xs"
-            />
-          </div>
-
-          <HairlineDivider />
-
-          <div className="flex items-center gap-1.5">
-            <span className="hidden font-mono-tabular text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--gs-ink-4)] xl:inline">
-              Notes
-            </span>
-            <SegmentedControl
-              ariaLabel="Gloss display language"
-              options={DISPLAY_LANG_OPTIONS}
-              value={displayLang}
-              onChange={onDisplayLangChange}
-              size="xs"
-            />
-          </div>
+          <SegmentedControl
+            ariaLabel="Term depth filter"
+            options={depthOptions}
+            value={activeSensitivity}
+            onChange={handleDepthSelect}
+            size="sm"
+          />
+          <SegmentedControl
+            ariaLabel="Gloss display language"
+            options={DISPLAY_LANG_OPTIONS}
+            value={displayLang}
+            onChange={onDisplayLangChange}
+            size="sm"
+          />
         </div>
 
-        {/* Right: How It Works + Pipeline + API Keys + Clear */}
-        <div className="flex items-center gap-1.5">
+        {/* Right: How It Works + Unified Settings Menu + Single Primary Mic CTA */}
+        <div className="flex items-center justify-end gap-1.5 sm:gap-2">
           <Button
             variant="ghost"
             size="sm"
-            onClick={onOpenHowItWorks}
-            title="See how GlossStream listens, merges concepts, and manages live attention"
+            onClick={() => {
+              setSettingsOpen(false);
+              onOpenHowItWorks();
+            }}
+            title="See how GlossStream works"
+            className="px-2.5"
           >
-            <BookOpen className="h-3.5 w-3.5 text-[var(--gs-ink-3)]" />
-            <span className="hidden sm:inline">How it works</span>
+            <CircleHelp className="h-4 w-4 text-[var(--gs-ink-muted)]" />
+            <span className="hidden lg:inline">How it works</span>
           </Button>
 
-          <Button
-            variant="secondary"
-            size="sm"
-            active={pipelineOpen}
-            onClick={onTogglePipeline}
-            title="Configure ASR, Discourse Extractor, Glosser, Simulator & Audio Upload"
-          >
-            <StatusDot state={overallState} />
-            <SlidersHorizontal className="h-3 w-3 opacity-70" />
-            <span className="hidden font-mono-tabular text-[11px] sm:inline">
-              {pipelineSummary}
-            </span>
-            {pipelineOpen ? (
-              <ChevronUp className="h-3 w-3 opacity-55" />
-            ) : (
-              <ChevronDown className="h-3 w-3 opacity-55" />
+          {/* Unified Settings & Session Popover */}
+          <div ref={settingsWrapRef} className="relative">
+            <Button
+              ref={settingsBtnRef}
+              variant="ghost"
+              size="sm"
+              active={settingsOpen || pipelineOpen}
+              onClick={() => setSettingsOpen((v) => !v)}
+              aria-expanded={settingsOpen}
+              aria-controls="gs-settings-menu"
+              aria-label={`Settings (${statusLabel})`}
+              title={`Settings · ${pipelineSummary} (${statusLabel})`}
+              className="px-2.5"
+            >
+              <SlidersHorizontal className="h-4 w-4 text-[var(--gs-ink-2)]" />
+              <StatusDot state={overallState} label={statusLabel} />
+            </Button>
+
+            {settingsOpen && (
+              <div
+                id="gs-settings-menu"
+                className="absolute right-0 top-full z-50 mt-2 w-72 rounded-[var(--gs-radius-card)] border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2 shadow-[var(--gs-shadow-md)]"
+              >
+                {/* Mobile-only Listening Mode + Reading Preferences (single visible instance on <md) */}
+                <div className="space-y-2.5 border-b border-[var(--gs-border-subtle)] px-2 pb-3 pt-1.5 md:hidden">
+                  <div className="flex items-center justify-between gap-2 sm:hidden">
+                    <span className="text-[12px] font-medium text-[var(--gs-ink-muted)]">Mode</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSettingsOpen(false);
+                        onToggleMetaPrompt();
+                      }}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-[var(--gs-radius-sm)] border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1 text-[12px] font-medium text-[var(--gs-ink-1)]"
+                    >
+                      <span>{activeMode.shortLabel}</span>
+                      <ChevronDown className="h-3 w-3 text-[var(--gs-ink-3)]" />
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[12px] font-medium text-[var(--gs-ink-muted)]">
+                      Depth
+                    </span>
+                    <SegmentedControl
+                      size="xs"
+                      ariaLabel="Term depth filter"
+                      options={depthOptions}
+                      value={activeSensitivity}
+                      onChange={handleDepthSelect}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[12px] font-medium text-[var(--gs-ink-muted)]">
+                      Notes
+                    </span>
+                    <SegmentedControl
+                      size="xs"
+                      ariaLabel="Gloss display language"
+                      options={DISPLAY_LANG_OPTIONS}
+                      value={displayLang}
+                      onChange={onDisplayLangChange}
+                    />
+                  </div>
+                </div>
+
+                {/* Configuration Actions */}
+                <div className="space-y-0.5 py-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSettingsOpen(false);
+                      onTogglePipeline();
+                    }}
+                    className="flex w-full cursor-pointer items-start justify-between gap-3 rounded-[var(--gs-radius-control)] px-2.5 py-2 text-left transition hover:bg-[var(--gs-surface-subtle)]"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 text-[13px] font-medium text-[var(--gs-ink-1)]">
+                        <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--gs-ink-muted)]" />
+                        <span>{pipelineOpen ? "Hide pipeline drawer" : "Pipeline & models"}</span>
+                      </div>
+                      <p className="mt-0.5 truncate pl-5.5 font-mono-tabular text-[11px] text-[var(--gs-ink-muted)]">
+                        {pipelineSummary}
+                      </p>
+                    </div>
+                    <StatusDot state={overallState} className="mt-1.5" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSettingsOpen(false);
+                      onOpenKeys();
+                    }}
+                    className="flex w-full cursor-pointer items-start justify-between gap-3 rounded-[var(--gs-radius-control)] px-2.5 py-2 text-left transition hover:bg-[var(--gs-surface-subtle)]"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 text-[13px] font-medium text-[var(--gs-ink-1)]">
+                        <KeyRound className="h-3.5 w-3.5 text-[var(--gs-ink-muted)]" />
+                        <span>API keys</span>
+                      </div>
+                      <p className="mt-0.5 truncate pl-5.5 text-[12px] text-[var(--gs-ink-muted)]">
+                        {configuredProviders || "No providers configured"}
+                      </p>
+                    </div>
+                    <StatusDot
+                      state={hasOpenAI || hasGemini ? "ready" : "warn"}
+                      className="mt-1.5"
+                    />
+                  </button>
+                </div>
+
+                {/* Session Action (cleanly separated from configuration) */}
+                <div className="mt-1 border-t border-[var(--gs-border-subtle)] pt-1">
+                  <button
+                    type="button"
+                    disabled={!hasContent}
+                    onClick={() => {
+                      setSettingsOpen(false);
+                      onClear();
+                    }}
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-[var(--gs-radius-control)] px-2.5 py-2 text-left text-[13px] font-medium text-[var(--gs-ink-2)] transition hover:bg-[var(--gs-live-soft)] hover:text-[var(--gs-live)] disabled:pointer-events-none disabled:opacity-40"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Clear session</span>
+                  </button>
+                </div>
+              </div>
             )}
-          </Button>
+          </div>
 
           <Button
-            variant="secondary"
-            size="sm"
-            onClick={onOpenKeys}
-            title="Manage OpenAI & Google Gemini API keys"
+            variant={isMicActive ? "live" : "primary"}
+            size="md"
+            onClick={onToggleMic}
+            title={isMicActive ? "Stop live microphone" : "Start live bilingual microphone"}
+            className="h-[36px] px-3.5"
           >
-            <KeyRound className="h-3.5 w-3.5 text-[var(--gs-ink-3)]" />
-            <span className="hidden sm:inline">Keys</span>
-            <span className="font-mono-tabular text-[10px] text-[var(--gs-ink-3)]">
-              {[hasOpenAI ? "OAI" : null, hasGemini ? "GEM" : null].filter(Boolean).join("+") ||
-                "none"}
-            </span>
-          </Button>
-
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onClear}
-            disabled={!hasContent}
-            title="Clear transcript & glosses"
-            className="px-2"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            <span className="hidden 2xl:inline">Clear</span>
+            {isMicActive ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+            <span>{isMicActive ? "Stop Mic" : "Start Mic"}</span>
+            {isMicActive && (
+              <span
+                aria-hidden="true"
+                className="inline-block h-1.5 w-1.5 rounded-full bg-white/95 transition-transform"
+                style={{ transform: `scale(${0.85 + Math.min(0.85, micLevel * 12)})` }}
+              />
+            )}
           </Button>
         </div>
       </div>
