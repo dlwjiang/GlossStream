@@ -49,6 +49,11 @@ import {
   relocateAndMergeSpans,
 } from "../src/lib/rollingScanner";
 import {
+  assignWorkersToTargets,
+  createPhysicalWorker,
+  stepPhysicalWorker,
+} from "../src/lib/workerPhysics";
+import {
   buildGlosserSystemPrompt,
   buildGlossUserPrompt,
   buildSinglePassSystemPrompt,
@@ -1123,5 +1128,57 @@ describe("Pricing, telemetry, simulator & mock trigger", () => {
     expect(levelFromThreshold(0.56)).toBe("L2");
     expect(levelFromThreshold(0.75)).toBe("L3");
     expect(normalizePhraseKey("  KV   Cache ")).toBe("kv cache");
+  });
+
+  it("moves persistent overlay workers continuously through spacetime with minimum dwell and return-to-home", () => {
+    const workers = [createPhysicalWorker("scout-1", "scanner")];
+    const homes = [{ x: 400, y: 600 }];
+
+    // First assignment initializes cleanly on home perch (no flying from 0,0)
+    assignWorkersToTargets({ workers, targets: [], homes, nowMs: 1000, minDwellMs: 800 });
+    expect(workers[0].initialized).toBe(true);
+    expect(workers[0].x).toBe(400);
+    expect(workers[0].y).toBe(600);
+    expect(workers[0].phase).toBe("home");
+
+    // Dispatch to an active clause at (120, 180): worker must travel continuously (not teleport)
+    assignWorkersToTargets({
+      workers,
+      targets: [{ id: "utt_1", x: 120, y: 180, spanWidth: 80 }],
+      homes,
+      nowMs: 1100,
+      minDwellMs: 800,
+    });
+    expect(workers[0].phase).toBe("traveling");
+    expect(workers[0].assignedId).toBe("utt_1");
+
+    // Step 1 frame (16ms): moves smoothly partway toward target and faces left
+    stepPhysicalWorker(workers[0], 0.016, 1116);
+    expect(workers[0].x).toBeLessThan(400);
+    expect(workers[0].x).toBeGreaterThan(120);
+
+    // Even if the fast cloud API finishes 200ms later, worker holds its natural dwell instead of flickering away
+    assignWorkersToTargets({ workers, targets: [], homes, nowMs: 1300, minDwellMs: 800 });
+    expect(workers[0].assignedId).toBe("utt_1");
+
+    // Simulate ~850ms of transit & inspection -> worker reaches working state near target
+    let now = 1132;
+    for (let i = 0; i < 55; i++) {
+      now += 16;
+      stepPhysicalWorker(workers[0], 0.016, now);
+    }
+    expect(workers[0].phase).toBe("working");
+    expect(Math.hypot(workers[0].x - 120, workers[0].y - 180)).toBeLessThan(120);
+
+    // After minimum dwell elapses with no active jobs, worker smoothly returns home
+    assignWorkersToTargets({ workers, targets: [], homes, nowMs: 2500, minDwellMs: 800 });
+    expect(workers[0].phase).toBe("returning");
+    for (let i = 0; i < 120; i++) {
+      now += 16;
+      stepPhysicalWorker(workers[0], 0.016, now);
+    }
+    expect(workers[0].phase).toBe("home");
+    expect(workers[0].x).toBe(400);
+    expect(workers[0].y).toBe(600);
   });
 });

@@ -96,17 +96,22 @@
   }
 }
 
+.projector-fade-surface {
+  transition: opacity 340ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity;
+}
+
 .projector-highlight-band {
   background-image: linear-gradient(
     90deg,
-    rgba(129, 140, 248, 0.10) 0%,
-    rgba(129, 140, 248, 0.28) 42%,
-    rgba(251, 191, 36, 0.28) 54%,
-    rgba(129, 140, 248, 0.10) 100%
+    rgba(129, 140, 248, 0.08) 0%,
+    rgba(129, 140, 248, 0.22) 44%,
+    rgba(251, 191, 36, 0.22) 56%,
+    rgba(129, 140, 248, 0.08) 100%
   );
   background-size: 220% 100%;
-  animation: projectorSweep 1.35s linear infinite;
-  border-bottom: 1.5px dashed rgba(99, 102, 241, 0.55);
+  animation: projectorSweep 1.55s linear infinite;
+  border-bottom: 1.5px dashed rgba(99, 102, 241, 0.42);
   border-radius: 4px;
 }
 

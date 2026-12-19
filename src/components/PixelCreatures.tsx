@@ -48,8 +48,12 @@ export function PixelListener({ className = "", size = 18 }: SpriteProps) {
   );
 }
 
-/** Indigo detective pixel buddy holding a bobbing magnifying glass while scanning a clause */
-export function PixelScanner({ className = "", size = 20 }: SpriteProps) {
+/** Indigo detective pixel buddy holding a magnifying glass while scanning a clause */
+export function PixelScanner({
+  className = "",
+  size = 20,
+  isActive = true,
+}: SpriteProps & { isActive?: boolean }) {
   return (
     <svg
       width={size}
@@ -57,11 +61,18 @@ export function PixelScanner({ className = "", size = 20 }: SpriteProps) {
       viewBox="0 0 16 14"
       shapeRendering="crispEdges"
       aria-hidden="true"
-      className={`inline-block align-middle pixel-scan-hop ${className}`}
+      className={`inline-block align-middle ${isActive ? "pixel-scan-hop" : ""} ${className}`}
     >
       {/* Antenna */}
       <rect x="5" y="1" width="1" height="2" fill="#4f46e5" />
-      <rect x="5" y="0" width="1" height="1" fill="#f59e0b" className="pixel-pulse-fast" />
+      <rect
+        x="5"
+        y="0"
+        width="1"
+        height="1"
+        fill="#f59e0b"
+        className={isActive ? "pixel-pulse-fast" : undefined}
+      />
       {/* Head / Body */}
       <rect x="2" y="3" width="7" height="7" fill="#4f46e5" />
       <rect x="1" y="4" width="9" height="5" fill="#4f46e5" />
@@ -74,7 +85,7 @@ export function PixelScanner({ className = "", size = 20 }: SpriteProps) {
       <rect x="3" y="10" width="2" height="1" fill="#312e81" />
       <rect x="6" y="10" width="2" height="1" fill="#312e81" />
       {/* Magnifying glass held on the right */}
-      <g className="pixel-lens-search">
+      <g className={isActive ? "pixel-lens-search" : undefined}>
         <rect x="11" y="4" width="3" height="1" fill="#d97706" />
         <rect x="11" y="7" width="3" height="1" fill="#d97706" />
         <rect x="10" y="5" width="1" height="2" fill="#d97706" />

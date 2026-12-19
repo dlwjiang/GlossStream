@@ -1401,10 +1401,6 @@ export function App() {
     () => utterances.filter((u) => u.isScanning).map((u) => u.id),
     [utterances],
   );
-  const partialUttIds = useMemo(
-    () => utterances.filter((u) => u.isPartial).map((u) => u.id),
-    [utterances],
-  );
   const newlyCaughtKeyList = useMemo(() => Array.from(newlyCaughtKeys), [newlyCaughtKeys]);
   const streamingGlossIds = useMemo(
     () => new Set(glosses.filter((g) => g.status === "streaming").map((g) => g.id)),
@@ -1561,7 +1557,6 @@ export function App() {
       <ProjectorFxOverlay
         enabled={liveFx}
         scanningUttIds={scanningUttIds}
-        partialUttIds={partialUttIds}
         newlyCaughtKeys={newlyCaughtKeyList}
         activeScribeGlossIds={activeScribeGlossIds}
         streamingGlossIds={streamingGlossIds}
