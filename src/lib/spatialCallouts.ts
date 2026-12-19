@@ -60,6 +60,41 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
+export interface ScrollViewportFade {
+  visible: boolean;
+  /** 0..1 visibility factor ramping smoothly across the top gradient fade zone */
+  opacity: number;
+}
+
+/**
+ * Evaluates whether a highlighted phrase inside the upward-scrolling transcript is visible
+ * below the top gradient fade exit line and computes its smooth opacity ramp (0..1) inside
+ * the top fade zone so SVG tethers soften naturally as text scrolls out the top.
+ */
+export function computeScrollViewportFade(params: {
+  anchorTop: number;
+  anchorBottom: number;
+  viewportTop: number;
+  viewportBottom: number;
+}): ScrollViewportFade {
+  const { anchorTop, anchorBottom, viewportTop, viewportBottom } = params;
+  const viewportH = Math.max(1, viewportBottom - viewportTop);
+  const topExitY = viewportTop + Math.min(54, viewportH * 0.08);
+  const fadeFullY = viewportTop + Math.min(185, viewportH * 0.25);
+  const anchorMidY = (anchorTop + anchorBottom) * 0.5;
+
+  if (anchorMidY < topExitY || anchorTop > viewportBottom - 4) {
+    return { visible: false, opacity: 0 };
+  }
+
+  if (anchorMidY >= fadeFullY) {
+    return { visible: true, opacity: 1 };
+  }
+
+  const opacity = clamp((anchorMidY - topExitY) / Math.max(1, fadeFullY - topExitY), 0, 1);
+  return { visible: true, opacity };
+}
+
 /**
  * Resolves vertical positions for a single side column so cards sit as close as possible
  * to their target anchor `desiredY` with mathematically guaranteed zero vertical overlap

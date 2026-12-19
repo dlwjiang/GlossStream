@@ -64,6 +64,7 @@ import {
 } from "../src/lib/workerPhysics";
 import {
   buildConnectorPath,
+  computeScrollViewportFade,
   computeSpatialCallouts,
   groupUtterancesIntoParagraphs,
   resolveColumnVerticalPositions,
@@ -72,6 +73,7 @@ import {
 } from "../src/lib/spatialCallouts";
 import {
   buildFiveParagraphTechDemo,
+  buildLongTechDemo,
   computeDemoChunkDelayMs,
   splitBilingualTextIntoChunks,
 } from "../src/lib/demoFixtures";
@@ -1352,6 +1354,48 @@ describe("Pricing, telemetry, simulator & mock trigger", () => {
       expect(g.gloss).toContain("EN:");
       expect(g.gloss).toContain("中文:");
     }
+
+    // 25-paragraph (5x longer) streaming demo has exact UTF-16 offsets, unique term keys, and bilingual glosses
+    const longDemo = buildLongTechDemo(1_700_000_000_000);
+    expect(longDemo.utterances).toHaveLength(25);
+    expect(longDemo.glosses.length).toBeGreaterThanOrEqual(90);
+    expect(groupUtterancesIntoParagraphs(longDemo.utterances)).toHaveLength(25);
+    const seenLongKeys = new Set<string>();
+    for (const utt of longDemo.utterances) {
+      expect(utt.spans.length).toBeGreaterThanOrEqual(3);
+      expect(splitBilingualTextIntoChunks(utt.text).join("")).toBe(utt.text);
+      for (const sp of utt.spans) {
+        expect(utt.text.slice(sp.start, sp.end)).toBe(sp.phrase);
+      }
+    }
+    for (const g of longDemo.glosses) {
+      expect(g.gloss).toContain("EN:");
+      expect(g.gloss).toContain("中文:");
+      expect(seenLongKeys.has(g.key)).toBe(false);
+      seenLongKeys.add(g.key);
+    }
+
+    // Scroll viewport top-fade helper cleanly ramps opacity across the top gradient band and hides exited terms
+    const vpTop = 100;
+    const vpBottom = 800; // 700px tall scroll stage
+    expect(
+      computeScrollViewportFade({ anchorTop: 420, anchorBottom: 452, viewportTop: vpTop, viewportBottom: vpBottom }),
+    ).toEqual({ visible: true, opacity: 1 });
+    const midFade = computeScrollViewportFade({
+      anchorTop: 190,
+      anchorBottom: 222,
+      viewportTop: vpTop,
+      viewportBottom: vpBottom,
+    });
+    expect(midFade.visible).toBe(true);
+    expect(midFade.opacity).toBeGreaterThan(0);
+    expect(midFade.opacity).toBeLessThan(1);
+    expect(
+      computeScrollViewportFade({ anchorTop: 108, anchorBottom: 138, viewportTop: vpTop, viewportBottom: vpBottom }),
+    ).toEqual({ visible: false, opacity: 0 });
+    expect(
+      computeScrollViewportFade({ anchorTop: 810, anchorBottom: 840, viewportTop: vpTop, viewportBottom: vpBottom }),
+    ).toEqual({ visible: false, opacity: 0 });
 
     // 5-paragraph demo groups cleanly into 5 separate paragraphs and present window keeps only last 2 active
     const demoParagraphs = groupUtterancesIntoParagraphs(demo.utterances);

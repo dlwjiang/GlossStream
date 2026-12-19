@@ -9,6 +9,7 @@ import {
   type FormEvent,
   type MutableRefObject,
   type ReactNode,
+  type WheelEvent,
 } from "react";
 import {
   ArrowDown,
@@ -27,15 +28,13 @@ import { filterSpansForThreshold } from "../lib/glosstrigger";
 import { parseBilingualGloss } from "../lib/providers/prompts";
 import {
   computeAppearCharFrame,
-  computeDisappearCharFrame,
   scheduleUtteranceWaveBirths,
   WAVE_APPEAR_DURATION_MS,
-  WAVE_DISAPPEAR_TOTAL_MS,
 } from "../lib/textWave";
 import {
+  computeScrollViewportFade,
   computeSpatialCallouts,
   groupUtterancesIntoParagraphs,
-  selectPresentWindow,
   stepInterpolatedPlacements,
   type CalloutAnchorInput,
   type InterpolatedPlacementState,
@@ -133,10 +132,6 @@ function joinSeparator(prevText: string, nextText: string): string {
 interface WaveRenderContext {
   births: readonly number[];
   nowMs: number;
-  isFadingOut: boolean;
-  paraCharOffset: number;
-  paraTotalChars: number;
-  fadeStartAt: number;
   reducedMotion: boolean;
 }
 
@@ -148,16 +143,14 @@ function renderWaveSlice(
 ): ReactNode {
   if (!slice) return null;
   if (wave.reducedMotion) {
-    return wave.isFadingOut ? null : slice;
+    return slice;
   }
 
-  // Fast path: when appearing and every char in this slice has finished rising, return plain native text
-  if (!wave.isFadingOut) {
-    const lastIdx = sliceStartOffset + slice.length - 1;
-    const lastBirth = wave.births[lastIdx] ?? 0;
-    if (wave.nowMs - lastBirth >= WAVE_APPEAR_DURATION_MS) {
-      return slice;
-    }
+  // Fast path: when every char in this slice has finished rising, return plain native text
+  const lastIdx = sliceStartOffset + slice.length - 1;
+  const lastBirth = wave.births[lastIdx] ?? 0;
+  if (wave.nowMs - lastBirth >= WAVE_APPEAR_DURATION_MS) {
+    return slice;
   }
 
   // Tokenize into spaces, contiguous Latin/digit words (to prevent mid-word wrap), and single CJK/other chars
@@ -176,15 +169,6 @@ function renderWaveSlice(
   };
 
   const evalChar = (ch: string, absIdx: number) => {
-    if (wave.isFadingOut) {
-      return computeDisappearCharFrame(
-        ch,
-        wave.paraCharOffset + absIdx,
-        wave.paraTotalChars,
-        wave.fadeStartAt,
-        wave.nowMs,
-      );
-    }
     const birthAt = wave.births[absIdx] ?? wave.nowMs;
     return computeAppearCharFrame(ch, birthAt, wave.nowMs, absIdx);
   };
@@ -317,18 +301,6 @@ function renderHighlightedText(
     const color = getGlossColor(colorIdx);
     const isActive = activePhraseKey === key;
 
-    // Fade the underline smoothly in sync as the disappear wave passes through this span
-    let fadeUnderlineOpacity = 1;
-    if (wave.isFadingOut) {
-      const spanRatio =
-        wave.paraTotalChars > 1
-          ? (wave.paraCharOffset + (sp.start + sp.end) * 0.5) / (wave.paraTotalChars - 1)
-          : 0;
-      const localElapsed = wave.nowMs - (wave.fadeStartAt + spanRatio * 340);
-      fadeUnderlineOpacity =
-        localElapsed <= 0 ? 1 : Math.max(0, 1 - localElapsed / 280);
-    }
-
     nodes.push(
       <button
         key={`s_${sp.start}_${sp.end}`}
@@ -344,11 +316,6 @@ function renderHighlightedText(
             "--hl-line": isActive ? color.dot : color.border,
             "--hl-hover": color.bgHover,
             backgroundColor: isActive ? color.bgFocus : undefined,
-            backgroundSize:
-              wave.isFadingOut
-                ? `${Math.round(fadeUnderlineOpacity * 100)}% 1.5px`
-                : undefined,
-            animation: wave.isFadingOut ? "none" : undefined,
           } as CSSProperties
         }
         className="highlight-underline-sweep mx-[1px] inline cursor-pointer rounded-[3px] px-[3px] pb-[1px] text-left font-semibold text-zinc-950 transition-colors duration-150"
@@ -503,8 +470,6 @@ const EMPTY_LAYOUT: SpatialLayoutResult = {
   overflowKeys: [],
 };
 
-const PRESENT_PARAGRAPH_WINDOW = 2;
-
 interface FadingCallout {
   id: string;
   placement: SpatialCalloutPlacement;
@@ -551,45 +516,41 @@ export function SpatialStage({
   const cardRefs = useRef<Map<string, HTMLElement>>(new Map());
   const cardRoRef = useRef<ResizeObserver | null>(null);
   const sideMemoryRef = useRef<Map<string, "left" | "right">>(new Map());
+  const anchorFadeOpacityRef = useRef<Map<string, number>>(new Map());
   const charBirthsByUttRef = useRef<Map<string, number[]>>(new Map());
-  const paraFadeStartRef = useRef<Map<string, number>>(new Map());
   const waveRafRef = useRef<number | null>(null);
   const [waveNow, setWaveNow] = useState<number>(() => performance.now());
+  const scrollRafRef = useRef<number | null>(null);
+  const lastScrollFrameAtRef = useRef<number>(0);
+  const virtualScrollTopRef = useRef<number>(0);
+  const isProgrammaticScrollRef = useRef<boolean>(false);
+  const lastProgrammaticScrollTopRef = useRef<number>(0);
+  const isAutoScrollLockedRef = useRef<boolean>(true);
   const rafLoopRef = useRef<number | null>(null);
   const lastFrameAtRef = useRef<number>(0);
   const animUntilRef = useRef<number>(0);
   const interpolatedMapRef = useRef<Map<string, InterpolatedPlacementState>>(new Map());
   const lastActiveCalloutsRef = useRef<Map<string, FadingCallout>>(new Map());
   const fadeTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
-  const prevParagraphCountRef = useRef<number>(0);
 
   const visibleGlosses = useMemo(
     () => glosses.filter((g) => g.depth >= threshold && !knownTerms.includes(g.key)),
     [glosses, threshold, knownTerms],
   );
 
-  // Group continuous utterances into clean editorial paragraphs
+  const visibleGlossByKey = useMemo(() => {
+    const m = new Map<string, GlossEntry>();
+    for (const g of visibleGlosses) m.set(g.key, g);
+    return m;
+  }, [visibleGlosses]);
+
+  // Group continuous utterances into clean editorial paragraphs (all retained in the scrolling column)
   const paragraphs = useMemo(() => groupUtterancesIntoParagraphs(utterances), [utterances]);
 
-  // Keep the live stage focused on a real-time 2-paragraph present window
-  const { renderedParagraphs, presentGlosses, retiredGlosses } = useMemo(
-    () =>
-      selectPresentWindow({
-        paragraphs,
-        visibleGlosses,
-        maxPresentParagraphs: PRESENT_PARAGRAPH_WINDOW,
-      }),
-    [paragraphs, visibleGlosses],
+  const placedKeySet = useMemo(
+    () => new Set(layout.placements.map((p) => p.key)),
+    [layout.placements],
   );
-
-  const presentGlossByKey = useMemo(() => {
-    const m = new Map<string, GlossEntry>();
-    for (const g of presentGlosses) m.set(g.key, g);
-    return m;
-  }, [presentGlosses]);
-
-  const presentKeySet = useMemo(() => new Set(presentGlosses.map((g) => g.key)), [presentGlosses]);
-  const retiredKeySet = useMemo(() => new Set(retiredGlosses.map((g) => g.key)), [retiredGlosses]);
 
   const hiddenByDepthCount =
     filteredSpanCount ??
@@ -627,29 +588,24 @@ export function SpatialStage({
     [],
   );
 
-  // Synchronously stamp birth times for any newly arrived characters and fade-start times
-  // for newly fading paragraphs so the very first paint begins at y=72%, opacity=0 (zero flash)
+  // Synchronously stamp birth times for any newly arrived characters so the very first paint
+  // begins at y=72%, opacity=0 (zero flash before the acxIntro baseline-rise wave starts)
   const renderNowMs = Math.max(waveNow, performance.now());
   if (utterances.length > 0) {
     const birthMap = charBirthsByUttRef.current;
-    for (const para of renderedParagraphs) {
-      for (const u of para.utterances) {
-        const prev = birthMap.get(u.id);
-        if (!prev || prev.length !== u.text.length) {
-          birthMap.set(u.id, scheduleUtteranceWaveBirths(prev, u.text.length, renderNowMs));
-        }
-      }
-      if (para.isFadingOut && !paraFadeStartRef.current.has(para.id)) {
-        paraFadeStartRef.current.set(para.id, renderNowMs);
+    for (const u of utterances) {
+      const prev = birthMap.get(u.id);
+      if (!prev || prev.length !== u.text.length) {
+        birthMap.set(u.id, scheduleUtteranceWaveBirths(prev, u.text.length, renderNowMs));
       }
     }
   }
 
-  // Drive smooth ~36fps rAF ticker ONLY while any visible character is actively rising or dissolving
+  // Drive smooth ~36fps rAF ticker ONLY while any visible character is actively rising in
   useEffect(() => {
     if (utterances.length === 0) {
       charBirthsByUttRef.current.clear();
-      paraFadeStartRef.current.clear();
+      anchorFadeOpacityRef.current.clear();
       sideMemoryRef.current.clear();
       interpolatedMapRef.current.clear();
       lastActiveCalloutsRef.current.clear();
@@ -657,6 +613,10 @@ export function SpatialStage({
       if (waveRafRef.current !== null) {
         window.cancelAnimationFrame(waveRafRef.current);
         waveRafRef.current = null;
+      }
+      if (scrollRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
       }
       for (const tid of fadeTimersRef.current) clearTimeout(tid);
       fadeTimersRef.current.clear();
@@ -668,22 +628,13 @@ export function SpatialStage({
 
     let maxEndAt = 0;
     const birthMap = charBirthsByUttRef.current;
-    for (const para of renderedParagraphs) {
-      if (para.isFadingOut) {
-        const fadeStart = paraFadeStartRef.current.get(para.id);
-        if (fadeStart !== undefined) {
-          maxEndAt = Math.max(maxEndAt, fadeStart + WAVE_DISAPPEAR_TOTAL_MS + 40);
-        }
-      } else {
-        for (const u of para.utterances) {
-          const births = birthMap.get(u.id);
-          if (births && births.length > 0) {
-            maxEndAt = Math.max(
-              maxEndAt,
-              births[births.length - 1] + WAVE_APPEAR_DURATION_MS + 32,
-            );
-          }
-        }
+    for (let i = utterances.length - 1; i >= Math.max(0, utterances.length - 6); i--) {
+      const births = birthMap.get(utterances[i].id);
+      if (births && births.length > 0) {
+        maxEndAt = Math.max(
+          maxEndAt,
+          births[births.length - 1] + WAVE_APPEAR_DURATION_MS + 32,
+        );
       }
     }
 
@@ -716,49 +667,54 @@ export function SpatialStage({
         waveRafRef.current = null;
       }
     };
-  }, [renderedParagraphs, utterances, reducedMotion]);
+  }, [utterances, reducedMotion]);
 
   useEffect(() => {
     return () => {
       for (const tid of fadeTimersRef.current) clearTimeout(tid);
       fadeTimersRef.current.clear();
+      if (scrollRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
     };
   }, []);
 
-  // Spawn smooth fade-out ghosts whenever an active callout ages out of the 2-paragraph window
+  // Spawn smooth fade-out ghosts whenever an active callout scrolls past the top fade or leaves wings
   useEffect(() => {
-    if (utterances.length === 0) return;
+    if (utterances.length === 0 || !layout.spatialMode) return;
 
-    const newlyRetired: FadingCallout[] = [];
+    const currentKeys = new Set(layout.placements.map((p) => p.key));
+    const newlyExited: FadingCallout[] = [];
     for (const [key, prevItem] of lastActiveCalloutsRef.current.entries()) {
-      if (!presentKeySet.has(key) && retiredKeySet.has(key)) {
-        newlyRetired.push(prevItem);
+      if (!currentKeys.has(key) && visibleGlossByKey.has(key)) {
+        newlyExited.push(prevItem);
       }
     }
 
-    if (newlyRetired.length > 0) {
-      const batchIds = new Set(newlyRetired.map((item) => item.id));
+    if (newlyExited.length > 0) {
+      const batchIds = new Set(newlyExited.map((item) => item.id));
       setFadingCallouts((prev) => [
-        ...prev.filter((item) => !batchIds.has(item.id) && !presentKeySet.has(item.entry.key)),
-        ...newlyRetired,
+        ...prev.filter((item) => !batchIds.has(item.id) && !currentKeys.has(item.entry.key)),
+        ...newlyExited,
       ]);
       const tid = setTimeout(() => {
         fadeTimersRef.current.delete(tid);
         setFadingCallouts((prev) => prev.filter((item) => !batchIds.has(item.id)));
       }, 680);
       fadeTimersRef.current.add(tid);
-    } else if (presentKeySet.size > 0) {
-      // If a retired term gets re-mentioned before finishing its fade, drop its ghost immediately
+    } else if (currentKeys.size > 0) {
+      // If a retired term scrolls back into view before finishing its fade, drop its ghost immediately
       setFadingCallouts((prev) =>
-        prev.some((item) => presentKeySet.has(item.entry.key))
-          ? prev.filter((item) => !presentKeySet.has(item.entry.key))
+        prev.some((item) => currentKeys.has(item.entry.key))
+          ? prev.filter((item) => !currentKeys.has(item.entry.key))
           : prev,
       );
     }
 
     const nextActive = new Map<string, FadingCallout>();
     for (const p of layout.placements) {
-      const entry = presentGlossByKey.get(p.key);
+      const entry = visibleGlossByKey.get(p.key);
       if (!entry) continue;
       const colorIdx = phraseColorMap.get(entry.key) ?? 0;
       nextActive.set(p.key, {
@@ -770,27 +726,16 @@ export function SpatialStage({
       });
     }
     lastActiveCalloutsRef.current = nextActive;
-  }, [
-    layout.placements,
-    phraseColorMap,
-    presentGlossByKey,
-    presentKeySet,
-    retiredKeySet,
-    utterances.length,
-  ]);
+  }, [layout.placements, layout.spatialMode, phraseColorMap, visibleGlossByKey, utterances.length]);
 
   // Auto-collapse manual test input when live mic turns on
   useEffect(() => {
     if (isMicActive) setInputDockOpen(false);
   }, [isMicActive]);
 
-  // Auto-scroll to bottom when live speech arrives
   useEffect(() => {
-    if (!isAutoScrollLocked) return;
-    const el = scrollRef.current;
-    if (!el) return;
-    el.scrollTop = el.scrollHeight;
-  }, [utterances, isAutoScrollLocked]);
+    isAutoScrollLockedRef.current = isAutoScrollLocked;
+  }, [isAutoScrollLocked]);
 
   // Scroll transcript to bring a focused/clicked phrase into view
   useEffect(() => {
@@ -800,6 +745,10 @@ export function SpatialStage({
     );
     const target = matches.length > 0 ? matches[matches.length - 1] : null;
     if (target && typeof target.scrollIntoView === "function") {
+      if (scrollRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
       target.scrollIntoView({ behavior: "smooth", block: "center" });
     }
   }, [focusedPhraseKey]);
@@ -828,40 +777,57 @@ export function SpatialStage({
 
       const estimatedCardH = displayLang === "AUTO" ? 124 : 88;
       const targetAnchors = new Map<string, RectBox | null>();
+      const nextFadeOpacities = new Map<string, number>();
 
-      const items: CalloutAnchorInput[] = presentGlosses.map((g, idx) => {
+      const items: CalloutAnchorInput[] = [];
+      for (let idx = 0; idx < visibleGlosses.length; idx++) {
+        const g = visibleGlosses[idx];
+        const isPinned = g.key === activePhraseKey || g.key === focusedPhraseKey;
         const matches = scrollEl.querySelectorAll(`[data-phrase-key="${escapeAttr(g.key)}"]`);
         let anchorRect: RectBox | null = null;
-        // Prefer the latest occurrence inside an active (non-fading) paragraph visible in the viewport
+        let anchorOpacity = 1;
+
+        // Prefer the latest occurrence currently visible below the top gradient fade exit line
         for (let i = matches.length - 1; i >= 0; i--) {
-          if (matches[i].closest('[data-paragraph-fading="true"]')) continue;
           const r = matches[i].getBoundingClientRect();
           if (r.width <= 0 || r.height <= 0) continue;
-          if (r.bottom >= sRect.top + 4 && r.top <= sRect.bottom - 4) {
+          const fade = computeScrollViewportFade({
+            anchorTop: r.top,
+            anchorBottom: r.bottom,
+            viewportTop: sRect.top,
+            viewportBottom: sRect.bottom,
+          });
+          if (fade.visible) {
             anchorRect = {
               left: r.left - stageRect.left,
               top: r.top - stageRect.top,
               right: r.right - stageRect.left,
               bottom: r.bottom - stageRect.top,
             };
+            anchorOpacity = fade.opacity;
             break;
           }
         }
+
+        if (!anchorRect && !isPinned) continue;
+
         targetAnchors.set(g.key, anchorRect);
+        nextFadeOpacities.set(g.key, anchorRect ? anchorOpacity : 1);
 
         const cardNode = cardRefs.current.get(g.key);
         const measuredH = cardNode ? cardNode.getBoundingClientRect().height : 0;
 
-        return {
+        items.push({
           id: g.id,
           key: g.key,
           anchorRect,
           cardHeight: measuredH > 32 ? measuredH : estimatedCardH,
           recencyIdx: idx,
-          isPinned: g.key === activePhraseKey || g.key === focusedPhraseKey,
+          isPinned,
           previousSide: sideMemoryRef.current.get(g.key),
-        };
-      });
+        });
+      }
+      anchorFadeOpacityRef.current = nextFadeOpacities;
 
       const targetLayout = computeSpatialCallouts({
         stageWidth: stageRect.width,
@@ -901,7 +867,7 @@ export function SpatialStage({
 
       return stepped.settled;
     },
-    [presentGlosses, displayLang, activePhraseKey, focusedPhraseKey],
+    [visibleGlosses, displayLang, activePhraseKey, focusedPhraseKey],
   );
 
   const stepLayoutFrameRef = useRef(stepLayoutFrame);
@@ -926,32 +892,82 @@ export function SpatialStage({
     rafLoopRef.current = window.requestAnimationFrame(tick);
   }, []);
 
+  // Smoothly glide the transcript upward as new lines and paragraphs grow at the bottom
+  const kickSmoothAutoScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el || !isAutoScrollLockedRef.current) return;
+    const target = Math.max(0, el.scrollHeight - el.clientHeight);
+    if (target <= el.scrollTop + 0.5) return;
+
+    if (reducedMotion) {
+      lastProgrammaticScrollTopRef.current = target;
+      isProgrammaticScrollRef.current = true;
+      el.scrollTop = target;
+      kickLayoutAnimation(140);
+      return;
+    }
+
+    if (scrollRafRef.current !== null) return;
+    virtualScrollTopRef.current = el.scrollTop;
+    lastScrollFrameAtRef.current = performance.now();
+
+    const stepAutoScroll = (now: number) => {
+      scrollRafRef.current = null;
+      const scroller = scrollRef.current;
+      if (!scroller || !isAutoScrollLockedRef.current) {
+        lastScrollFrameAtRef.current = 0;
+        return;
+      }
+      const nextTarget = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      const diff = nextTarget - virtualScrollTopRef.current;
+      if (diff <= 0.75) {
+        virtualScrollTopRef.current = nextTarget;
+        lastProgrammaticScrollTopRef.current = nextTarget;
+        isProgrammaticScrollRef.current = true;
+        scroller.scrollTop = nextTarget;
+        lastScrollFrameAtRef.current = 0;
+        kickLayoutAnimation(180);
+        return;
+      }
+      const dtMs = lastScrollFrameAtRef.current > 0 ? now - lastScrollFrameAtRef.current : 16;
+      lastScrollFrameAtRef.current = now;
+      const dtSec = Math.min(0.05, Math.max(0.004, dtMs / 1000));
+      const alpha = 1 - Math.exp(-dtSec * 7.8);
+      const stepPx = Math.max(0.75, diff * alpha);
+      const nextTop = Math.min(nextTarget, virtualScrollTopRef.current + stepPx);
+      virtualScrollTopRef.current = nextTop;
+      lastProgrammaticScrollTopRef.current = nextTop;
+      isProgrammaticScrollRef.current = true;
+      scroller.scrollTop = nextTop;
+      kickLayoutAnimation(140);
+      scrollRafRef.current = window.requestAnimationFrame(stepAutoScroll);
+    };
+
+    scrollRafRef.current = window.requestAnimationFrame(stepAutoScroll);
+  }, [kickLayoutAnimation, reducedMotion]);
+
   // Recompute & smoothly interpolate on content, gloss streaming, displayLang, or focus/hover changes
   useLayoutEffect(() => {
+    kickSmoothAutoScroll();
     kickLayoutAnimation(220);
   }, [
     utterances,
-    presentGlosses,
+    visibleGlosses,
     displayLang,
     activePhraseKey,
     focusedPhraseKey,
     isMicActive,
     inputDockOpen,
+    kickSmoothAutoScroll,
     kickLayoutAnimation,
   ]);
 
-  // Keep tethers & cards smoothly interpolated across character wave + paragraph collapse (~920ms)
-  useEffect(() => {
-    const prevCount = prevParagraphCountRef.current;
-    prevParagraphCountRef.current = paragraphs.length;
-    if (paragraphs.length > prevCount) {
-      kickLayoutAnimation(paragraphs.length > PRESENT_PARAGRAPH_WINDOW ? 1080 : 760);
-    }
-  }, [paragraphs.length, kickLayoutAnimation]);
-
   // Keep layout & leader lines synced on resize of stage, center column, prose, dock, or streaming cards
   useEffect(() => {
-    const onResize = () => kickLayoutAnimation(260);
+    const onResize = () => {
+      kickSmoothAutoScroll();
+      kickLayoutAnimation(260);
+    };
     const ro = new ResizeObserver(onResize);
     cardRoRef.current = ro;
     if (stageRef.current) ro.observe(stageRef.current);
@@ -972,23 +988,47 @@ export function SpatialStage({
         rafLoopRef.current = null;
       }
     };
-  }, [kickLayoutAnimation, utterances.length]);
+  }, [kickLayoutAnimation, kickSmoothAutoScroll, utterances.length]);
+
+  const handleWheel = useCallback((e: WheelEvent<HTMLDivElement>) => {
+    if (e.deltaY < 0) {
+      // User intentionally scrolled upward — immediately release auto-scroll lock so we never fight them
+      if (scrollRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
+      isAutoScrollLockedRef.current = false;
+      setIsAutoScrollLocked(false);
+    }
+  }, []);
 
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
     if (el) {
-      const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-      setIsAutoScrollLocked(distanceFromBottom < 48);
+      const wasProgrammatic =
+        isProgrammaticScrollRef.current &&
+        Math.abs(el.scrollTop - lastProgrammaticScrollTopRef.current) <= 2.5;
+      if (wasProgrammatic) {
+        isProgrammaticScrollRef.current = false;
+      } else {
+        const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+        const nearBottom = distanceFromBottom < 40;
+        isAutoScrollLockedRef.current = nearBottom;
+        setIsAutoScrollLocked(nearBottom);
+        if (!nearBottom && scrollRafRef.current !== null) {
+          window.cancelAnimationFrame(scrollRafRef.current);
+          scrollRafRef.current = null;
+        }
+      }
     }
     kickLayoutAnimation(180);
   }, [kickLayoutAnimation]);
 
   const jumpToLive = useCallback(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    isAutoScrollLockedRef.current = true;
     setIsAutoScrollLocked(true);
-  }, []);
+    kickSmoothAutoScroll();
+  }, [kickSmoothAutoScroll]);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -1010,9 +1050,11 @@ export function SpatialStage({
             ? "gemini 1-pass"
             : latestSubstantiveUtt?.triggerProvider;
 
-  const hasAnyActive = activePhraseKey !== null && presentKeySet.has(activePhraseKey);
-  const earlierCount =
-    retiredGlosses.length + (layout.spatialMode ? layout.overflowKeys.length : 0);
+  const hasAnyActive = activePhraseKey !== null && placedKeySet.has(activePhraseKey);
+  const shownNoteCount = layout.spatialMode ? layout.placements.length : visibleGlosses.length;
+  const earlierCount = layout.spatialMode
+    ? Math.max(0, visibleGlosses.length - layout.placements.length)
+    : 0;
 
   return (
     <section
@@ -1041,9 +1083,9 @@ export function SpatialStage({
             </span>
           )}
 
-          {presentGlosses.length > 0 && (
+          {shownNoteCount > 0 && (
             <span className="font-mono-tabular text-[11px] text-zinc-400">
-              {presentGlosses.length} {presentGlosses.length === 1 ? "note" : "notes"}
+              {shownNoteCount} {shownNoteCount === 1 ? "note" : "notes"}
             </span>
           )}
 
@@ -1136,7 +1178,9 @@ export function SpatialStage({
             const colorIdx = phraseColorMap.get(p.key) ?? 0;
             const color = getGlossColor(colorIdx);
             const isActive = activePhraseKey === p.key;
-            const lineOpacity = isActive ? 0.92 : hasAnyActive ? 0.12 : 0.42;
+            const topFade = anchorFadeOpacityRef.current.get(p.key) ?? 1;
+            const baseOpacity = isActive ? 0.92 : hasAnyActive ? 0.12 : 0.42;
+            const lineOpacity = isActive ? baseOpacity : baseOpacity * (0.22 + 0.78 * topFade);
             const strokeColor = isActive ? color.dot : color.border;
 
             return (
@@ -1176,7 +1220,7 @@ export function SpatialStage({
         </svg>
       )}
 
-      {/* Smoothly fading callouts that just aged past the 2-paragraph present window */}
+      {/* Smoothly fading callouts whose phrases just scrolled past the top fade */}
       {layout.spatialMode &&
         fadingCallouts.map((fc) => (
           <article
@@ -1204,13 +1248,13 @@ export function SpatialStage({
       {/* Surrounding Floating Callout Cards (Left & Right Wings on wide screens) */}
       {layout.spatialMode &&
         layout.placements.map((p) => {
-          const entry = presentGlossByKey.get(p.key);
+          const entry = visibleGlossByKey.get(p.key);
           if (!entry) return null;
           const colorIdx = phraseColorMap.get(entry.key) ?? 0;
           const seqNum = colorIdx + 1;
           const color = getGlossColor(colorIdx);
           const isActive = activePhraseKey === entry.key;
-          const isLatest = presentGlosses[0]?.id === entry.id;
+          const isLatest = visibleGlosses[0]?.id === entry.id;
 
           const emergeCls = p.side === "left" ? "callout-emerge-left" : "callout-emerge-right";
 
@@ -1270,8 +1314,8 @@ export function SpatialStage({
           );
         })}
 
-      {/* Horizontally & Vertically Centered Main Speech Body (renders above tethers) */}
-      <div className="pointer-events-none relative z-20 flex flex-1 min-h-0 flex-col items-center px-4 pt-11 pb-2">
+      {/* Full-Height Centered Scrolling Speech Body with Top Gradient Fade (renders above tethers) */}
+      <div className="pointer-events-none relative z-20 flex flex-1 min-h-0 flex-col items-center px-4 pt-0 pb-1">
         <div
           ref={centerColRef}
           className="pointer-events-auto relative flex w-full max-w-[520px] xl:max-w-[580px] 2xl:max-w-[620px] flex-1 min-h-0 flex-col"
@@ -1280,7 +1324,8 @@ export function SpatialStage({
             ref={scrollRef}
             data-transcript-stage="true"
             onScroll={handleScroll}
-            className="editorial-scroll flex flex-1 min-h-0 flex-col overflow-y-auto px-5 sm:px-7"
+            onWheel={handleWheel}
+            className="editorial-scroll-quiet transcript-top-fade flex flex-1 min-h-0 flex-col overflow-y-auto px-5 sm:px-7"
           >
             {utterances.length === 0 ? (
               <div className="my-auto flex flex-col items-center py-10 text-center">
@@ -1303,11 +1348,11 @@ export function SpatialStage({
                   <button
                     type="button"
                     onClick={onLoadTechDemo}
-                    title="Stream a 5-paragraph bilingual technical talk live with 17 connected annotations (no API required)"
+                    title="Stream a 25-paragraph bilingual technical talk live with connected annotations (no API required)"
                     className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3.5 py-2 text-xs font-semibold text-zinc-900 shadow-xs transition hover:border-zinc-500 hover:bg-zinc-50 active:scale-[0.98]"
                   >
                     <FileText className="h-3.5 w-3.5 opacity-80" />
-                    <span>{isDemoStreaming ? "Stop 5¶ Stream" : "Stream 5¶ Tech Demo"}</span>
+                    <span>{isDemoStreaming ? "Stop 25¶ Stream" : "Stream 25¶ Tech Demo"}</span>
                   </button>
                   {quickPills.slice(0, 2).map((item) => (
                     <button
@@ -1322,78 +1367,59 @@ export function SpatialStage({
                 </div>
               </div>
             ) : (
-              <div ref={proseRef} className="my-auto py-8">
-                {renderedParagraphs.map((para, pIdx) => {
-                  const isLast = pIdx === renderedParagraphs.length - 1;
-                  const fadeStartAt = paraFadeStartRef.current.get(para.id) ?? renderNowMs;
-                  let paraTotalChars = 0;
-                  for (const u of para.utterances) paraTotalChars += u.text.length;
-                  let paraCharCursor = 0;
+              <div ref={proseRef} className="my-auto pt-24 pb-8">
+                {paragraphs.map((group, pIdx) => {
+                  const isLast = pIdx === paragraphs.length - 1;
+                  const paraId = group[0]?.id ?? `para_${pIdx}`;
 
                   return (
-                    <div
-                      key={para.id}
-                      aria-hidden={para.isFadingOut || undefined}
-                      data-paragraph-fading={para.isFadingOut ? "true" : undefined}
-                      className={`grid transition-[grid-template-rows,margin] ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                        para.isFadingOut
-                          ? "pointer-events-none mb-0 grid-rows-[0fr] duration-[560ms] delay-[360ms]"
-                          : `${isLast ? "mb-0" : "mb-5"} grid-rows-[1fr] duration-[420ms] delay-0`
-                      }`}
+                    <p
+                      key={paraId}
+                      className={`${
+                        isLast ? "mb-0" : "mb-5"
+                      } text-[17.5px] xl:text-[19px] leading-[2.05] tracking-[-0.008em] text-zinc-900 break-words`}
                     >
-                      <div className="overflow-hidden">
-                        <p className="text-[17.5px] xl:text-[19px] leading-[2.05] tracking-[-0.008em] text-zinc-900 break-words">
-                          {para.utterances.map((utt, uIdx) => {
-                            const visibleSpans = filterSpansForThreshold(
-                              utt.spans,
-                              threshold,
-                              knownKeys,
-                            );
-                            const uttParaOffset = paraCharCursor;
-                            paraCharCursor += utt.text.length;
-                            const births = charBirthsByUttRef.current.get(utt.id) ?? [];
-                            const sep =
-                              uIdx > 0
-                                ? joinSeparator(para.utterances[uIdx - 1].text, utt.text)
-                                : "";
-                            return (
-                              <span key={utt.id}>
-                                {sep}
+                      {group.map((utt, uIdx) => {
+                        const visibleSpans = filterSpansForThreshold(
+                          utt.spans,
+                          threshold,
+                          knownKeys,
+                        );
+                        const births = charBirthsByUttRef.current.get(utt.id) ?? [];
+                        const sep =
+                          uIdx > 0 ? joinSeparator(group[uIdx - 1].text, utt.text) : "";
+                        return (
+                          <span key={utt.id}>
+                            {sep}
+                            <span
+                              data-utt-clause={utt.id}
+                              className={utt.isPartial ? "text-zinc-500" : undefined}
+                            >
+                              {renderHighlightedText(
+                                utt.id,
+                                utt.text,
+                                visibleSpans,
+                                {
+                                  births,
+                                  nowMs: renderNowMs,
+                                  reducedMotion,
+                                },
+                                phraseColorMap,
+                                activePhraseKey,
+                                onSelectPhrase,
+                                onHoverPhrase,
+                              )}
+                              {utt.isPartial && (
                                 <span
-                                  data-utt-clause={utt.id}
-                                  className={utt.isPartial ? "text-zinc-500" : undefined}
-                                >
-                                  {renderHighlightedText(
-                                    utt.id,
-                                    utt.text,
-                                    visibleSpans,
-                                    {
-                                      births,
-                                      nowMs: renderNowMs,
-                                      isFadingOut: para.isFadingOut,
-                                      paraCharOffset: uttParaOffset,
-                                      paraTotalChars,
-                                      fadeStartAt,
-                                      reducedMotion,
-                                    },
-                                    phraseColorMap,
-                                    activePhraseKey,
-                                    onSelectPhrase,
-                                    onHoverPhrase,
-                                  )}
-                                  {utt.isPartial && (
-                                    <span
-                                      data-utt-partial-tail={utt.id}
-                                      className="ml-0.5 inline-block h-4 w-[1.5px] align-middle bg-zinc-400 animate-pulse"
-                                    />
-                                  )}
-                                </span>
-                              </span>
-                            );
-                          })}
-                        </p>
-                      </div>
-                    </div>
+                                  data-utt-partial-tail={utt.id}
+                                  className="ml-0.5 inline-block h-4 w-[1.5px] align-middle bg-zinc-400 animate-pulse"
+                                />
+                              )}
+                            </span>
+                          </span>
+                        );
+                      })}
+                    </p>
                   );
                 })}
               </div>
@@ -1415,10 +1441,10 @@ export function SpatialStage({
       </div>
 
       {/* Narrow-Viewport Fallback Shelf (< 960px where left/right wings don't fit) */}
-      {!layout.spatialMode && presentGlosses.length > 0 && (
+      {!layout.spatialMode && visibleGlosses.length > 0 && (
         <div className="editorial-scroll relative z-20 max-h-[34vh] shrink-0 overflow-y-auto border-t border-[#e5e2da] bg-[#f4f2ec] px-4 py-3">
           <div className="mx-auto grid max-w-2xl grid-cols-1 gap-2.5 sm:grid-cols-2">
-            {presentGlosses.map((entry, idx) => {
+            {visibleGlosses.map((entry, idx) => {
               const colorIdx = phraseColorMap.get(entry.key) ?? idx;
               const seqNum = colorIdx + 1;
               const color = getGlossColor(colorIdx);
@@ -1488,8 +1514,8 @@ export function SpatialStage({
                   onClick={onLoadTechDemo}
                   title={
                     isDemoStreaming
-                      ? "Stop streaming the 5-paragraph technical demo"
-                      : "Stream 5 paragraphs of bilingual technical text live with connected annotations"
+                      ? "Stop streaming the 25-paragraph technical demo"
+                      : "Stream 25 paragraphs of bilingual technical text live with connected annotations"
                   }
                   className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition active:scale-[0.98] ${
                     isDemoStreaming
@@ -1502,7 +1528,7 @@ export function SpatialStage({
                   ) : (
                     <FileText className="h-3 w-3 opacity-75" />
                   )}
-                  <span>{isDemoStreaming ? "Stop Demo" : "Stream 5¶ Demo"}</span>
+                  <span>{isDemoStreaming ? "Stop Demo" : "Stream 25¶ Demo"}</span>
                 </button>
 
                 {!isMicActive && (
@@ -1572,7 +1598,7 @@ export function SpatialStage({
                   All Session Annotations
                 </h2>
                 <p className="mt-0.5 text-[11px] text-zinc-500">
-                  Live notes plus earlier explanations faded from the 2-paragraph stage.
+                  All session notes, including earlier terms that scrolled past the top fade.
                 </p>
               </div>
               <button
