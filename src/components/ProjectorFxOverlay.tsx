@@ -4,6 +4,7 @@ import {
   assignWorkersToTargets,
   createPhysicalWorker,
   stepPhysicalWorker,
+  type PaneBounds,
   type PhysicalWorker,
   type WorkerPhase,
   type WorkerTarget,
@@ -136,22 +137,26 @@ const EMPTY_SNAPSHOT: OverlaySnapshot = {
   sparks: [],
 };
 
-const BAND_MIN_HOLD_MS = 580;
-const BAND_FADE_MS = 360;
-const RIM_MIN_HOLD_MS = 650;
-const RIM_FADE_MS = 380;
+const BAND_MIN_HOLD_MS = 460;
+const BAND_FADE_MS = 320;
+const RIM_MIN_HOLD_MS = 520;
+const RIM_FADE_MS = 340;
+/** Brief wind-up so Scout visibly dashes onto the caught phrase right as it launches the chip */
+const SCOUT_LAUNCH_WINDUP_MS = 105;
 
 /**
- * Transparent Overhead-Projector Animation Layer with Persistent Physical Workers.
+ * Transparent Overhead-Projector Animation Layer with Pac-Man Side-Wall Portal Workers.
  *
  * Rides cleanly on top of the app (`pointer-events-none fixed inset-0 z-40`) so the
  * transcript text and gloss cards underneath have ZERO layout shift or inline clutter.
  *
- * Instead of teleporting critters in and out of existence on fast API calls, a small
- * persistent crew (1 Scout on Transcript + 2 Scribes on Gloss Board) always occupies
- * physical space: resting calmly on their home perches when idle, gliding smoothly
- * through 2D spacetime to active clauses/cards with critically-damped physics, holding
- * natural minimum work beats, and gliding home when finished.
+ * Workers use the left & right pane edges as their dimensional home (Pac-Man style):
+ *  - Scout slips straight out of the nearest left/right wall at the exact clause line `y`,
+ *    arrives in ~100ms, sweeps across the text, dashes right onto newly caught concepts to
+ *    physically launch them, and slips cleanly back into the side wall when done.
+ *  - 2 Scribes slip straight out of the Gloss Board's right wall at the exact card height `y`
+ *    in ~95ms so they arrive in time to catch & write each card, then slip cleanly back into
+ *    the side wall when finished.
  */
 export function ProjectorFxOverlay({
   enabled,
@@ -165,30 +170,34 @@ export function ProjectorFxOverlay({
 }: ProjectorFxOverlayProps) {
   const [snap, setSnap] = useState<OverlaySnapshot>(EMPTY_SNAPSHOT);
   const [flights, setFlights] = useState<ActiveFlight[]>([]);
-  const [workersReady, setWorkersReady] = useState(false);
   const [workerPhases, setWorkerPhases] = useState<Record<string, WorkerPhase>>({
-    "scout-1": "home",
-    "scribe-1": "home",
-    "scribe-2": "home",
+    "scout-1": "in_wall",
+    "scribe-1": "in_wall",
+    "scribe-2": "in_wall",
   });
 
-  // Persistent physical worker instances (object permanence across the entire session)
+  // Persistent physical worker instances living in pane-local coordinates
   const scoutsRef = useRef<PhysicalWorker[]>([createPhysicalWorker("scout-1", "scanner")]);
   const scribesRef = useRef<PhysicalWorker[]>([
     createPhysicalWorker("scribe-1", "scribe"),
     createPhysicalWorker("scribe-2", "scribe"),
   ]);
+  const transcriptBoundsRef = useRef<PaneBounds>({ width: 0, height: 0 });
+  const glossBoundsRef = useRef<PaneBounds>({ width: 0, height: 0 });
 
   // Direct DOM refs updated at 60/120fps in rAF (zero React re-renders per motion frame)
   const workerNodeRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const workerSpriteRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
-  // Smooth fade-hold registries so projector highlight bands & card rims never hard-flicker
+  // Smooth fade-hold registries so projector highlight bands & card rims never flicker
   const bandRegistryRef = useRef<Map<string, BandEntry>>(new Map());
   const rimRegistryRef = useRef<Map<string, RimEntry>>(new Map());
   const scheduledThrowIdsRef = useRef<Set<string>>(new Set());
+  // Urgent phrase catch targets so Scout visibly runs up to launch newly discovered concepts
+  const urgentCatchRef = useRef<Array<{ id: string; x: number; y: number; expiresAtMs: number }>>(
+    [],
+  );
 
-  // Latest prop snapshots for the persistent rAF physics loop
   const propsRef = useRef({
     scanningUttIds,
     newlyCaughtKeys,
@@ -217,9 +226,25 @@ export function ProjectorFxOverlay({
     const transcriptClip = transcriptEl ? toBoxRect(transcriptEl.getBoundingClientRect()) : null;
     const glossClip = glossEl ? toBoxRect(glossEl.getBoundingClientRect()) : null;
 
-    // 1) Measure scanning clauses & maintain smooth-fade band registry
+    if (transcriptClip) {
+      transcriptBoundsRef.current = { width: transcriptClip.width, height: transcriptClip.height };
+    }
+    if (glossClip) {
+      glossBoundsRef.current = { width: glossClip.width, height: glossClip.height };
+    }
+
+    // Prune expired urgent catch targets
+    urgentCatchRef.current = urgentCatchRef.current.filter((u) => u.expiresAtMs > nowMs);
+
+    // 1) Measure scanning clauses & build pane-local targets for Scout
     const activeScanSet = new Set(curScanning);
-    const scoutTargets: WorkerTarget[] = [];
+    const scoutTargets: WorkerTarget[] = urgentCatchRef.current.map((u) => ({
+      id: u.id,
+      x: u.x,
+      y: u.y,
+      urgent: true,
+    }));
+
     if (transcriptClip) {
       for (const uttId of curScanning) {
         const el = document.querySelector(`[data-utt-clause="${escapeAttr(uttId)}"]`);
@@ -249,28 +274,19 @@ export function ProjectorFxOverlay({
           });
         }
 
-        // Target Scout to the last visible line of the clause (where live rolling clauses grow)
-        const lead = rawBands[rawBands.length - 1];
-        const targetX = clamp(
-          lead.left + 6,
-          transcriptClip.left + 12,
-          transcriptClip.left + transcriptClip.width - 42,
-        );
-        const targetY = clamp(
-          lead.top - 22,
-          transcriptClip.top + 8,
-          transcriptClip.top + transcriptClip.height - 28,
-        );
+        // Target Scout to the active last line in pane-local coordinates
+        const lead = relBands[relBands.length - 1];
+        const targetX = clamp(lead.left + 4, 8, Math.max(8, transcriptClip.width - 36));
+        const targetY = clamp(lead.top - 20, 6, Math.max(6, transcriptClip.height - 26));
         scoutTargets.push({
           id: uttId,
           x: targetX,
           y: targetY,
-          spanWidth: Math.min(110, Math.max(0, lead.width - 36)),
+          spanWidth: Math.min(120, Math.max(0, lead.width - 32)),
         });
       }
     }
 
-    // Smoothly fade out finished bands after minimum calm hold
     const renderedBands: OverlaySnapshot["bands"] = [];
     for (const [uttId, entry] of bandRegistryRef.current.entries()) {
       if (!activeScanSet.has(uttId)) {
@@ -287,23 +303,17 @@ export function ProjectorFxOverlay({
       renderedBands.push({ uttId, bands: entry.bands, visible: entry.visible });
     }
 
-    // Assign persistent Scout on Transcript pane (home perch at bottom-right of transcript viewport)
     if (transcriptClip && transcriptClip.width > 60 && transcriptClip.height > 60) {
       assignWorkersToTargets({
         workers: scoutsRef.current,
         targets: scoutTargets,
-        homes: [
-          {
-            x: transcriptClip.left + transcriptClip.width - 36,
-            y: transcriptClip.top + transcriptClip.height - 28,
-          },
-        ],
+        bounds: transcriptBoundsRef.current,
         nowMs,
-        minDwellMs: 850,
+        minDwellMs: 480,
       });
     }
 
-    // 2) Measure active gloss cards & maintain smooth-fade rim registry + Scribe targets
+    // 2) Measure active gloss cards & build pane-local targets for the 2 Scribes
     const activeScribeSet = new Set(curScribes);
     const scribeTargets: WorkerTarget[] = [];
     if (glossClip) {
@@ -334,20 +344,12 @@ export function ProjectorFxOverlay({
           });
         }
 
-        // Only send a Scribe if the card is inside the visible Gloss viewport
-        if (r.bottom > glossClip.top + 8 && r.top < glossClip.top + glossClip.height - 8) {
+        // Dispatch Scribe out of the right wall at this card's exact vertical height y
+        if (relRect.top + relRect.height > 8 && relRect.top < glossClip.height - 8) {
           scribeTargets.push({
             id: glossId,
-            x: clamp(
-              r.right - 34,
-              glossClip.left + 20,
-              glossClip.left + glossClip.width - 28,
-            ),
-            y: clamp(
-              r.top - 12,
-              glossClip.top + 6,
-              glossClip.top + glossClip.height - 28,
-            ),
+            x: clamp(relRect.left + relRect.width - 34, 16, Math.max(16, glossClip.width - 28)),
+            y: clamp(relRect.top - 10, 6, Math.max(6, glossClip.height - 26)),
           });
         }
       }
@@ -369,31 +371,14 @@ export function ProjectorFxOverlay({
       renderedRims.push({ glossId, rect: entry.rect, visible: entry.visible });
     }
 
-    // Assign persistent Scribes on Gloss Board (home perches side-by-side in bottom-right corner)
     if (glossClip && glossClip.width > 80 && glossClip.height > 60) {
       assignWorkersToTargets({
         workers: scribesRef.current,
         targets: scribeTargets,
-        homes: [
-          {
-            x: glossClip.left + glossClip.width - 36,
-            y: glossClip.top + glossClip.height - 28,
-          },
-          {
-            x: glossClip.left + glossClip.width - 66,
-            y: glossClip.top + glossClip.height - 28,
-          },
-        ],
+        bounds: glossBoundsRef.current,
         nowMs,
-        minDwellMs: 950,
+        minDwellMs: 560,
       });
-    }
-
-    if (
-      scoutsRef.current[0].initialized &&
-      scribesRef.current[0].initialized
-    ) {
-      setWorkersReady(true);
     }
 
     // 3) Newly caught phrases -> translucent golden halo + popping "!"
@@ -450,6 +435,7 @@ export function ProjectorFxOverlay({
       setSnap(EMPTY_SNAPSHOT);
       bandRegistryRef.current.clear();
       rimRegistryRef.current.clear();
+      urgentCatchRef.current = [];
       return;
     }
     syncDomAndAssignments(performance.now());
@@ -462,7 +448,7 @@ export function ProjectorFxOverlay({
     syncDomAndAssignments,
   ]);
 
-  // Continuous 60/120fps physical spacetime loop for the persistent workers
+  // Continuous 60/120fps physical spacetime loop for the persistent Pac-Man wall workers
   useEffect(() => {
     if (!enabled) return;
 
@@ -475,28 +461,38 @@ export function ProjectorFxOverlay({
       const dtSec = (nowMs - lastFrameMs) / 1000;
       lastFrameMs = nowMs;
 
-      // Refresh DOM anchors & assignments at ~11Hz (plus immediate sync on scroll/resize/props)
-      if (nowMs - lastMeasureMs >= 90) {
+      if (nowMs - lastMeasureMs >= 80) {
         lastMeasureMs = nowMs;
         syncDomAndAssignments(nowMs);
       }
 
-      const allWorkers = [...scoutsRef.current, ...scribesRef.current];
       const nextPhases: Record<string, WorkerPhase> = {};
       let phaseKey = "";
 
-      for (const w of allWorkers) {
-        stepPhysicalWorker(w, dtSec, nowMs);
+      for (const w of scoutsRef.current) {
+        stepPhysicalWorker(w, dtSec, nowMs, transcriptBoundsRef.current, 480);
         nextPhases[w.id] = w.phase;
         phaseKey += `${w.id}:${w.phase};`;
-
-        // Write GPU transform directly to DOM ref — zero React render cost!
         const outer = workerNodeRefs.current[w.id];
-        if (outer && w.initialized) {
+        if (outer) {
           outer.style.transform = `translate3d(${w.x.toFixed(1)}px, ${w.y.toFixed(1)}px, 0)`;
         }
         const inner = workerSpriteRefs.current[w.id];
-        if (inner && w.initialized) {
+        if (inner) {
+          inner.style.transform = `scaleX(${w.facing}) rotate(${w.tiltDeg.toFixed(1)}deg)`;
+        }
+      }
+
+      for (const w of scribesRef.current) {
+        stepPhysicalWorker(w, dtSec, nowMs, glossBoundsRef.current, 560);
+        nextPhases[w.id] = w.phase;
+        phaseKey += `${w.id}:${w.phase};`;
+        const outer = workerNodeRefs.current[w.id];
+        if (outer) {
+          outer.style.transform = `translate3d(${w.x.toFixed(1)}px, ${w.y.toFixed(1)}px, 0)`;
+        }
+        const inner = workerSpriteRefs.current[w.id];
+        if (inner) {
           inner.style.transform = `scaleX(${w.facing}) rotate(${w.tiltDeg.toFixed(1)}deg)`;
         }
       }
@@ -523,7 +519,7 @@ export function ProjectorFxOverlay({
     };
   }, [enabled, syncDomAndAssignments]);
 
-  // Launch parabolic concept tosses from exact Transcript phrase rect -> Gloss board landing rect
+  // Scout dashes straight to each newly caught phrase BEFORE launching the parabolic concept chip
   useEffect(() => {
     if (!enabled || throwEvents.length === 0) return;
 
@@ -532,6 +528,9 @@ export function ProjectorFxOverlay({
 
     const rafId = window.requestAnimationFrame(() => {
       const nextFlights: ActiveFlight[] = [];
+      const transcriptEl = document.querySelector('[data-transcript-stage="true"]');
+      const tClip = transcriptEl ? toBoxRect(transcriptEl.getBoundingClientRect()) : null;
+      const nowMs = performance.now();
 
       fresh.forEach((ev, batchIdx) => {
         if (scheduledThrowIdsRef.current.has(ev.id)) return;
@@ -543,7 +542,7 @@ export function ProjectorFxOverlay({
         const sourceEl =
           document.querySelector(`[data-utt-span="${safeUtt}:${safeKey}"]`) ??
           document.querySelector(`[data-phrase-key="${safeKey}"]`) ??
-          document.querySelector('[data-transcript-stage="true"]');
+          transcriptEl;
 
         const targetEl =
           document.querySelector(`[data-gloss-card="${safeKey}"]`) ??
@@ -557,6 +556,22 @@ export function ProjectorFxOverlay({
 
         const sRect = sourceEl.getBoundingClientRect();
         const tRect = targetEl.getBoundingClientRect();
+
+        // Dispatch Scout directly to the phrase so Scout is physically on-site launching the chip
+        if (tClip) {
+          const phraseX = clamp(
+            sRect.left - tClip.left + Math.min(sRect.width * 0.35, 36),
+            8,
+            Math.max(8, tClip.width - 34),
+          );
+          const phraseY = clamp(sRect.top - tClip.top - 18, 6, Math.max(6, tClip.height - 26));
+          urgentCatchRef.current.push({
+            id: `catch_${ev.id}`,
+            x: phraseX,
+            y: phraseY,
+            expiresAtMs: nowMs + 360 + batchIdx * 90,
+          });
+        }
 
         const startX = sRect.left + Math.min(sRect.width / 2, 110);
         const startY = sRect.top + sRect.height / 2;
@@ -574,11 +589,13 @@ export function ProjectorFxOverlay({
           dx,
           dy,
           peakY,
-          delayMs: batchIdx * 90,
+          delayMs: SCOUT_LAUNCH_WINDUP_MS + batchIdx * 85,
         });
       });
 
       if (nextFlights.length > 0) {
+        // Trigger immediate assignment so Scout launches out of the wall / dashes right away
+        syncDomAndAssignments(nowMs);
         setFlights((prev) => [...prev, ...nextFlights]);
         for (const fl of nextFlights) {
           window.setTimeout(() => {
@@ -591,124 +608,83 @@ export function ProjectorFxOverlay({
     });
 
     return () => window.cancelAnimationFrame(rafId);
-  }, [throwEvents, enabled, onThrowComplete]);
+  }, [throwEvents, enabled, onThrowComplete, syncDomAndAssignments]);
 
   if (!enabled) return null;
 
-  const scoutPhase = workerPhases["scout-1"] ?? "home";
-  const scribe1Phase = workerPhases["scribe-1"] ?? "home";
-  const scribe2Phase = workerPhases["scribe-2"] ?? "home";
+  const scout = scoutsRef.current[0];
+  const scoutPhase = workerPhases["scout-1"] ?? "in_wall";
+  const scribe1Phase = workerPhases["scribe-1"] ?? "in_wall";
+  const scribe2Phase = workerPhases["scribe-2"] ?? "in_wall";
+  const scoutOnStage = scoutPhase !== "in_wall";
+  const anyScribeOnStage = scribe1Phase !== "in_wall" || scribe2Phase !== "in_wall";
 
   return (
     <div
       aria-hidden="true"
       className="pointer-events-none fixed inset-0 z-40 overflow-hidden"
     >
-      {/* Transcript Pane Overhead-Projector Sheet (smoothly fading bands & catch halos) */}
-      {snap.transcriptClip && (snap.bands.length > 0 || snap.caughtHalos.length > 0) && (
-        <div
-          className="fixed overflow-hidden"
-          style={{
-            left: `${snap.transcriptClip.left}px`,
-            top: `${snap.transcriptClip.top}px`,
-            width: `${snap.transcriptClip.width}px`,
-            height: `${snap.transcriptClip.height}px`,
-          }}
-        >
-          {snap.bands.map((entry) => (
-            <div
-              key={entry.uttId}
-              className="projector-fade-surface"
-              style={{ opacity: entry.visible ? 1 : 0 }}
-            >
-              {entry.bands.map((band, idx) => (
-                <div
-                  key={`${entry.uttId}_b_${idx}`}
-                  className="projector-highlight-band absolute"
-                  style={{
-                    left: `${band.left}px`,
-                    top: `${band.top}px`,
-                    width: `${band.width}px`,
-                    height: `${band.height}px`,
-                  }}
-                />
-              ))}
-            </div>
-          ))}
-
-          {/* Translucent golden catch ring + popping "!" above newly detected phrases */}
-          {snap.caughtHalos.map((halo) => (
-            <div
-              key={`halo_${halo.key}`}
-              className="absolute"
-              style={{
-                left: `${halo.rect.left - 3}px`,
-                top: `${halo.rect.top - 2}px`,
-                width: `${halo.rect.width + 6}px`,
-                height: `${halo.rect.height + 4}px`,
-              }}
-            >
-              <div className="projector-catch-halo h-full w-full rounded-[4px] border border-amber-500/45 bg-amber-300/10" />
-              <div className="absolute -top-6 left-1/2">
-                <PixelSurprise size={20} />
+      {/* Transcript Pane Overhead-Projector Sheet — clipped cleanly so Scout enters/exits left & right walls like Pac-Man */}
+      {snap.transcriptClip &&
+        (scoutOnStage || snap.bands.length > 0 || snap.caughtHalos.length > 0) && (
+          <div
+            className="fixed overflow-hidden"
+            style={{
+              left: `${snap.transcriptClip.left}px`,
+              top: `${snap.transcriptClip.top}px`,
+              width: `${snap.transcriptClip.width}px`,
+              height: `${snap.transcriptClip.height}px`,
+            }}
+          >
+            {snap.bands.map((entry) => (
+              <div
+                key={entry.uttId}
+                className="projector-fade-surface"
+                style={{ opacity: entry.visible ? 1 : 0 }}
+              >
+                {entry.bands.map((band, idx) => (
+                  <div
+                    key={`${entry.uttId}_b_${idx}`}
+                    className="projector-highlight-band absolute"
+                    style={{
+                      left: `${band.left}px`,
+                      top: `${band.top}px`,
+                      width: `${band.width}px`,
+                      height: `${band.height}px`,
+                    }}
+                  />
+                ))}
               </div>
-            </div>
-          ))}
-        </div>
-      )}
+            ))}
 
-      {/* Gloss Board Overhead-Projector Sheet (smoothly fading card rims & sparkles) */}
-      {snap.glossClip && (snap.rims.length > 0 || snap.sparks.length > 0) && (
-        <div
-          className="fixed overflow-hidden"
-          style={{
-            left: `${snap.glossClip.left}px`,
-            top: `${snap.glossClip.top}px`,
-            width: `${snap.glossClip.width}px`,
-            height: `${snap.glossClip.height}px`,
-          }}
-        >
-          {snap.rims.map((rim) => (
-            <div
-              key={`rim_${rim.glossId}`}
-              className="projector-fade-surface absolute rounded-xl border border-emerald-600/28 bg-emerald-400/[0.018]"
-              style={{
-                left: `${rim.rect.left}px`,
-                top: `${rim.rect.top}px`,
-                width: `${rim.rect.width}px`,
-                height: `${rim.rect.height}px`,
-                opacity: rim.visible ? 1 : 0,
-              }}
-            />
-          ))}
+            {/* Translucent golden catch ring + popping "!" above newly detected phrases */}
+            {snap.caughtHalos.map((halo) => (
+              <div
+                key={`halo_${halo.key}`}
+                className="absolute"
+                style={{
+                  left: `${halo.rect.left - 3}px`,
+                  top: `${halo.rect.top - 2}px`,
+                  width: `${halo.rect.width + 6}px`,
+                  height: `${halo.rect.height + 4}px`,
+                }}
+              >
+                <div className="projector-catch-halo h-full w-full rounded-[4px] border border-amber-500/45 bg-amber-300/10" />
+                <div className="absolute -top-6 left-1/2">
+                  <PixelSurprise size={20} />
+                </div>
+              </div>
+            ))}
 
-          {snap.sparks.map((pt) => (
-            <div
-              key={`spk_${pt.id}`}
-              className="absolute"
-              style={{ left: `${pt.x}px`, top: `${pt.y}px` }}
-            >
-              <PixelSpark size={18} />
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Persistent Physical Workers (object permanence: rest on home perch, travel through spacetime, never pop in/out) */}
-      {workersReady && (
-        <>
-          {/* Persistent Transcript Scout */}
-          {(() => {
-            const scout = scoutsRef.current[0];
-            return (
+            {/* Persistent Transcript Scout emerging & retreating cleanly through the left/right pane walls */}
+            {scoutOnStage && (
               <div
                 ref={(el) => {
                   workerNodeRefs.current["scout-1"] = el;
                 }}
-                className="fixed left-0 top-0 will-change-transform transition-opacity duration-300"
+                className="absolute left-0 top-0 will-change-transform"
                 style={{
                   transform: `translate3d(${scout.x.toFixed(1)}px, ${scout.y.toFixed(1)}px, 0)`,
-                  opacity: scoutPhase === "home" ? 0.42 : 1,
                 }}
               >
                 <div className="relative flex flex-col items-center">
@@ -721,88 +697,124 @@ export function ProjectorFxOverlay({
                       transform: `scaleX(${scout.facing}) rotate(${scout.tiltDeg.toFixed(1)}deg)`,
                     }}
                   >
-                    <PixelScanner size={22} isActive={scoutPhase !== "home"} />
+                    <PixelScanner size={22} isActive />
                   </div>
                   <span
-                    className={`mt-[1px] h-[3px] rounded-full bg-zinc-900/15 transition-all duration-300 ${
-                      scoutPhase === "traveling" || scoutPhase === "returning"
-                        ? "w-3 opacity-45"
-                        : "w-4 opacity-80"
+                    className={`mt-[1px] h-[3px] rounded-full bg-zinc-900/18 transition-all duration-200 ${
+                      scoutPhase === "working" ? "w-4 opacity-80" : "w-3 opacity-45"
                     }`}
                   />
                 </div>
               </div>
-            );
-          })()}
+            )}
+          </div>
+        )}
 
-          {/* Persistent Gloss Board Scribes (2 parallel workers perched calmly at bottom-right when idle) */}
-          {(
-            [
-              { idx: 0, id: "scribe-1", phase: scribe1Phase },
-              { idx: 1, id: "scribe-2", phase: scribe2Phase },
-            ] as const
-          ).map(({ idx, id, phase }) => {
-            const scribe = scribesRef.current[idx];
-            const isWorking = phase === "working";
-            const isMoving = phase === "traveling" || phase === "returning";
-            const isActivelyStreaming =
-              isWorking && scribe.assignedId !== null && streamingGlossIds.has(scribe.assignedId);
-            return (
+      {/* Gloss Board Overhead-Projector Sheet — clipped cleanly so Scribes enter/exit the side walls at any card height */}
+      {snap.glossClip &&
+        (anyScribeOnStage || snap.rims.length > 0 || snap.sparks.length > 0) && (
+          <div
+            className="fixed overflow-hidden"
+            style={{
+              left: `${snap.glossClip.left}px`,
+              top: `${snap.glossClip.top}px`,
+              width: `${snap.glossClip.width}px`,
+              height: `${snap.glossClip.height}px`,
+            }}
+          >
+            {snap.rims.map((rim) => (
               <div
-                key={id}
-                ref={(el) => {
-                  workerNodeRefs.current[id] = el;
-                }}
-                className="fixed left-0 top-0 will-change-transform transition-opacity duration-300"
+                key={`rim_${rim.glossId}`}
+                className="projector-fade-surface absolute rounded-xl border border-emerald-600/28 bg-emerald-400/[0.018]"
                 style={{
-                  transform: `translate3d(${scribe.x.toFixed(1)}px, ${scribe.y.toFixed(1)}px, 0)`,
-                  opacity: phase === "home" ? 0.42 : 1,
+                  left: `${rim.rect.left}px`,
+                  top: `${rim.rect.top}px`,
+                  width: `${rim.rect.width}px`,
+                  height: `${rim.rect.height}px`,
+                  opacity: rim.visible ? 1 : 0,
                 }}
+              />
+            ))}
+
+            {snap.sparks.map((pt) => (
+              <div
+                key={`spk_${pt.id}`}
+                className="absolute"
+                style={{ left: `${pt.x}px`, top: `${pt.y}px` }}
               >
-                <div className="relative flex items-center gap-1">
-                  <svg
-                    width="26"
-                    height="10"
-                    viewBox="0 0 34 12"
-                    fill="none"
-                    className={`overflow-visible -ml-7 transition-opacity duration-300 ${
-                      isActivelyStreaming ? "opacity-90" : "opacity-0"
-                    }`}
-                  >
-                    <path
-                      d="M2 8 C 7 2, 12 10, 17 5 C 22 1, 27 9, 32 4"
-                      stroke="#059669"
-                      strokeWidth="1.5"
-                      strokeLinecap="round"
-                      className="projector-scribble-path"
-                    />
-                  </svg>
-                  <div className="flex flex-col items-center">
-                    <div
-                      ref={(el) => {
-                        workerSpriteRefs.current[id] = el;
-                      }}
-                      className="will-change-transform"
-                      style={{
-                        transform: `scaleX(${scribe.facing}) rotate(${scribe.tiltDeg.toFixed(1)}deg)`,
-                      }}
-                    >
-                      <PixelScribe size={21} isWriting={isActivelyStreaming || isMoving} />
-                    </div>
-                    <span
-                      className={`mt-[1px] h-[3px] rounded-full bg-zinc-900/15 transition-all duration-300 ${
-                        isMoving ? "w-3 opacity-45" : "w-4 opacity-80"
+                <PixelSpark size={18} />
+              </div>
+            ))}
+
+            {/* Persistent Gloss Board Scribes emerging & retreating cleanly through the right wall at card height */}
+            {(
+              [
+                { idx: 0, id: "scribe-1", phase: scribe1Phase },
+                { idx: 1, id: "scribe-2", phase: scribe2Phase },
+              ] as const
+            ).map(({ idx, id, phase }) => {
+              if (phase === "in_wall") return null;
+              const scribe = scribesRef.current[idx];
+              const isWorking = phase === "working";
+              const isActivelyStreaming =
+                isWorking &&
+                scribe.assignedId !== null &&
+                streamingGlossIds.has(scribe.assignedId);
+              return (
+                <div
+                  key={id}
+                  ref={(el) => {
+                    workerNodeRefs.current[id] = el;
+                  }}
+                  className="absolute left-0 top-0 will-change-transform"
+                  style={{
+                    transform: `translate3d(${scribe.x.toFixed(1)}px, ${scribe.y.toFixed(1)}px, 0)`,
+                  }}
+                >
+                  <div className="relative flex items-center gap-1">
+                    <svg
+                      width="26"
+                      height="10"
+                      viewBox="0 0 34 12"
+                      fill="none"
+                      className={`overflow-visible -ml-7 transition-opacity duration-200 ${
+                        isActivelyStreaming ? "opacity-90" : "opacity-0"
                       }`}
-                    />
+                    >
+                      <path
+                        d="M2 8 C 7 2, 12 10, 17 5 C 22 1, 27 9, 32 4"
+                        stroke="#059669"
+                        strokeWidth="1.5"
+                        strokeLinecap="round"
+                        className="projector-scribble-path"
+                      />
+                    </svg>
+                    <div className="flex flex-col items-center">
+                      <div
+                        ref={(el) => {
+                          workerSpriteRefs.current[id] = el;
+                        }}
+                        className="will-change-transform"
+                        style={{
+                          transform: `scaleX(${scribe.facing}) rotate(${scribe.tiltDeg.toFixed(1)}deg)`,
+                        }}
+                      >
+                        <PixelScribe size={21} isWriting={isWorking || phase === "entering"} />
+                      </div>
+                      <span
+                        className={`mt-[1px] h-[3px] rounded-full bg-zinc-900/18 transition-all duration-200 ${
+                          isWorking ? "w-4 opacity-80" : "w-3 opacity-45"
+                        }`}
+                      />
+                    </div>
                   </div>
                 </div>
-              </div>
-            );
-          })}
-        </>
-      )}
+              );
+            })}
+          </div>
+        )}
 
-      {/* Unclipped Full-Viewport Parabolic Flying Concept Parcels (Transcript -> Gloss Board) */}
+      {/* Unclipped Full-Viewport Parabolic Flying Concept Parcels (launched by Scout -> caught by Scribe) */}
       {flights.map((fl) => {
         const color = getGlossColor(fl.event.colorIdx);
         const seqNum = fl.event.colorIdx + 1;

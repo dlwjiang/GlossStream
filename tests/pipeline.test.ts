@@ -51,6 +51,7 @@ import {
 import {
   assignWorkersToTargets,
   createPhysicalWorker,
+  nearestWallX,
   stepPhysicalWorker,
 } from "../src/lib/workerPhysics";
 import {
@@ -1130,55 +1131,87 @@ describe("Pricing, telemetry, simulator & mock trigger", () => {
     expect(normalizePhraseKey("  KV   Cache ")).toBe("kv cache");
   });
 
-  it("moves persistent overlay workers continuously through spacetime with minimum dwell and return-to-home", () => {
+  it("uses Pac-Man side-wall portals for fast arrival, vertical warps, and clean wall exits", () => {
+    const bounds = { width: 500, height: 640 };
+    expect(nearestWallX(120, bounds.width)).toEqual({ wall: "left", x: -28 });
+    expect(nearestWallX(340, bounds.width)).toEqual({ wall: "right", x: 510 });
+    expect(nearestWallX(120, bounds.width, true)).toEqual({ wall: "right", x: 510 });
+
     const workers = [createPhysicalWorker("scout-1", "scanner")];
-    const homes = [{ x: 400, y: 600 }];
+    expect(workers[0].phase).toBe("in_wall");
 
-    // First assignment initializes cleanly on home perch (no flying from 0,0)
-    assignWorkersToTargets({ workers, targets: [], homes, nowMs: 1000, minDwellMs: 800 });
-    expect(workers[0].initialized).toBe(true);
-    expect(workers[0].x).toBe(400);
-    expect(workers[0].y).toBe(600);
-    expect(workers[0].phase).toBe("home");
-
-    // Dispatch to an active clause at (120, 180): worker must travel continuously (not teleport)
+    // Dispatch to an active clause on the left side at (48, 160):
+    // Scout emerges from the left wall at exact height y=160 and dashes onto the target in ~150ms
     assignWorkersToTargets({
       workers,
-      targets: [{ id: "utt_1", x: 120, y: 180, spanWidth: 80 }],
-      homes,
-      nowMs: 1100,
-      minDwellMs: 800,
+      targets: [{ id: "utt_1", x: 48, y: 160, spanWidth: 80 }],
+      bounds,
+      nowMs: 1000,
+      minDwellMs: 480,
     });
-    expect(workers[0].phase).toBe("traveling");
+    expect(workers[0].phase).toBe("entering");
+    expect(workers[0].x).toBe(-28);
+    expect(workers[0].y).toBe(160);
     expect(workers[0].assignedId).toBe("utt_1");
 
-    // Step 1 frame (16ms): moves smoothly partway toward target and faces left
-    stepPhysicalWorker(workers[0], 0.016, 1116);
-    expect(workers[0].x).toBeLessThan(400);
-    expect(workers[0].x).toBeGreaterThan(120);
+    // Step 1 frame (16ms): moves smoothly rightward out of the left wall (never teleports)
+    stepPhysicalWorker(workers[0], 0.016, 1016, bounds, 480);
+    expect(workers[0].x).toBeGreaterThan(-28);
+    expect(workers[0].x).toBeLessThan(48);
 
-    // Even if the fast cloud API finishes 200ms later, worker holds its natural dwell instead of flickering away
-    assignWorkersToTargets({ workers, targets: [], homes, nowMs: 1300, minDwellMs: 800 });
+    // Even if the fast cloud API finishes 180ms later, worker holds its calm dwell
+    assignWorkersToTargets({ workers, targets: [], bounds, nowMs: 1180, minDwellMs: 480 });
     expect(workers[0].assignedId).toBe("utt_1");
 
-    // Simulate ~850ms of transit & inspection -> worker reaches working state near target
-    let now = 1132;
-    for (let i = 0; i < 55; i++) {
+    // Simulate ~220ms total -> Scout arrives quickly and starts working on the phrase
+    let now = 1016;
+    for (let i = 0; i < 14; i++) {
       now += 16;
-      stepPhysicalWorker(workers[0], 0.016, now);
+      stepPhysicalWorker(workers[0], 0.016, now, bounds, 480);
     }
     expect(workers[0].phase).toBe("working");
-    expect(Math.hypot(workers[0].x - 120, workers[0].y - 180)).toBeLessThan(120);
+    expect(Math.hypot(workers[0].x - 48, workers[0].y - 160)).toBeLessThan(60);
 
-    // After minimum dwell elapses with no active jobs, worker smoothly returns home
-    assignWorkersToTargets({ workers, targets: [], homes, nowMs: 2500, minDwellMs: 800 });
-    expect(workers[0].phase).toBe("returning");
-    for (let i = 0; i < 120; i++) {
+    // Urgent phrase catch far below (y=500, |dy| > 230): triggers Pac-Man wall warp
+    assignWorkersToTargets({
+      workers,
+      targets: [{ id: "catch_1", x: 430, y: 500, urgent: true }],
+      bounds,
+      nowMs: 1300,
+      minDwellMs: 480,
+    });
+    expect(workers[0].phase).toBe("exiting");
+    expect(workers[0].warpTarget?.id).toBe("catch_1");
+
+    // Re-calling assign while warping must preserve the warp cleanly
+    assignWorkersToTargets({
+      workers,
+      targets: [{ id: "catch_1", x: 430, y: 500, urgent: true }],
+      bounds,
+      nowMs: 1320,
+      minDwellMs: 480,
+    });
+    expect(workers[0].phase).toBe("exiting");
+    expect(workers[0].warpTarget?.id).toBe("catch_1");
+
+    // Step through wall exit -> Scout warps through wall and emerges at right wall y=500 -> working
+    now = 1320;
+    for (let i = 0; i < 45; i++) {
       now += 16;
-      stepPhysicalWorker(workers[0], 0.016, now);
+      stepPhysicalWorker(workers[0], 0.016, now, bounds, 480);
     }
-    expect(workers[0].phase).toBe("home");
-    expect(workers[0].x).toBe(400);
-    expect(workers[0].y).toBe(600);
+    expect(workers[0].assignedId).toBe("catch_1");
+    expect(workers[0].phase).toBe("working");
+    expect(Math.hypot(workers[0].x - 430, workers[0].y - 500)).toBeLessThan(20);
+
+    // After minimum dwell elapses with no active jobs, Scout zips back into the nearest side wall
+    assignWorkersToTargets({ workers, targets: [], bounds, nowMs: 2800, minDwellMs: 480 });
+    expect(workers[0].phase).toBe("exiting");
+    now = 2800;
+    for (let i = 0; i < 45; i++) {
+      now += 16;
+      stepPhysicalWorker(workers[0], 0.016, now, bounds, 480);
+    }
+    expect(workers[0].phase).toBe("in_wall");
   });
 });
