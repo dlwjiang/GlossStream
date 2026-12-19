@@ -59,6 +59,7 @@ import {
   computeSpatialCallouts,
   resolveColumnVerticalPositions,
 } from "../src/lib/spatialCallouts";
+import { buildFiveParagraphTechDemo } from "../src/lib/demoFixtures";
 import {
   buildGlosserSystemPrompt,
   buildGlossUserPrompt,
@@ -1309,5 +1310,20 @@ describe("Pricing, telemetry, simulator & mock trigger", () => {
       items: [],
     });
     expect(narrow.spatialMode).toBe(false);
+
+    // 5-paragraph technical visual demo has exact UTF-16 span offsets and bilingual glosses
+    const demo = buildFiveParagraphTechDemo(1_700_000_000_000);
+    expect(demo.utterances).toHaveLength(5);
+    expect(demo.glosses.length).toBeGreaterThanOrEqual(15);
+    for (const utt of demo.utterances) {
+      expect(utt.spans.length).toBeGreaterThanOrEqual(3);
+      for (const sp of utt.spans) {
+        expect(utt.text.slice(sp.start, sp.end)).toBe(sp.phrase);
+      }
+    }
+    for (const g of demo.glosses) {
+      expect(g.gloss).toContain("EN:");
+      expect(g.gloss).toContain("中文:");
+    }
   });
 });

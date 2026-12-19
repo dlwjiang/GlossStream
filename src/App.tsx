@@ -7,6 +7,7 @@ import { ProjectorFxOverlay } from "./components/ProjectorFxOverlay";
 import { SpatialStage } from "./components/SpatialStage";
 import { TelemetryBar } from "./components/TelemetryBar";
 import { type LiveAudioSignal } from "./components/LiveWaveformBar";
+import { buildFiveParagraphTechDemo } from "./lib/demoFixtures";
 import { filterSpansForThreshold, sharedGlossTriggerEngine } from "./lib/glosstrigger";
 import {
   aggregateTelemetry,
@@ -1325,6 +1326,26 @@ export function App() {
     setBannerError(null);
   }, []);
 
+  const handleLoadTechDemo = useCallback(() => {
+    simRef.current?.stop();
+    for (const ac of activeAbortRef.current) ac.abort();
+    activeAbortRef.current.clear();
+    setIsSimulating(false);
+    setBannerError(null);
+
+    const demo = buildFiveParagraphTechDemo(Date.now());
+    glossedKeysRef.current.clear();
+    phraseColorIndexRef.current.clear();
+    rollingScanStateRef.current.clear();
+    for (const g of demo.glosses) {
+      glossedKeysRef.current.add(g.key);
+    }
+    setFocusedPhraseKey(null);
+    setHoveredPhraseKey(null);
+    setUtterances(demo.utterances);
+    setGlosses(demo.glosses);
+  }, []);
+
   const handleRestoreKnown = useCallback((termKey: string) => {
     setKnownTerms((prev) => prev.filter((k) => k !== termKey));
   }, []);
@@ -1535,6 +1556,7 @@ export function App() {
           onDisplayLangChange={setLang}
           onShowAllTerms={() => handleThresholdChange(0.34)}
           onToggleMic={() => void handleToggleMic()}
+          onLoadTechDemo={handleLoadTechDemo}
           onSelectPhrase={(key) => setFocusedPhraseKey((prev) => (prev === key ? null : key))}
           onHoverPhrase={setHoveredPhraseKey}
           onSubmitText={(txt) => void processUtterance(`txt_${Date.now()}`, txt, false)}

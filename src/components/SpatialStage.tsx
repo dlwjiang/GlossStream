@@ -14,6 +14,7 @@ import {
   ArrowRight,
   ChevronDown,
   ChevronUp,
+  FileText,
   Keyboard,
   Layers,
   Mic,
@@ -60,6 +61,7 @@ interface SpatialStageProps {
   onDisplayLangChange: (next: LangPref) => void;
   onShowAllTerms?: () => void;
   onToggleMic: () => void;
+  onLoadTechDemo: () => void;
   onSelectPhrase: (phraseKey: string) => void;
   onHoverPhrase: (phraseKey: string | null) => void;
   onSubmitText: (text: string) => void;
@@ -382,6 +384,7 @@ export function SpatialStage({
   onDisplayLangChange,
   onShowAllTerms,
   onToggleMic,
+  onLoadTechDemo,
   onSelectPhrase,
   onHoverPhrase,
   onSubmitText,
@@ -877,7 +880,16 @@ export function SpatialStage({
                     <Mic className="h-3.5 w-3.5" />
                     <span>{isMicActive ? "Stop Mic" : "Start Mic"}</span>
                   </button>
-                  {quickPills.slice(0, 3).map((item) => (
+                  <button
+                    type="button"
+                    onClick={onLoadTechDemo}
+                    title="Generate a 5-paragraph bilingual technical talk with 17 connected annotations (no API required)"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3.5 py-2 text-xs font-semibold text-zinc-900 shadow-xs transition hover:border-zinc-500 hover:bg-zinc-50 active:scale-[0.98]"
+                  >
+                    <FileText className="h-3.5 w-3.5 opacity-80" />
+                    <span>Generate 5¶ Tech Text</span>
+                  </button>
+                  {quickPills.slice(0, 2).map((item) => (
                     <button
                       key={item.label}
                       type="button"
@@ -1015,18 +1027,30 @@ export function SpatialStage({
                 )}
               </button>
 
-              {!isMicActive && (
+              <div className="flex shrink-0 items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={onToggleMic}
-                  aria-label="Start microphone"
-                  title="Start live microphone"
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-zinc-800 active:scale-[0.98]"
+                  onClick={onLoadTechDemo}
+                  title="Generate 5 paragraphs of bilingual technical text with connected annotations to test visuals"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#dcd8ce] bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-700 transition hover:border-zinc-400 hover:text-zinc-950 active:scale-[0.98]"
                 >
-                  <Mic className="h-3 w-3" />
-                  <span>Start Mic</span>
+                  <FileText className="h-3 w-3 opacity-75" />
+                  <span>5¶ Tech Demo</span>
                 </button>
-              )}
+
+                {!isMicActive && (
+                  <button
+                    type="button"
+                    onClick={onToggleMic}
+                    aria-label="Start microphone"
+                    title="Start live microphone"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-zinc-800 active:scale-[0.98]"
+                  >
+                    <Mic className="h-3 w-3" />
+                    <span>Start Mic</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             {inputDockOpen && (
