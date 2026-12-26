@@ -1,10 +1,12 @@
-import { normalizePhraseKey, type Domain, type GlossEntry, type ScoredSpan, type Utterance } from "../types";
+import { normalizePhraseKey, type Domain, type GlossEntry, type ListenerCue, type ScoredSpan, type Utterance } from "../types";
 
 interface DemoTermSeed {
   phrase: string;
   depth: number;
   en: string;
   zh: string;
+  /** Only the term that helps the audience follow this passage gets a live cue. */
+  cue?: ListenerCue;
 }
 
 interface DemoParagraphSeed {
@@ -12,6 +14,118 @@ interface DemoParagraphSeed {
   text: string;
   terms: DemoTermSeed[];
 }
+
+export type DemoScript = "intro-en" | "intro-zh" | "long";
+
+type Bilingual = { en: string; zh: string };
+
+// Pair each sentence with a recap of only what the listener knows at that point.
+export const INTRO_DEMO_PARAGRAPHS: {
+  sentences: (Bilingual & { recap: Bilingual })[];
+  terms: (Omit<DemoTermSeed, "phrase"> & { phrase: Bilingual })[];
+}[] = [
+  {
+    sentences: [
+      {
+        en: "Imagine your online store tracks checkout times, including tail latency.",
+        zh: "假设你负责一家网店的结账流程，正在关注长尾延迟。",
+        recap: { en: "The store is looking at how long its slowest checkouts take.", zh: "这家网店在看结账最慢的顾客要等多久。" },
+      },
+      {
+        en: "The dashboard shows an average wait of just over a second.",
+        zh: "团队的监控面板显示，顾客从点击付款到看到结果，平均等待时间只有一秒多。",
+        recap: { en: "The average checkout takes a little over one second.", zh: "结账的平均等待时间只有一秒多。" },
+      },
+      {
+        en: "Yet one shopper says she waited eleven seconds for the page to confirm her payment.",
+        zh: "可有位顾客说，她按下付款按钮以后，等了整整十一秒才看到支付成功的提示。",
+        recap: { en: "One shopper reports an eleven-second wait despite an average close to one second.", zh: "平均只等一秒多，可一位顾客说她等了十一秒。" },
+      },
+    ],
+    terms: [
+      {
+        phrase: { en: "tail latency", zh: "长尾延迟" },
+        depth: 0.64,
+        cue: { kind: "meaning", en: "How long the slowest checkouts take.", zh: "结账最慢的顾客要等多久。" },
+        en: "Sort the checkout times from shortest to longest. The longest waits sit at the tail of that list.",
+        zh: "把结账用时从短到长排好，排在末尾的就是等待最久的那些订单。",
+      },
+      {
+        phrase: { en: "average wait", zh: "平均等待时间" },
+        depth: 0.42,
+        en: "Add up all the waiting times and divide by the number of checkouts.",
+        zh: "把每笔订单的等待时间加起来，再除以订单总数。",
+      },
+    ],
+  },
+  {
+    sentences: [
+      {
+        en: "How could both numbers be right?",
+        zh: "听上去有点矛盾，这两个数字怎么会都对呢？",
+        recap: { en: "The average covers many orders. One shopper waited eleven seconds.", zh: "平均值算的是许多笔订单，而这位顾客等了十一秒。" },
+      },
+      {
+        en: "Picture a hundred shoppers.",
+        zh: "我们来算一笔账，假设正好有一百位顾客付款。",
+        recap: { en: "The speaker uses a hundred imaginary checkouts to explore the gap.", zh: "讲者用一百位顾客结账的例子来解释差距。" },
+      },
+      {
+        en: "Ninety-nine wait one second each and one waits eleven.",
+        zh: "九十九个人各等一秒，还有一个人等了十一秒。",
+        recap: { en: "In this example, just one shopper out of a hundred waits longer than a second.", zh: "这个例子里，一百人中只有一人等了超过一秒。" },
+      },
+      {
+        en: "Those ten extra seconds add just a tenth of a second to the average.",
+        zh: "多出来的十秒分摊给一百个人，平均值只增加了零点一秒。",
+        recap: { en: "One eleven-second wait lifts the average for a hundred shoppers from one second to 1.1 seconds.", zh: "一人等了十一秒，一百人的平均用时只从一秒升到一点一秒。" },
+      },
+    ],
+    terms: [
+      {
+        phrase: { en: "both numbers", zh: "这两个数字" },
+        depth: 0.42,
+        cue: { kind: "reference", en: "The average and her eleven-second wait.", zh: "平均一秒多，她却等了十一秒。" },
+        en: "The dashboard combines many checkouts. The shopper is describing just her own.",
+        zh: "面板上是许多笔订单的平均用时，顾客讲的是她自己那一笔。",
+      },
+      {
+        phrase: { en: "a tenth of a second", zh: "零点一秒" },
+        depth: 0.42,
+        en: "Dividing ten extra seconds by a hundred shoppers gives 0.1 seconds per shopper.",
+        zh: "把多等的十秒除以一百人，每人平均多等零点一秒。",
+      },
+    ],
+  },
+  {
+    sentences: [
+      {
+        en: "So what happens if we only watch the average?",
+        zh: "那么，如果我们只看平均值，又会漏掉什么呢？",
+        recap: { en: "One shopper’s long wait barely moved the average.", zh: "一位顾客等了很久，平均值却几乎没变。" },
+      },
+      {
+        en: "We might celebrate a faster checkout while the slowest waits barely change.",
+        zh: "团队可能正为结账变快而高兴，等得最久的顾客却几乎没有感到变化。",
+        recap: { en: "Average checkout time can improve while the longest waits stay much the same.", zh: "平均用时可能缩短，最久的等待却几乎没变。" },
+      },
+      {
+        en: "Alongside the average, count how many shoppers wait longer than five seconds.",
+        zh: "所以除了看平均用时，还可以数一数，有多少位顾客等了超过五秒。",
+        recap: { en: "The speaker suggests tracking waits over five seconds alongside the average.", zh: "讲者建议同时看平均用时和等待超过五秒的人数。" },
+      },
+    ],
+    terms: [
+      {
+        phrase: { en: "only watch the average", zh: "只看平均值" },
+        depth: 0.42,
+        cue: { kind: "significance", en: "Long waits might escape the team’s notice.", zh: "团队可能漏掉少数人的漫长等待。" },
+        en: "A single average hides how much waiting times vary from one shopper to another.",
+        zh: "一个平均值无法显示不同顾客的等待时间究竟相差多少。",
+      },
+    ],
+  },
+];
 
 export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
   // 1. LLM Inference Architecture
@@ -21,6 +135,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
     terms: [
       {
         phrase: "prefill",
+        cue: { kind: "meaning", en: "The model reads the prompt before replying.", zh: "模型先读完输入，再开始回答。" },
         depth: 0.62,
         en: "The initial prompt-processing phase where all input tokens are computed in parallel before generating the first output token.",
         zh: "首字生成前对完整输入提示词进行并行前向计算并构建缓存的阶段。",
@@ -52,6 +167,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
     terms: [
       {
         phrase: "memory bandwidth bound",
+        cue: { kind: "comparison", en: "Moving data takes longer than computing.", zh: "搬运数据比计算更耗时。" },
         depth: 0.72,
         en: "A regime where execution speed is limited by how fast weights and activations move from GPU HBM rather than raw FLOPs.",
         zh: "显存带宽受限状态，计算单元经常空等数据从高带宽显存搬运而非算力不足。",
@@ -83,6 +199,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
     terms: [
       {
         phrase: "tail latency",
+        cue: { kind: "significance", en: "Averages can hide the slowest requests.", zh: "平均值可能掩盖最慢的请求。" },
         depth: 0.64,
         en: "The slowest high-percentile response times (such as p99 or p99.9) that dominate user-visible lag in fan-out distributed systems.",
         zh: "长尾延迟，指 p99 或 p99.9 等极少数最慢请求的耗时，在扇出调用中极易放大。",
@@ -114,6 +231,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
       },
       {
         phrase: "basis risk",
+        cue: { kind: "reason", en: "The hedge can move out of sync.", zh: "对冲工具和资产的价格可能不同步。" },
         depth: 0.72,
         en: "Residual exposure when a hedging instrument's price or benchmark rate does not move in lockstep with the underlying position.",
         zh: "基差风险，指对冲工具与被对冲资产的价格或利率走势未能完全同步所留下的敞口。",
@@ -133,6 +251,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
     terms: [
       {
         phrase: "instrumental convergence",
+        cue: { kind: "meaning", en: "Different goals can favor the same tactics.", zh: "目标不同，手段却可能相同。" },
         depth: 0.82,
         en: "The tendency for goal-directed agents with very different final objectives to pursue similar intermediate subgoals like resource acquisition or self-preservation.",
         zh: "工具性趋同，指不同终极目标的智能体往往会趋同追求获取资源或自我保护等中间子目标。",
@@ -164,6 +283,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
       },
       {
         phrase: "load balancing loss",
+        cue: { kind: "reason", en: "Spreading work keeps individual chips from overloading.", zh: "分散任务，避免个别芯片过载。" },
         depth: 0.74,
         en: "An auxiliary training penalty that encourages the router to distribute tokens evenly across all experts instead of collapsing onto a few.",
         zh: "负载均衡损失，用于在训练中惩罚路由倾斜，防止流量过度集中在少数专家导致路由坍塌。",
@@ -201,6 +321,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
       },
       {
         phrase: "KL divergence",
+        cue: { kind: "meaning", en: "It measures drift from the original model.", zh: "衡量新模型偏离原模型有多远。" },
         depth: 0.74,
         en: "Kullback–Leibler divergence: a measure of how much one probability distribution diverges from a reference distribution, used to regularize RL updates.",
         zh: "KL 散度，衡量更新后的策略分布相对参考模型偏离程度的统计距离，用来防止模式崩塌。",
@@ -226,6 +347,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
       },
       {
         phrase: "Grouped-Query Attention",
+        cue: { kind: "reason", en: "Sharing cached data saves memory.", zh: "多组查询共用缓存，节省显存。" },
         depth: 0.74,
         en: "An attention variant where multiple query heads share a smaller set of key and value heads, sharply reducing cache memory with minimal quality loss.",
         zh: "分组查询注意力，让多个查询头共享更少的键值头，在几乎不损精度的前提下大幅压缩缓存体积。",
@@ -257,6 +379,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
       },
       {
         phrase: "tensor parallelism",
+        cue: { kind: "meaning", en: "Multiple chips share one layer’s calculations.", zh: "多块显卡分担同一层的计算。" },
         depth: 0.7,
         en: "Splitting individual layer weight matrices across multiple GPUs so each matrix multiplication executes collaboratively in parallel.",
         zh: "张量并行，将单个神经网络层的权重矩阵切分到多张卡上协同完成矩阵乘法。",
@@ -288,6 +411,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
       },
       {
         phrase: "WAL",
+        cue: { kind: "reason", en: "Logging changes first enables recovery after crashes.", zh: "先记下改动，崩溃后能恢复。" },
         depth: 0.62,
         en: "Write-Ahead Log: an append-only durability log recording changes before data pages are updated so crashes can replay cleanly.",
         zh: "预写式日志，在修改正式数据页前先顺序落盘变更记录，确保宕机后能无损恢复。",
@@ -319,6 +443,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
       },
       {
         phrase: "quorum",
+        cue: { kind: "meaning", en: "In Raft, a majority must agree.", zh: "这里需要多数节点同意。" },
         depth: 0.62,
         en: "The minimum majority of nodes required to agree on a read or write so any two quorums intersect at least one up-to-date node.",
         zh: "法定多数派，读写操作必须获得超过半数节点确认，确保任意两次多数派必然存在交集。",
@@ -350,6 +475,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
       },
       {
         phrase: "head-of-line blocking",
+        cue: { kind: "meaning", en: "One lost packet can stall unrelated streams.", zh: "丢一个包，别的数据流也得等。" },
         depth: 0.68,
         en: "A stall where a single lost packet holds up delivery of all subsequent packets or streams waiting behind it in an ordered queue.",
         zh: "队头阻塞，指单个数据包丢失导致排在其后的所有独立数据流都被迫停滞等待重传。",
@@ -375,6 +501,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
     terms: [
       {
         phrase: "cache locality",
+        cue: { kind: "reason", en: "Nearby data often arrives together, saving time.", zh: "相邻数据常被一起读入，省时间。" },
         depth: 0.64,
         en: "Organizing memory access patterns so consecutive reads hit fast L1/L2 CPU cache lines instead of stalling on main RAM.",
         zh: "缓存局部性，通过连续紧凑的数据布局让访存尽量命中高速 CPU 缓存，避免回源主内存。",
@@ -412,6 +539,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
       },
       {
         phrase: "forward secrecy",
+        cue: { kind: "significance", en: "Leaked long-term keys can’t decrypt earlier messages.", zh: "长期密钥日后泄露，旧消息仍保密。" },
         depth: 0.7,
         en: "A property of key-exchange protocols using ephemeral session keys so compromising a server's long-term key cannot decrypt past traffic.",
         zh: "前向保密，每次会话使用临时密钥协商，即使服务器长期私钥日后泄露也无法破解历史通信。",
@@ -449,6 +577,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
       },
       {
         phrase: "delta hedging",
+        cue: { kind: "reason", en: "Offsetting trades reduce sensitivity to price moves.", zh: "用反向交易减小价格波动的影响。" },
         depth: 0.72,
         en: "Continuously buying or selling the underlying asset to neutralize directional price risk on an options portfolio.",
         zh: "德尔塔对冲，通过动态买卖标的资产来抵消期权组合对价格涨跌的一阶方向性风险。",
@@ -468,6 +597,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
     terms: [
       {
         phrase: "ergodicity",
+        cue: { kind: "comparison", en: "One investor’s returns can differ from group averages.", zh: "群体平均未必代表个人长期收益。" },
         depth: 0.8,
         en: "The property where a single path's long-run time average equals the ensemble average across many parallel actors; multiplicative wealth breaks it.",
         zh: "遍历性，指单个个体长期时间平均等于大量样本横截面平均的性质，在复利博弈中往往并不成立。",
@@ -499,6 +629,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
     terms: [
       {
         phrase: "Nyquist frequency",
+        cue: { kind: "meaning", en: "Half the sampling rate marks the limit.", zh: "采样率的一半是可还原频率的上限。" },
         depth: 0.68,
         en: "Half the sampling rate of a discrete signal—the highest frequency that can be accurately captured without aliasing distortion.",
         zh: "奈奎斯特频率，等于采样率的一半，是数字采样系统在不产生频率混叠前提下可还原的最高频率。",
@@ -536,6 +667,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
       },
       {
         phrase: "bounding volume hierarchy",
+        cue: { kind: "reason", en: "Grouping objects lets rays skip whole regions.", zh: "物体分组后，可跳过整片区域。" },
         depth: 0.74,
         en: "A tree of nested bounding boxes enclosing scene geometry so ray-intersection tests skip entire empty regions in logarithmic time.",
         zh: "层次包围盒，用树状嵌套外框组织场景几何体，让光线求交测试能以对数复杂度跳过无关区域。",
@@ -573,6 +705,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
       },
       {
         phrase: "inverse kinematics",
+        cue: { kind: "meaning", en: "Find joint angles that reach the target.", zh: "从目标位置反推关节角度。" },
         depth: 0.72,
         en: "Computing the exact joint angles a robotic arm must adopt so its end-effector reaches a desired 3D position and orientation.",
         zh: "逆运动学，根据机械臂末端目标三维位姿反推出各个关节所需旋转角度的几何求解问题。",
@@ -592,6 +725,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
     terms: [
       {
         phrase: "latent space",
+        cue: { kind: "reason", en: "Compact representations make image generation cheaper.", zh: "先压缩图像信息，生成时更省算力。" },
         depth: 0.6,
         en: "A compact, lower-dimensional learned representation produced by an autoencoder where generative models operate much faster than raw pixels.",
         zh: "潜在空间，由自编码器压缩出的低维紧凑特征空间，让生成模型无需在庞大原始像素上直接运算。",
@@ -635,6 +769,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
       },
       {
         phrase: "clock gating",
+        cue: { kind: "reason", en: "Pausing clocks on idle circuits saves power.", zh: "暂停空闲电路的时钟，节省电力。" },
         depth: 0.7,
         en: "A hardware power-saving technique that shuts off the clock signal to idle logic blocks so their transistors stop switching.",
         zh: "时钟门控，在电路模块空闲时自动关断时钟脉冲以停止晶体管翻转，从而显著降低芯片动态功耗。",
@@ -654,6 +789,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
     terms: [
       {
         phrase: "circuit breaker",
+        cue: { kind: "reason", en: "Pause requests so struggling services can recover.", zh: "暂停请求，给过载的服务恢复时间。" },
         depth: 0.6,
         en: "A resilience pattern that temporarily trips open and fails fast when a downstream dependency errors out, preventing cascading overload.",
         zh: "熔断器模式，当下游依赖故障率飙升时快速切断调用并返回降级结果，避免拖垮整条调用链。",
@@ -691,6 +827,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
       },
       {
         phrase: "alpha helix",
+        cue: { kind: "comparison", en: "The protein chain coils like a spring.", zh: "蛋白链像弹簧一样盘绕。" },
         depth: 0.62,
         en: "A common right-handed spiral secondary structure in proteins stabilized by regular backbone hydrogen bonds.",
         zh: "阿尔法螺旋，蛋白质中最常见的右手螺旋二级结构，由主链间规律排列的氢键维持稳定。",
@@ -716,6 +853,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
     terms: [
       {
         phrase: "adverse selection",
+        cue: { kind: "reason", en: "Hidden quality can drive good sellers away.", zh: "质量难辨，优质卖家可能退出。" },
         depth: 0.66,
         en: "A market breakdown caused by asymmetric information where higher-risk or lower-quality participants disproportionately self-select into transactions.",
         zh: "逆向选择，交易前因信息不对称导致高风险或低质量参与者更容易成交，从而把优质供给挤出市场。",
@@ -747,6 +885,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
     terms: [
       {
         phrase: "Shannon entropy",
+        cue: { kind: "significance", en: "Predictable messages need fewer bits on average.", zh: "越容易预测，平均所需比特越少。" },
         depth: 0.68,
         en: "The expected average information content (in bits) per symbol of a random source, setting the fundamental lower bound for lossless compression.",
         zh: "香农熵，衡量随机信源平均每个符号包含的信息量，划定了无损压缩不可逾越的理论下界。",
@@ -813,6 +952,7 @@ function buildDemoFromSeeds(
         context: para.text,
         lang: "AUTO",
         utteranceId: uttId,
+        cue: term.cue,
         gloss: `EN: ${term.en}\n中文: ${term.zh}`,
         status: "done",
         provider: "mock",
@@ -845,6 +985,17 @@ export function buildLongTechDemo(baseTimeMs = Date.now()): {
   return buildDemoFromSeeds(LONG_TECH_DEMO_PARAGRAPHS, "tech-demo-25p", baseTimeMs);
 }
 
+export function buildDemo(script: DemoScript, baseTimeMs = Date.now()) {
+  if (script === "long") return buildLongTechDemo(baseTimeMs);
+  const lang = script === "intro-zh" ? "zh" : "en";
+  const seeds = INTRO_DEMO_PARAGRAPHS.map<DemoParagraphSeed>(({ sentences, terms }) => ({
+    domain: "tech",
+    text: sentences.map(s => s[lang]).join(lang === "en" ? " " : ""),
+    terms: terms.map(term => ({ ...term, phrase: term.phrase[lang] })),
+  }));
+  return buildDemoFromSeeds(seeds, script, baseTimeMs);
+}
+
 export function buildFiveParagraphTechDemo(baseTimeMs = Date.now()): {
   utterances: Utterance[];
   glosses: GlossEntry[];
@@ -853,24 +1004,13 @@ export function buildFiveParagraphTechDemo(baseTimeMs = Date.now()): {
 }
 
 /**
- * Splits mixed EN/ZH text into natural live-ASR-sized chunks without slicing inside Latin words.
+ * Emit one English word or a few Chinese characters per update. Attach punctuation
+ * to the preceding chunk so the pause follows the complete phrase.
  */
 export function splitBilingualTextIntoChunks(text: string): string[] {
-  const atoms =
-    text.match(
-      /[A-Za-z0-9][A-Za-z0-9._'-]*\s*|[\u4e00-\u9fff]{1,3}|[^\sA-Za-z0-9\u4e00-\u9fff]+\s*|\s+/g,
-    ) ?? [text];
-  const chunks: string[] = [];
-  let buf = "";
-  for (const atom of atoms) {
-    buf += atom;
-    if (buf.length >= 7 || /[，。；：！？.,;!?]\s*$/.test(buf)) {
-      chunks.push(buf);
-      buf = "";
-    }
-  }
-  if (buf) chunks.push(buf);
-  return chunks;
+  return text.match(
+    /(?:[A-Za-z0-9][A-Za-z0-9._'-]*|[\u4e00-\u9fff]{1,3}|\S)[，。；：！？、.,;!?]*\s*|\s+/gu,
+  ) ?? [text];
 }
 
 function splitGlossIntoChunks(text: string): string[] {
@@ -892,15 +1032,16 @@ function splitGlossIntoChunks(text: string): string[] {
 }
 
 /**
- * Deterministic human-like speech pacing per chunk:
- * natural slight tempo wave + realistic micro-pauses at commas and sentence boundaries.
+ * Demo playback target of roughly 15–25 seconds per scripted paragraph.
+ * Count spoken units and allow a breath at each phrase boundary.
  */
 export function computeDemoChunkDelayMs(chunk: string, chunkIdx: number): number {
   const trimmed = chunk.trimEnd();
   // Gentle organic cadence variation without nondeterministic jitter
   const wave = Math.round(Math.sin(chunkIdx * 1.37) * 28);
-  const lengthBias = Math.min(55, Math.max(0, (trimmed.length - 5) * 9));
-  let delay = 165 + wave + lengthBias;
+  const hanzi = trimmed.match(/[\u4e00-\u9fff]/g)?.length ?? 0;
+  const words = trimmed.match(/[A-Za-z0-9][A-Za-z0-9._'-]*/g)?.length ?? 0;
+  let delay = 150 * hanzi + 360 * words + wave;
 
   if (/[。！？.!?]$/.test(trimmed)) {
     delay += 460;
@@ -919,8 +1060,7 @@ export interface DemoStreamCallbacks {
 }
 
 /**
- * Streams the 25-paragraph bilingual technical talk live with mid-sentence term catches,
- * realistic Stage 2/3 latency, and progressive bilingual card token streaming.
+ * Stream the selected script with staggered term detection and bilingual notes.
  */
 export class DemoTalkStreamer {
   private timers = new Set<ReturnType<typeof setTimeout>>();
@@ -945,11 +1085,11 @@ export class DemoTalkStreamer {
     this.timers.add(id);
   }
 
-  start(callbacks: DemoStreamCallbacks, baseTimeMs = Date.now()): void {
+  start(callbacks: DemoStreamCallbacks, baseTimeMs = Date.now(), script: DemoScript = "long"): void {
     this.stop();
     this.running = true;
 
-    const demo = buildLongTechDemo(baseTimeMs);
+    const demo = buildDemo(script, baseTimeMs);
     const glossByKey = new Map<string, GlossEntry>();
     for (const g of demo.glosses) {
       glossByKey.set(g.key, g);
@@ -1019,6 +1159,7 @@ export class DemoTalkStreamer {
             });
             callbacks.onTermCaught(utt.id, sp, {
               ...fullGloss,
+              context: livePrefix,
               gloss: "",
               status: "streaming",
             });

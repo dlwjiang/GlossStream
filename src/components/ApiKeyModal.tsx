@@ -186,12 +186,12 @@ export function ApiKeyModal({ isOpen, keys, envProxy, onSave, onClose }: ApiKeyM
         <div className="flex items-start gap-2.5 rounded-[var(--gs-radius-md)] border border-[var(--gs-border-subtle)] bg-[var(--gs-surface)] p-3 text-[11.5px] leading-relaxed text-[var(--gs-ink-2)]">
           <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[var(--gs-ok)]" />
           <span>
-            Keys are stored strictly in your browser&apos;s{" "}
+            Keys entered here are stored in this browser&apos;s{" "}
             <code className="font-mono-tabular text-[11px] text-[var(--gs-ink-1)]">
               localStorage
             </code>{" "}
-            and sent directly to OpenAI / Google APIs (or your own local proxy). Nothing is logged
-            or persisted remotely.
+            and sent to the configured endpoints. Cloud providers can receive audio, transcript
+            excerpts and requests for explanations. Their data policies apply.
           </span>
         </div>
       </div>

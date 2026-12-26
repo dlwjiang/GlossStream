@@ -4,11 +4,13 @@ import { HeaderBar } from "./components/HeaderBar";
 import { HowItWorksModal } from "./components/HowItWorksModal";
 import { MetaPromptPanel } from "./components/MetaPromptPanel";
 import { PipelineToolbar } from "./components/PipelineToolbar";
-import { SpatialStage } from "./components/SpatialStage";
+import { ListeningStage } from "./components/ListeningStage";
+import { EMPTY_CUE_STATS } from "./lib/listener";
+import { offlineCue } from "./lib/offlineCues";
 import { TelemetryBar } from "./components/TelemetryBar";
 import { type LiveAudioSignal } from "./components/LiveWaveformBar";
 import { normalizeConceptKey } from "./lib/conceptRegistry";
-import { DemoTalkStreamer } from "./lib/demoFixtures";
+import { buildDemo, DemoTalkStreamer, type DemoScript } from "./lib/demoFixtures";
 import { filterSpansForThreshold, sharedGlossTriggerEngine } from "./lib/glosstrigger";
 import { PipelineController } from "./lib/pipelineController";
 import {
@@ -26,7 +28,7 @@ import {
   transcribeGemini,
 } from "./lib/providers/gemini";
 import { GeminiLiveTranscriber } from "./lib/providers/geminiLive";
-import { extractTermsMock, streamGlossMock } from "./lib/providers/mock";
+import { extractTermsMock, offlineDefinition, streamGlossMock } from "./lib/providers/mock";
 import {
   extractTermsOpenAI,
   streamGlossOpenAI,
@@ -53,13 +55,13 @@ import {
   savePrefs,
 } from "./lib/storage";
 import {
-  COMBO_PRESETS,
   extractVocabularyHints,
   isDiscourseTrigger,
   isSinglePassTrigger,
-  levelFromThreshold,
   normalizePhraseKey,
   type ApiKeys,
+  type AudienceLevel,
+  type CueFrequency,
   type GlossEntry,
   type LangPref,
   type MetaPromptConfig,
@@ -72,6 +74,9 @@ import {
   type Utterance,
 } from "./types";
 
+// The legacy detector's minimum score is independent of how often we offer help.
+const DETECTION_FLOOR = 0.34;
+
 export function App() {
   const [config, setConfig] = useState<PipelineConfig>(() => loadPipelineConfig());
   const [keys, setKeys] = useState<ApiKeys>(() => loadApiKeys());
@@ -82,15 +87,21 @@ export function App() {
   const [knownTerms, setKnownTerms] = useState<string[]>(() => loadKnownTerms());
   const [metaPrompt, setMetaPrompt] = useState<MetaPromptConfig>(() => loadMetaPrompt());
   const initialPrefs = useMemo(() => loadPrefs(), []);
-  const [threshold, setThreshold] = useState<number>(initialPrefs.threshold);
+  const [frequency, setFrequency] = useState<CueFrequency>(initialPrefs.frequency);
+  const [level, setLevel] = useState<AudienceLevel>(initialPrefs.level);
+  const [room, setRoom] = useState(false);
+  const [sessionKnown, setSessionKnown] = useState<string[]>([]);
+  const [cueStats, setCueStats] = useState(EMPTY_CUE_STATS);
+  const [session, setSession] = useState(0);
   const [lang, setLang] = useState<LangPref>(initialPrefs.lang);
-  const [refilterMs, setRefilterMs] = useState<number>(0);
 
   const [keysOpen, setKeysOpen] = useState(false);
   const [howItWorksOpen, setHowItWorksOpen] = useState(false);
   const [pipelineOpen, setPipelineOpen] = useState(false);
   const [metaPromptOpen, setMetaPromptOpen] = useState(false);
   const [selectedTalkId, setSelectedTalkId] = useState<string>(SIMULATED_TALKS[0].id);
+  const [isUploading, setIsUploading] = useState(false);
+  const uploadRef = useRef<AbortController | null>(null);
   const [isSimulating, setIsSimulating] = useState(false);
   const [isDemoStreaming, setIsDemoStreaming] = useState(false);
   const [displaySource, setDisplaySource] = useState<"live" | "demo">("live");
@@ -101,8 +112,6 @@ export function App() {
   const [modelProgress, setModelProgress] = useState<ModelLoadProgress>({ status: "idle" });
   const [utterances, setUtterances] = useState<Utterance[]>([]);
   const [glosses, setGlosses] = useState<GlossEntry[]>([]);
-  const [focusedPhraseKey, setFocusedPhraseKey] = useState<string | null>(null);
-  const [hoveredPhraseKey, setHoveredPhraseKey] = useState<string | null>(null);
   const [telemetry, setTelemetry] = useState<TelemetryEvent[]>([]);
   const [telemetryTotals, setTelemetryTotals] = useState<TelemetryTotals>(() =>
     createTelemetryTotals(),
@@ -132,15 +141,19 @@ export function App() {
   // Mutable refs for async callbacks so streaming loops always read fresh settings
   const configRef = useRef(config);
   const keysRef = useRef(effectiveKeys);
-  const thresholdRef = useRef(threshold);
+  const levelRef = useRef(level);
+  const languageRef = useRef(lang);
   const metaPromptRef = useRef(metaPrompt);
   const knownSetRef = useRef<Set<string>>(new Set(knownTerms));
   const glossedKeysRef = useRef<Set<string>>(new Set());
   const phraseColorIndexRef = useRef<Map<string, number>>(new Map());
   const activeAbortRef = useRef<Set<AbortController>>(new Set());
+  const sessionEpochRef = useRef(0);
+  const micEpochRef = useRef(0);
 
   const simRef = useRef<LiveTalkSimulator | null>(null);
   const demoStreamerRef = useRef<DemoTalkStreamer | null>(null);
+  const demoScriptRef = useRef<DemoScript>("intro-en");
   const displaySourceRef = useRef<"live" | "demo">("live");
   const utterancesRef = useRef<Utterance[]>(utterances);
   const glossesRef = useRef<GlossEntry[]>(glosses);
@@ -149,8 +162,7 @@ export function App() {
   const controllerRef = useRef<PipelineController | null>(null);
   const webSpeechRef = useRef<WebSpeechStreamer | null>(null);
   const micChunkerRef = useRef<VadMicChunker | null>(null);
-  const realtimeAsrRef = useRef<OpenAIRealtimeTranscriber | null>(null);
-  const geminiLiveAsrRef = useRef<GeminiLiveTranscriber | null>(null);
+  const liveAsrRef = useRef<OpenAIRealtimeTranscriber | GeminiLiveTranscriber | null>(null);
   const waveformTapRef = useRef<MicWaveformTap | null>(null);
   const audioSignalRef = useRef<LiveAudioSignal>({ analyser: null, rms: 0, isSpeaking: false });
   const partialTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -164,10 +176,6 @@ export function App() {
   const openaiResponseIdRef = useRef<string | null>(null);
   const singlePassQueueRef = useRef<Promise<void>>(Promise.resolve());
   const recentUtterancesRef = useRef<string[]>([]);
-
-  useEffect(() => {
-    displaySourceRef.current = displaySource;
-  }, [displaySource]);
 
   useEffect(() => {
     utterancesRef.current = utterances;
@@ -186,7 +194,8 @@ export function App() {
     controllerRef.current = new PipelineController({
       config,
       apiKeys: effectiveKeys,
-      threshold,
+      threshold: DETECTION_FLOOR,
+      level,
       lang,
       knownTerms,
       metaPrompt,
@@ -249,12 +258,13 @@ export function App() {
     controllerRef.current?.updateOptions({
       config,
       apiKeys: effectiveKeys,
-      threshold,
+      threshold: DETECTION_FLOOR,
+      level,
       lang,
       knownTerms,
       metaPrompt,
     });
-  }, [config, effectiveKeys, threshold, lang, knownTerms, metaPrompt]);
+  }, [config, effectiveKeys, level, lang, knownTerms, metaPrompt]);
 
   useEffect(() => {
     configRef.current = config;
@@ -289,23 +299,7 @@ export function App() {
         const oai = Boolean(data.openaiConfigured);
         const gem = Boolean(data.geminiConfigured);
         setEnvProxy({ openai: oai, gemini: gem });
-        // If user is still on initial Zero-Key Demo mock glosser, auto-upgrade to best Architecture E preset
-        setConfig((prev) => {
-          if (prev.glosserProvider !== "mock") return prev;
-          const gemLiveDiscourse = COMBO_PRESETS.find(
-            (p) => p.id === "gemini-live-discourse",
-          )?.config;
-          const oaiLiveDiscourse = COMBO_PRESETS.find(
-            (p) => p.id === "openai-live-discourse",
-          )?.config;
-          const gemAllDiscourse = COMBO_PRESETS.find(
-            (p) => p.id === "gemini-all-discourse",
-          )?.config;
-          if (oai && gem && gemLiveDiscourse) return { ...gemLiveDiscourse };
-          if (oai && oaiLiveDiscourse) return { ...oaiLiveDiscourse };
-          if (gem && gemAllDiscourse) return { ...gemAllDiscourse };
-          return prev;
-        });
+        // A configured key only indicates availability. Routing is an explicit user choice.
       })
       .catch(() => {
         // Static deployment without Vite dev proxy: ignore silently
@@ -321,15 +315,76 @@ export function App() {
   }, [knownTerms]);
 
   useEffect(() => {
-    thresholdRef.current = threshold;
-    savePrefs({ threshold, lang, liveFx: false });
-  }, [threshold, lang]);
+    levelRef.current = level;
+    languageRef.current = lang;
+    savePrefs({ frequency, level, lang });
+  }, [frequency, level, lang]);
 
   const recordTelemetry = useCallback((ev: Omit<TelemetryEvent, "timestamp">) => {
     const stamped: TelemetryEvent = { ...ev, timestamp: Date.now() };
     setTelemetry((prev) => [...prev.slice(-240), stamped]);
     setTelemetryTotals((prev) => accumulateTelemetryEvent(prev, stamped));
   }, []);
+
+  const stopMic = useCallback(() => {
+    micEpochRef.current++;
+    webSpeechRef.current?.stop();
+    micChunkerRef.current?.stop();
+    liveAsrRef.current?.stop();
+    waveformTapRef.current?.stop();
+  }, []);
+
+  // Invalidate work before stopping sources. Decoding, model inference and queued
+  // single-pass jobs can complete after cancellation without an active fetch.
+  const cancelSession = useCallback(() => {
+    sessionEpochRef.current++;
+    uploadRef.current?.abort();
+    uploadRef.current = null;
+    if (partialTimerRef.current) clearTimeout(partialTimerRef.current);
+    partialTimerRef.current = null;
+    simRef.current?.stop();
+    demoStreamerRef.current?.stop();
+    stopMic();
+    for (const ac of activeAbortRef.current) ac.abort();
+    activeAbortRef.current.clear();
+    controllerRef.current?.reset();
+    latestPartialSeqRef.current.clear();
+    glossedKeysRef.current.clear();
+    phraseColorIndexRef.current.clear();
+    rollingScanStateRef.current.clear();
+    openaiResponseIdRef.current = null;
+    recentUtterancesRef.current = [];
+    singlePassQueueRef.current = Promise.resolve();
+  }, [stopMic]);
+
+  useEffect(() => cancelSession, [cancelSession]);
+
+  const resetSession = useCallback((source: "live" | "demo") => {
+    cancelSession();
+    displaySourceRef.current = source;
+    setDisplaySource(source);
+    audioSignalRef.current = { analyser: null, rms: 0, isSpeaking: false };
+    setMicLevel(0);
+    setIsUploading(false);
+    setIsSimulating(false);
+    setIsDemoStreaming(false);
+    setIsMicActive(false);
+    setUtterances([]);
+    setGlosses([]);
+    setDiscourseColorMap(new Map());
+    setSession(sessionEpochRef.current);
+    setCueStats(EMPTY_CUE_STATS);
+    setSessionKnown([]);
+    setTelemetry([]);
+    setTelemetryTotals(createTelemetryTotals());
+    sessionStartedRef.current = Date.now();
+    setBannerError(null);
+  }, [cancelSession]);
+
+  const beginLive = useCallback(() => {
+    if (displaySourceRef.current === "demo") resetSession("live");
+    return sessionEpochRef.current;
+  }, [resetSession]);
 
   const loadLocalModel = useCallback(async () => {
     setBannerError(null);
@@ -340,17 +395,20 @@ export function App() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setBannerError(
-        `GlossTrigger-v2 load failed (${msg}). You can switch Stage 2 to OpenAI, Gemini, or Offline Demo while offline.`,
+        `The local model could not load (${msg}). Using the smaller built-in phrase list.`,
       );
     }
   }, []);
 
-  // Auto-load local ONNX when selected on first mount if not yet loaded
+  // Scripted playback never needs the model download. Real input uses the
+  // built-in list while the larger local detector becomes available.
+  const needsDetector = displaySource === "live" &&
+    (isMicActive || isUploading || isSimulating || utterances.length > 0);
   useEffect(() => {
-    if (config.triggerProvider === "glosstrigger-v2" && modelProgress.status === "idle") {
+    if (needsDetector && config.triggerProvider === "glosstrigger-v2" && modelProgress.status === "idle") {
       void loadLocalModel();
     }
-  }, [config.triggerProvider, modelProgress.status, loadLocalModel]);
+  }, [needsDetector, config.triggerProvider, modelProgress.status, loadLocalModel]);
 
   const runStage2Trigger = useCallback(
     async (text: string, recentContext?: string[]): Promise<TriggerResult> => {
@@ -437,13 +495,15 @@ export function App() {
         return;
       }
       if (glossedKeysRef.current.has(key)) return;
+      // An underline promises a real explanation. Local inference can identify
+      // many more terms than the built-in glossary can explain.
+      if (configRef.current.glosserProvider === "mock" && !offlineDefinition(span.phrase)) return;
       glossedKeysRef.current.add(key);
 
       const cfg = configRef.current;
       const k = keysRef.current;
-      const level = levelFromThreshold(thresholdRef.current);
-      // Always request bilingual (EN + ZH) from Stage 3 so the Gloss Board's Both / EN / 中文 toggle
-      // switches existing and incoming cards instantaneously (<1ms) without re-fetching.
+      const level = levelRef.current;
+      // Keep both languages in Notes so a language change does not require a new request.
       const currentLang: LangPref = "AUTO";
       const entryId = `gl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 
@@ -451,6 +511,7 @@ export function App() {
         id: entryId,
         key,
         phrase: span.phrase,
+        cue: cfg.glosserProvider === "mock" ? offlineCue(span.phrase) : undefined,
         context,
         utteranceId,
         domain,
@@ -495,17 +556,21 @@ export function App() {
           domain,
           level,
           lang: currentLang,
+          preferredLang: languageRef.current,
+          includeCue: cfg.glosserProvider !== "mock",
           metaPrompt: metaPromptRef.current,
           model: cfg.glosserModel,
           apiKey,
           baseUrl,
           signal: ac.signal,
           onToken: (_delta, fullText) => {
+            if (ac.signal.aborted) return;
             setGlosses((prev) =>
               prev.map((g) => (g.id === entryId ? { ...g, gloss: fullText } : g)),
             );
           },
         });
+        if (ac.signal.aborted) return;
 
         setGlosses((prev) =>
           prev.map((g) =>
@@ -513,6 +578,7 @@ export function App() {
               ? {
                   ...g,
                   gloss: result.text || g.gloss,
+                  cue: result.cue ?? g.cue,
                   status: "done",
                   ttftMs: result.ttftMs,
                   totalMs: result.totalMs,
@@ -554,22 +620,8 @@ export function App() {
     async (utteranceId: string, text: string, isPartial: boolean, asrLatencyMs?: number) => {
       const cleaned = text.trim();
       if (!cleaned) return;
+      const epoch = beginLive();
       setBannerError(null);
-
-      // Any live/simulated/typed input exits demo display mode cleanly
-      if (displaySourceRef.current === "demo") {
-        demoStreamerRef.current?.stop();
-        displaySourceRef.current = "live";
-        setDisplaySource("live");
-        setIsDemoStreaming(false);
-        setUtterances([]);
-        setGlosses([]);
-        setDiscourseColorMap(new Map());
-        glossedKeysRef.current.clear();
-        phraseColorIndexRef.current.clear();
-        rollingScanStateRef.current.clear();
-        controllerRef.current?.reset();
-      }
 
       const triggerProvider = configRef.current.triggerProvider;
 
@@ -631,6 +683,7 @@ export function App() {
 
         try {
           const trig = await runStage2Trigger(cleaned, recentContextSnapshot);
+          if (epoch !== sessionEpochRef.current) return;
           if (isPartial && latestPartialSeqRef.current.get(utteranceId) !== seq) {
             return;
           }
@@ -671,7 +724,7 @@ export function App() {
 
           const activeSpans = filterSpansForThreshold(
             trig.spans,
-            thresholdRef.current,
+            DETECTION_FLOOR,
             knownSetRef.current,
           );
           for (const sp of activeSpans) {
@@ -686,6 +739,7 @@ export function App() {
             }
           }
         } catch (err) {
+          if (epoch !== sessionEpochRef.current) return;
           setUtterances((prev) =>
             prev.map((u) => (u.id === utteranceId ? { ...u, isScanning: false } : u)),
           );
@@ -748,6 +802,7 @@ export function App() {
       const clauseContext = prefixText ? [...priorTalkContext, prefixText] : priorTalkContext;
 
       const finishScanSlot = () => {
+        if (epoch !== sessionEpochRef.current) return;
         const st = rollingScanStateRef.current.get(utteranceId);
         if (!st) {
           setUtterances((prev) =>
@@ -768,13 +823,14 @@ export function App() {
       // Branch 2A — Single-Pass Streaming Mode (OpenAI /v1/responses OR Gemini Single-Pass)
       if (isSinglePassTrigger(triggerProvider)) {
         const runSinglePass = async () => {
+          if (epoch !== sessionEpochRef.current) return;
           const cfg = configRef.current;
           if (!isSinglePassTrigger(cfg.triggerProvider)) {
             finishScanSlot();
             return;
           }
           const k = keysRef.current;
-          const level = levelFromThreshold(thresholdRef.current);
+          const level = levelRef.current;
           const currentLang: LangPref = "AUTO";
           const ac = new AbortController();
           activeAbortRef.current.add(ac);
@@ -788,6 +844,7 @@ export function App() {
             cfg.triggerProvider === "openai-responses" ? "openai" : "gemini";
 
           const onDomain = (d: Utterance["domain"]) => {
+            if (ac.signal.aborted) return;
             currentDomain = d;
             setUtterances((prev) =>
               prev.map((u) => (u.id === utteranceId ? { ...u, domain: d } : u)),
@@ -798,6 +855,7 @@ export function App() {
             item: SinglePassGlossItem,
             meta: { ttftMs: number; elapsedMs: number },
           ) => {
+            if (ac.signal.aborted) return;
             const key = normalizePhraseKey(item.span.phrase);
             const canonicalKey = item.canonicalPhrase
               ? normalizePhraseKey(item.canonicalPhrase)
@@ -846,6 +904,7 @@ export function App() {
               key,
               phrase: item.span.phrase,
               canonicalPhrase: item.canonicalPhrase,
+              cue: item.cue,
               context: slice.text,
               utteranceId,
               domain: currentDomain,
@@ -896,6 +955,7 @@ export function App() {
                     onItem,
                   });
 
+            if (ac.signal.aborted) return;
             if (cfg.triggerProvider === "openai-responses" && res.responseId) {
               openaiResponseIdRef.current = res.responseId;
             }
@@ -963,6 +1023,7 @@ export function App() {
       // Branch 2B — 3-Stage Parallel (`openai-decisions`, `openai`, `gemini`): fire clause immediately
       try {
         const trig = await runStage2Trigger(slice.text, clauseContext);
+        if (epoch !== sessionEpochRef.current) return;
 
         setUtterances((prev) =>
           prev.map((u) =>
@@ -995,53 +1056,33 @@ export function App() {
 
         const activeSpans = filterSpansForThreshold(
           trig.spans,
-          thresholdRef.current,
+          DETECTION_FLOOR,
           knownSetRef.current,
         );
         for (const sp of activeSpans) {
           void triggerGlossForSpan(utteranceId, slice.text, trig.domain, sp, clauseContext);
         }
       } catch (err) {
+        if (epoch !== sessionEpochRef.current) return;
         const msg = err instanceof Error ? err.message : String(err);
         setBannerError(msg);
       } finally {
         finishScanSlot();
       }
     },
-    [recordTelemetry, runStage2Trigger, triggerGlossForSpan],
-  );
-
-  const handleThresholdChange = useCallback(
-    (nextThreshold: number) => {
-      const t0 = performance.now();
-      setThreshold(nextThreshold);
-      thresholdRef.current = nextThreshold;
-
-      // Discourse mode projects accepted concepts instantaneously via PipelineController;
-      // legacy non-single-pass modes trigger Stage 3 glossing for spans crossing the lowered threshold.
-      if (isDiscourseTrigger(configRef.current.triggerProvider)) {
-        controllerRef.current?.updateOptions({ threshold: nextThreshold });
-      } else if (!isSinglePassTrigger(configRef.current.triggerProvider)) {
-        for (const utt of utterances) {
-          const newlyVisible = filterSpansForThreshold(utt.spans, nextThreshold, knownSetRef.current);
-          for (const sp of newlyVisible) {
-            if (!glossedKeysRef.current.has(normalizePhraseKey(sp.phrase))) {
-              void triggerGlossForSpan(utt.id, utt.text, utt.domain, sp);
-            }
-          }
-        }
-      }
-      setRefilterMs(Math.max(0.1, Number((performance.now() - t0).toFixed(2))));
-    },
-    [triggerGlossForSpan, utterances],
+    [beginLive, recordTelemetry, runStage2Trigger, triggerGlossForSpan],
   );
 
   const handleToggleSimulate = useCallback(() => {
     if (isSimulating) {
       simRef.current?.stop();
+      if (partialTimerRef.current) clearTimeout(partialTimerRef.current);
       setIsSimulating(false);
       return;
     }
+    if (isMicActive || uploadRef.current) return;
+    setPipelineOpen(false);
+    const epoch = beginLive();
     const talk = SIMULATED_TALKS.find((t) => t.id === selectedTalkId) ?? SIMULATED_TALKS[0];
     if (!simRef.current) simRef.current = new LiveTalkSimulator();
     setIsSimulating(true);
@@ -1051,10 +1092,11 @@ export function App() {
       onPartial: (id, txt) => {
         if (partialTimerRef.current) clearTimeout(partialTimerRef.current);
         partialTimerRef.current = setTimeout(() => {
-          void processUtterance(id, txt, true);
+          if (epoch === sessionEpochRef.current) void processUtterance(id, txt, true);
         }, 30);
       },
       onFinal: (id, txt) => {
+        if (epoch !== sessionEpochRef.current) return;
         if (partialTimerRef.current) clearTimeout(partialTimerRef.current);
         void processUtterance(id, txt, false);
       },
@@ -1062,12 +1104,12 @@ export function App() {
         setIsSimulating(false);
       },
     });
-  }, [isSimulating, processUtterance, selectedTalkId]);
+  }, [beginLive, isMicActive, isSimulating, processUtterance, selectedTalkId]);
 
   const transcribeAudioChunk = useCallback(
-    async (wavBlob: Blob, durationSec: number) => {
-      const cfg = configRef.current;
-      const k = keysRef.current;
+    async (wavBlob: Blob, durationSec: number, cfg: PipelineConfig, k: ApiKeys, upload?: AbortController) => {
+      // Use the destination selected when capture began for every chunk.
+      if (cfg.asrProvider !== "openai" && cfg.asrProvider !== "gemini") return;
       const useGemini = cfg.asrProvider === "gemini";
       const restGeminiModel =
         cfg.asrProvider === "gemini" && cfg.asrModel !== "gemini-transcribe-live-1"
@@ -1079,6 +1121,9 @@ export function App() {
           : "gpt-transcribe";
       const asrModel = useGemini ? restGeminiModel : restOpenAIModel;
 
+      const ac = upload ?? new AbortController();
+      if (ac.signal.aborted) return;
+      activeAbortRef.current.add(ac);
       try {
         if (useGemini) {
           const res = await transcribeGemini({
@@ -1087,7 +1132,9 @@ export function App() {
             model: asrModel,
             apiKey: k.geminiApiKey,
             baseUrl: k.geminiBaseUrl,
+            signal: ac.signal,
           });
+          if (ac.signal.aborted) return;
           recordTelemetry({
             kind: "asr",
             provider: "gemini",
@@ -1108,7 +1155,9 @@ export function App() {
             model: asrModel,
             apiKey: k.openaiApiKey,
             baseUrl: k.openaiBaseUrl,
+            signal: ac.signal,
           });
+          if (ac.signal.aborted) return;
           recordTelemetry({
             kind: "asr",
             provider: "openai",
@@ -1122,7 +1171,11 @@ export function App() {
           }
         }
       } catch (err) {
+        if (ac.signal.aborted) return;
+        upload?.abort();
         setBannerError(err instanceof Error ? err.message : String(err));
+      } finally {
+        activeAbortRef.current.delete(ac);
       }
     },
     [processUtterance, recordTelemetry],
@@ -1135,267 +1188,188 @@ export function App() {
     };
 
     if (isMicActive) {
-      webSpeechRef.current?.stop();
-      micChunkerRef.current?.stop();
-      realtimeAsrRef.current?.stop();
-      geminiLiveAsrRef.current?.stop();
-      waveformTapRef.current?.stop();
+      stopMic();
       setIsMicActive(false);
       resetAudioSignal();
       return;
     }
 
-    demoStreamerRef.current?.stop();
-    if (displaySourceRef.current === "demo") {
-      displaySourceRef.current = "live";
-      setDisplaySource("live");
-      setUtterances([]);
-      setGlosses([]);
-      setDiscourseColorMap(new Map());
-      glossedKeysRef.current.clear();
-      phraseColorIndexRef.current.clear();
-      rollingScanStateRef.current.clear();
-      controllerRef.current?.reset();
-    }
-    setIsDemoStreaming(false);
+    if (isSimulating || uploadRef.current) return;
+    setPipelineOpen(false);
+    beginLive();
+    const micEpoch = ++micEpochRef.current;
+    const isCurrent = () => micEpoch === micEpochRef.current;
     setBannerError(null);
     resetAudioSignal();
+    setIsMicActive(true);
     const cfg = configRef.current;
     const k = keysRef.current;
 
-    if (cfg.asrProvider === "webspeech" || cfg.asrProvider === "simulator") {
-      if (!webSpeechRef.current) webSpeechRef.current = new WebSpeechStreamer();
-      if (!waveformTapRef.current) waveformTapRef.current = new MicWaveformTap();
-      const interimIdRef = { current: `ws_${Date.now()}` };
-      setIsMicActive(true);
-      void waveformTapRef.current.start((analyser) => {
-        audioSignalRef.current.analyser = analyser;
-      });
-      webSpeechRef.current.start({
-        lang: cfg.asrProvider === "webspeech" ? cfg.asrModel : "zh-CN",
-        onInterim: (txt) => {
-          const id = interimIdRef.current;
-          if (partialTimerRef.current) clearTimeout(partialTimerRef.current);
-          partialTimerRef.current = setTimeout(() => {
-            void processUtterance(id, txt, true);
-          }, 80);
-        },
-        onFinal: (txt) => {
-          if (partialTimerRef.current) clearTimeout(partialTimerRef.current);
-          const id = interimIdRef.current;
-          interimIdRef.current = `ws_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
-          void processUtterance(id, txt, false);
-        },
-        onError: (msg) => {
-          setBannerError(msg);
-          waveformTapRef.current?.stop();
-          setIsMicActive(false);
-          resetAudioSignal();
-        },
-      });
-      return;
-    }
-
-    // True real-time WebSocket streaming ASR (`gpt-live-transcribe`, 24 kHz PCM16)
-    if (cfg.asrProvider === "openai" && cfg.asrModel === "gpt-live-transcribe") {
-      if (!realtimeAsrRef.current) realtimeAsrRef.current = new OpenAIRealtimeTranscriber();
-      setIsMicActive(true);
-      await realtimeAsrRef.current.start({
-        model: cfg.asrModel,
-        apiKey: k.openaiApiKey,
-        baseUrl: k.openaiBaseUrl,
-        vocabularyHints: extractVocabularyHints(metaPromptRef.current),
-        onAnalyser: (analyser) => {
-          audioSignalRef.current.analyser = analyser;
-        },
-        onSpeechState: (speaking) => {
-          audioSignalRef.current.isSpeaking = speaking;
-        },
-        onLevel: (rms) => {
-          audioSignalRef.current.rms = rms;
-          setMicLevel(rms);
-        },
-        onPartial: (id, txt) => {
-          if (partialTimerRef.current) clearTimeout(partialTimerRef.current);
-          partialTimerRef.current = setTimeout(() => {
-            void processUtterance(id, txt, true);
-          }, 24);
-        },
-        onFinal: (id, txt, latencyMs, audioSeconds) => {
-          if (partialTimerRef.current) clearTimeout(partialTimerRef.current);
-          recordTelemetry({
-            kind: "asr",
-            provider: "openai",
-            model: cfg.asrModel,
-            latencyMs,
-            audioSeconds,
-            costUsd: estimateAudioCostUsd(cfg.asrModel, audioSeconds),
-          });
-          void processUtterance(id, txt, false, latencyMs);
-        },
-        onError: (msg) => {
-          setBannerError(msg);
-          setIsMicActive(false);
-          resetAudioSignal();
-        },
-      });
-      return;
-    }
-
-    // True continuous WebSocket streaming ASR (`gemini-transcribe-live-1`, 16 kHz PCM16, zero client-side silence gating)
-    if (cfg.asrProvider === "gemini" && cfg.asrModel === "gemini-transcribe-live-1") {
-      if (!geminiLiveAsrRef.current) geminiLiveAsrRef.current = new GeminiLiveTranscriber();
-      setIsMicActive(true);
-      await geminiLiveAsrRef.current.start({
-        model: cfg.asrModel,
-        apiKey: k.geminiApiKey,
-        baseUrl: k.geminiBaseUrl,
-        vocabularyHints: extractVocabularyHints(metaPromptRef.current),
-        onAnalyser: (analyser) => {
-          audioSignalRef.current.analyser = analyser;
-        },
-        onSpeechState: (speaking) => {
-          audioSignalRef.current.isSpeaking = speaking;
-        },
-        onLevel: (rms) => {
-          audioSignalRef.current.rms = rms;
-          setMicLevel(rms);
-        },
-        onPartial: (id, txt) => {
-          if (partialTimerRef.current) clearTimeout(partialTimerRef.current);
-          partialTimerRef.current = setTimeout(() => {
-            void processUtterance(id, txt, true);
-          }, 24);
-        },
-        onFinal: (id, txt, latencyMs, audioSeconds) => {
-          if (partialTimerRef.current) clearTimeout(partialTimerRef.current);
-          recordTelemetry({
-            kind: "asr",
-            provider: "gemini",
-            model: cfg.asrModel,
-            latencyMs,
-            audioSeconds,
-            costUsd: estimateAudioCostUsd(cfg.asrModel, audioSeconds),
-          });
-          void processUtterance(id, txt, false, latencyMs);
-        },
-        onError: (msg) => {
-          setBannerError(msg);
-          setIsMicActive(false);
-          resetAudioSignal();
-        },
-      });
-      return;
-    }
-
-    if (!micChunkerRef.current) micChunkerRef.current = new VadMicChunker();
-    setIsMicActive(true);
-    await micChunkerRef.current.start({
-      onAnalyser: (analyser) => {
-        audioSignalRef.current.analyser = analyser;
+    // Keep callbacks tied to this capture, even if the user stops or restarts
+    // while permission is pending or an old speech recognition event is queued.
+    const events = {
+      onAnalyser: (analyser: AnalyserNode) => {
+        if (isCurrent()) audioSignalRef.current.analyser = analyser;
       },
-      onSpeechState: (speaking) => {
-        audioSignalRef.current.isSpeaking = speaking;
+      onSpeechState: (speaking: boolean) => {
+        if (isCurrent()) audioSignalRef.current.isSpeaking = speaking;
       },
-      onLevel: (rms) => {
+      onLevel: (rms: number) => {
+        if (!isCurrent()) return;
         audioSignalRef.current.rms = rms;
         setMicLevel(rms);
       },
-      onChunk: (wavBlob, durationSec) => {
-        void transcribeAudioChunk(wavBlob, durationSec);
-      },
-      onError: (msg) => {
+      onError: (msg: string) => {
+        if (!isCurrent()) return;
+        stopMic();
         setBannerError(msg);
         setIsMicActive(false);
         resetAudioSignal();
       },
+    };
+    const schedulePartial = (id: string, text: string, delay: number) => {
+      if (!isCurrent()) return;
+      if (partialTimerRef.current) clearTimeout(partialTimerRef.current);
+      partialTimerRef.current = setTimeout(() => {
+        if (isCurrent()) void processUtterance(id, text, true);
+      }, delay);
+    };
+
+    if (cfg.asrProvider === "webspeech" || cfg.asrProvider === "simulator") {
+      webSpeechRef.current = new WebSpeechStreamer();
+      waveformTapRef.current = new MicWaveformTap();
+      let interimId = `ws_${Date.now()}`;
+      webSpeechRef.current.start({
+        lang: cfg.asrProvider === "webspeech" ? cfg.asrModel : languageRef.current === "EN" ? "en-US" : "zh-CN",
+        onInterim: (txt) => schedulePartial(interimId, txt, 80),
+        onFinal: (txt) => {
+          if (!isCurrent()) return;
+          if (partialTimerRef.current) clearTimeout(partialTimerRef.current);
+          const id = interimId;
+          interimId = `ws_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+          void processUtterance(id, txt, false);
+        },
+        onError: events.onError,
+      });
+      if (isCurrent()) void waveformTapRef.current.start(events.onAnalyser);
+      return;
+    }
+
+    const openaiLive = cfg.asrProvider === "openai" && cfg.asrModel === "gpt-live-transcribe";
+    const geminiLive = cfg.asrProvider === "gemini" && cfg.asrModel === "gemini-transcribe-live-1";
+    if (openaiLive || geminiLive) {
+      const transcriber = openaiLive ? new OpenAIRealtimeTranscriber() : new GeminiLiveTranscriber();
+      liveAsrRef.current = transcriber;
+      await transcriber.start({
+        ...events,
+        model: cfg.asrModel,
+        apiKey: openaiLive ? k.openaiApiKey : k.geminiApiKey,
+        baseUrl: openaiLive ? k.openaiBaseUrl : k.geminiBaseUrl,
+        vocabularyHints: extractVocabularyHints(metaPromptRef.current),
+        onPartial: (id, txt) => schedulePartial(id, txt, 24),
+        onFinal: (id, txt, latencyMs, audioSeconds) => {
+          if (!isCurrent()) return;
+          if (partialTimerRef.current) clearTimeout(partialTimerRef.current);
+          recordTelemetry({
+            kind: "asr",
+            provider: cfg.asrProvider,
+            model: cfg.asrModel,
+            latencyMs,
+            audioSeconds,
+            costUsd: estimateAudioCostUsd(cfg.asrModel, audioSeconds),
+          });
+          void processUtterance(id, txt, false, latencyMs);
+        },
+      });
+      return;
+    }
+
+    const chunker = new VadMicChunker();
+    micChunkerRef.current = chunker;
+    await chunker.start({
+      ...events,
+      onChunk: (wavBlob, durationSec) => {
+        if (isCurrent()) void transcribeAudioChunk(wavBlob, durationSec, cfg, k);
+      },
     });
-  }, [isMicActive, processUtterance, recordTelemetry, transcribeAudioChunk]);
+    if (!isCurrent()) chunker.stop();
+  }, [beginLive, isMicActive, isSimulating, processUtterance, recordTelemetry, stopMic, transcribeAudioChunk]);
 
   const handleAudioFile = useCallback(
     async (file: File) => {
+      if (isMicActive || isSimulating || uploadRef.current) return;
       setBannerError(null);
-      if (configRef.current.asrProvider !== "openai" && configRef.current.asrProvider !== "gemini") {
+      const cfg = configRef.current;
+      const k = keysRef.current;
+      if (cfg.asrProvider !== "openai" && cfg.asrProvider !== "gemini") {
         setBannerError(
           "Switch Stage 1 (Speech / Input) to OpenAI or Gemini with an API key to transcribe uploaded audio files.",
         );
         return;
       }
+      beginLive();
+      setPipelineOpen(false);
+      const upload = new AbortController();
+      uploadRef.current = upload;
+      setIsUploading(true);
       try {
         const chunks = await decodeAudioFileToWavChunks(file, 8);
         for (const c of chunks) {
-          await transcribeAudioChunk(c.blob, c.durationSec);
+          if (upload.signal.aborted) return;
+          await transcribeAudioChunk(c.blob, c.durationSec, cfg, k, upload);
         }
       } catch (err) {
-        setBannerError(err instanceof Error ? err.message : "Failed to decode audio file.");
+        if (!upload.signal.aborted) {
+          setBannerError(err instanceof Error ? err.message : "Failed to decode audio file.");
+        }
+      } finally {
+        if (uploadRef.current === upload) {
+          uploadRef.current = null;
+          setIsUploading(false);
+        }
       }
     },
-    [transcribeAudioChunk],
+    [beginLive, isMicActive, isSimulating, transcribeAudioChunk],
   );
 
-  const handleClear = useCallback(() => {
-    simRef.current?.stop();
-    demoStreamerRef.current?.stop();
-    webSpeechRef.current?.stop();
-    micChunkerRef.current?.stop();
-    realtimeAsrRef.current?.stop();
-    geminiLiveAsrRef.current?.stop();
-    waveformTapRef.current?.stop();
-    audioSignalRef.current = { analyser: null, rms: 0, isSpeaking: false };
-    setMicLevel(0);
-    for (const ac of activeAbortRef.current) ac.abort();
-    activeAbortRef.current.clear();
-    controllerRef.current?.reset();
-    displaySourceRef.current = "live";
-    setDisplaySource("live");
-    setIsSimulating(false);
-    setIsDemoStreaming(false);
-    setIsMicActive(false);
-    setUtterances([]);
-    setGlosses([]);
-    setDiscourseColorMap(new Map());
-    setFocusedPhraseKey(null);
-    setHoveredPhraseKey(null);
-    glossedKeysRef.current.clear();
-    phraseColorIndexRef.current.clear();
-    rollingScanStateRef.current.clear();
-    openaiResponseIdRef.current = null;
-    recentUtterancesRef.current = [];
-    singlePassQueueRef.current = Promise.resolve();
-    setTelemetry([]);
-    setTelemetryTotals(createTelemetryTotals());
-    sessionStartedRef.current = Date.now();
-    setBannerError(null);
-  }, []);
+  function stopUpload() {
+    uploadRef.current?.abort();
+    uploadRef.current = null;
+    setIsUploading(false);
+  }
 
-  const handleLoadTechDemo = useCallback(() => {
+  function changePipeline(next: PipelineConfig) {
+    if (next.asrProvider !== config.asrProvider || next.asrModel !== config.asrModel) {
+      if (isMicActive) void handleToggleMic();
+      if (isUploading) stopUpload();
+      if (isMicActive || isUploading) setBannerError("Audio stopped because speech settings changed.");
+    }
+    setConfig(next);
+  }
+
+  const handleClear = useCallback(() => resetSession("live"), [resetSession]);
+
+  const handleDemo = useCallback((script?: DemoScript) => {
     if (isDemoStreaming) {
       demoStreamerRef.current?.stop();
       setIsDemoStreaming(false);
       setUtterances((prev) =>
         prev.map((u) => (u.isPartial || u.isScanning ? { ...u, isPartial: false, isScanning: false } : u)),
       );
+      // Finish only definitions that have already appeared. Keep the heard
+      // transcript prefix and never introduce later terms from the fixture.
+      const definitions = new Map(buildDemo(demoScriptRef.current).glosses.map((g) => [g.key, g.gloss]));
+      setGlosses((prev) => prev.map((g) => {
+        if (g.status !== "streaming") return g;
+        const gloss = definitions.get(g.key);
+        return gloss ? { ...g, gloss, status: "done" } : { ...g, gloss: "", status: "error" };
+      }));
       return;
     }
 
-    simRef.current?.stop();
-    demoStreamerRef.current?.stop();
-    for (const ac of activeAbortRef.current) ac.abort();
-    activeAbortRef.current.clear();
-    displaySourceRef.current = "demo";
-    setDisplaySource("demo");
-    controllerRef.current?.reset();
-    setIsSimulating(false);
-    setBannerError(null);
-    setFocusedPhraseKey(null);
-    setHoveredPhraseKey(null);
-    glossedKeysRef.current.clear();
-    phraseColorIndexRef.current.clear();
-    rollingScanStateRef.current.clear();
-    setDiscourseColorMap(new Map());
-    setUtterances([]);
-    setGlosses([]);
-
+    resetSession("demo");
+    setPipelineOpen(false);
+    if (script) demoScriptRef.current = script;
     if (!demoStreamerRef.current) {
       demoStreamerRef.current = new DemoTalkStreamer();
     }
@@ -1428,59 +1402,26 @@ export function App() {
       onComplete: () => {
         setIsDemoStreaming(false);
       },
-    });
-  }, [isDemoStreaming]);
+    }, Date.now(), demoScriptRef.current);
+  }, [isDemoStreaming, resetSession]);
 
   const handleRestoreKnown = useCallback((termKey: string) => {
+    setSessionKnown((prev) => prev.filter((k) => k !== termKey));
     setKnownTerms((prev) => prev.filter((k) => k !== termKey));
   }, []);
 
-  useEffect(() => {
-    return () => {
-      simRef.current?.stop();
-      demoStreamerRef.current?.stop();
-      webSpeechRef.current?.stop();
-      micChunkerRef.current?.stop();
-      realtimeAsrRef.current?.stop();
-      geminiLiveAsrRef.current?.stop();
-      waveformTapRef.current?.stop();
-      controllerRef.current?.reset();
-      for (const ac of activeAbortRef.current) ac.abort();
-    };
-  }, []);
-
+  // New "I know this" choices stay on this screen and never enter a provider prompt.
+  const hiddenTerms = useMemo(() => [...knownTerms, ...sessionKnown], [knownTerms, sessionKnown]);
   const knownSet = useMemo(() => {
     const set = new Set<string>();
-    for (const term of knownTerms) {
+    for (const term of hiddenTerms) {
       const norm = normalizePhraseKey(term);
       if (norm) set.add(norm);
       const folded = normalizeConceptKey(term);
       if (folded) set.add(folded);
     }
     return set;
-  }, [knownTerms]);
-  const filteredByDepthCount = useMemo(() => {
-    const visibleKeys = new Set<string>();
-    const hiddenKeys = new Set<string>();
-    for (const g of glosses) {
-      if (knownSet.has(g.key)) continue;
-      if (g.depth >= threshold) visibleKeys.add(g.key);
-      else hiddenKeys.add(g.key);
-    }
-    for (const utt of utterances) {
-      for (const sp of utt.spans) {
-        const key = sp.conceptKey ?? normalizePhraseKey(sp.phrase);
-        if (!key || knownSet.has(key)) continue;
-        if (sp.depth >= threshold) visibleKeys.add(key);
-        else hiddenKeys.add(key);
-      }
-    }
-    let count = 0;
-    for (const k of hiddenKeys) {
-      if (!visibleKeys.has(k)) count += 1;
-    }
-    return count;
-  }, [glosses, utterances, threshold, knownSet]);
+  }, [hiddenTerms]);
   const phraseColorMap = useMemo(() => {
     if (isDiscourseTrigger(config.triggerProvider) && displaySource === "live") {
       return discourseColorMap;
@@ -1513,12 +1454,22 @@ export function App() {
     [telemetry, telemetryTotals],
   );
 
-  const activePhraseKey = hoveredPhraseKey ?? focusedPhraseKey;
-
   return (
-    <div className="relative flex min-h-dvh w-screen flex-col bg-[var(--gs-canvas)] text-[var(--gs-ink-1)] lg:h-dvh lg:overflow-hidden">
-      {/* Slim Top Command Bar (52px) */}
-      <HeaderBar
+    <div className="relative flex h-dvh min-h-0 w-full flex-col overflow-hidden bg-[var(--gs-canvas)] text-[var(--gs-ink-1)]">
+      {room ? (
+        <div className="flex shrink-0 items-center justify-end gap-4 px-5 py-2 text-sm text-[var(--gs-ink-muted)]">
+          {bannerError && <span role="status" className="mr-auto">Check audio or provider settings</span>}
+          {isUploading && <button type="button" onClick={stopUpload}>Stop upload</button>}
+          {isDemoStreaming && <button type="button" onClick={() => handleDemo()}>Stop demo</button>}
+          {isSimulating && <button type="button" onClick={handleToggleSimulate}>Stop simulation</button>}
+          {(isMicActive || (!isUploading && !isSimulating && displaySource !== "demo")) && (
+            <button type="button" className="cursor-pointer" onClick={() => void handleToggleMic()}>
+              {isMicActive ? "Stop mic" : "Start mic"}
+            </button>
+          )}
+          <button type="button" className="cursor-pointer" onClick={() => setRoom(false)}>Exit room display</button>
+        </div>
+      ) : <HeaderBar
         config={config}
         keys={effectiveKeys}
         modelProgress={modelProgress}
@@ -1533,18 +1484,22 @@ export function App() {
           setPipelineOpen((v) => !v);
           setMetaPromptOpen(false);
         }}
-        threshold={threshold}
-        onThresholdChange={handleThresholdChange}
+        frequency={frequency}
+        onFrequencyChange={setFrequency}
+        level={level}
+        onLevelChange={setLevel}
+        onShowRoom={() => { setPipelineOpen(false); setMetaPromptOpen(false); setRoom(true); }}
         displayLang={lang}
         onDisplayLangChange={setLang}
         isMicActive={isMicActive}
         micLevel={micLevel}
-        hasContent={utterances.length > 0 || glosses.length > 0}
+        micBlocked={isSimulating || isUploading}
+        hasContent={isUploading || isMicActive || isSimulating || isDemoStreaming || utterances.length > 0 || glosses.length > 0}
         onToggleMic={() => void handleToggleMic()}
         onClear={handleClear}
         onOpenKeys={() => setKeysOpen(true)}
         onOpenHowItWorks={() => setHowItWorksOpen(true)}
-      />
+      />}
 
       {/* Floating Meta-Prompt Mode & Custom Prompt Popover */}
       <MetaPromptPanel
@@ -1559,11 +1514,8 @@ export function App() {
       {pipelineOpen && (
         <PipelineToolbar
           config={config}
-          onConfigChange={setConfig}
-          threshold={threshold}
-          onThresholdChange={handleThresholdChange}
-          displayLang={lang}
-          onDisplayLangChange={setLang}
+          onConfigChange={changePipeline}
+          audioBusy={isMicActive || isUploading}
           selectedTalkId={selectedTalkId}
           onSelectTalkId={setSelectedTalkId}
           isSimulating={isSimulating}
@@ -1571,13 +1523,12 @@ export function App() {
           onAudioFile={(f) => void handleAudioFile(f)}
           modelProgress={modelProgress}
           onLoadLocalModel={() => void loadLocalModel()}
-          refilterMs={refilterMs}
           onClose={() => setPipelineOpen(false)}
         />
       )}
 
       {/* Slim transient banners (only shown when actively loading ONNX or on error) */}
-      {modelProgress.status === "loading" && modelProgress.totalBytes ? (
+      {!room && needsDetector && modelProgress.status === "loading" && modelProgress.totalBytes ? (
         <div className="shrink-0 border-b border-[var(--gs-border)] bg-[var(--gs-surface)] px-4 py-1.5 text-[11px] text-[var(--gs-ink-2)]">
           <div className="flex items-center justify-between font-mono-tabular">
             <span>
@@ -1604,7 +1555,13 @@ export function App() {
         </div>
       ) : null}
 
-      {bannerError && (
+      {!room && isUploading && (
+        <div className="flex items-center justify-center gap-4 bg-[var(--gs-surface)] px-4 py-2 text-sm">
+          <span role="status">Transcribing audio with {config.asrProvider === "gemini" ? "Gemini" : "OpenAI"}…</span>
+          <button type="button" className="cursor-pointer underline" onClick={stopUpload}>Stop upload</button>
+        </div>
+      )}
+      {!room && displaySource !== "demo" && bannerError && (
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--gs-live-border)] bg-[var(--gs-live-soft)] px-4 py-1.5 text-[12px] text-[var(--gs-live)]">
           <span>{bannerError}</span>
           <button
@@ -1617,51 +1574,58 @@ export function App() {
         </div>
       )}
 
-      {/* Unified Centered Spatial Canvas with Connected Surrounding Annotations */}
-      <main className="flex flex-1 min-h-0 flex-col">
-        <SpatialStage
+      <main className="flex min-h-0 flex-1 flex-col">
+        <ListeningStage
+          key={session + displaySource}
           utterances={utterances}
           glosses={glosses}
-          threshold={threshold}
-          knownTerms={knownTerms}
           knownKeys={knownSet}
-          filteredSpanCount={filteredByDepthCount}
           phraseColorMap={phraseColorMap}
-          focusedPhraseKey={focusedPhraseKey}
-          activePhraseKey={activePhraseKey}
           metaPrompt={metaPrompt}
-          displayLang={lang}
+          frequency={frequency}
+          language={lang}
+          room={room}
+          obscured={pipelineOpen || metaPromptOpen || keysOpen || howItWorksOpen}
+          demo={displaySource === "demo"}
+          config={config}
+          apiKeys={effectiveKeys}
+          onTelemetry={recordTelemetry}
+          onCueStats={setCueStats}
+          onKnown={(key) => setSessionKnown((prev) => prev.includes(key) ? prev : [...prev, key])}
           isMicActive={isMicActive}
+          isUploading={isUploading}
           isDemoStreaming={isDemoStreaming}
+          isSimulating={isSimulating}
           audioSignalRef={audioSignalRef}
-          onShowAllTerms={() => handleThresholdChange(0.34)}
-          onToggleMic={() => void handleToggleMic()}
-          onLoadTechDemo={handleLoadTechDemo}
-          onSelectPhrase={(key) => setFocusedPhraseKey((prev) => (prev === key ? null : key))}
-          onHoverPhrase={setHoveredPhraseKey}
+          onToggleSimulate={handleToggleSimulate}
+          onDemo={handleDemo}
           onSubmitText={(txt) => void processUtterance(`txt_${Date.now()}`, txt, false)}
         />
       </main>
 
-      {/* Quiet Fixed-Height 36px Status & Telemetry Strip */}
-      <TelemetryBar
+      {!room && <TelemetryBar
         stats={stats}
-        knownTerms={knownTerms}
+        cues={cueStats}
+        knownTerms={hiddenTerms}
         onRestoreKnown={handleRestoreKnown}
         isMicActive={isMicActive}
         isStreaming={isDemoStreaming || isSimulating}
-      />
+      />}
 
       <ApiKeyModal
         key={keysOpen ? "open" : "closed"}
         isOpen={keysOpen}
         keys={keys}
         envProxy={envProxy}
-        onSave={setKeys}
+        onSave={next => {
+          if (isMicActive) void handleToggleMic();
+          if (isUploading) stopUpload();
+          setKeys(next);
+        }}
         onClose={() => setKeysOpen(false)}
       />
 
-      <HowItWorksModal isOpen={howItWorksOpen} onClose={() => setHowItWorksOpen(false)} />
+      <HowItWorksModal isOpen={howItWorksOpen} language={lang} onClose={() => setHowItWorksOpen(false)} />
     </div>
   );
 }

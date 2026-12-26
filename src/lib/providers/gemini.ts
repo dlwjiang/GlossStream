@@ -7,6 +7,7 @@ import {
   buildTriggerSystemPrompt,
   consumeStreamingJsonObjects,
   parseCloudTriggerJson,
+  parseGlossWithCue,
   parseSinglePassObject,
   type SinglePassGlossItem,
 } from "./prompts";
@@ -198,6 +199,7 @@ export async function extractTermsGemini(params: {
 
 export async function streamGlossGemini(params: StreamGlossParams): Promise<StreamGlossResult> {
   const t0 = performance.now();
+  const includeCue = Boolean(params.includeCue && !params.promptOverride);
   const base = normalizeGeminiBase(params.baseUrl);
   const url = buildGeminiUrl(
     base,
@@ -211,20 +213,13 @@ export async function streamGlossGemini(params: StreamGlossParams): Promise<Stre
     headers: { "Content-Type": "application/json" },
     signal: params.signal,
     body: JSON.stringify({
-      systemInstruction: { parts: [{ text: buildGlosserSystemPrompt(params.metaPrompt) }] },
+      systemInstruction: { parts: [{ text: params.promptOverride?.system ?? buildGlosserSystemPrompt(params.metaPrompt) }] },
       contents: [
         {
           role: "user",
           parts: [
             {
-              text: buildGlossUserPrompt({
-                phrase: params.phrase,
-                context: params.context,
-                recentContext: params.recentContext,
-                domain: params.domain,
-                level: params.level,
-                lang: params.lang,
-              }),
+              text: params.promptOverride?.user ?? buildGlossUserPrompt(params),
             },
           ],
         },
@@ -232,6 +227,7 @@ export async function streamGlossGemini(params: StreamGlossParams): Promise<Stre
       generationConfig: buildGeminiGenerationConfig(params.model, {
         temperature: 0.2,
         maxOutputTokens: 220,
+        responseMimeType: includeCue ? "application/json" : undefined,
       }),
     }),
   });
@@ -251,8 +247,7 @@ export async function streamGlossGemini(params: StreamGlossParams): Promise<Stre
 
   while (true) {
     const { done, value } = await reader.read();
-    if (done) break;
-    buffer += dec.decode(value, { stream: true });
+    buffer += done ? "\n" : dec.decode(value, { stream: true });
     const lines = buffer.split("\n");
     buffer = lines.pop() ?? "";
     for (const line of lines) {
@@ -262,14 +257,17 @@ export async function streamGlossGemini(params: StreamGlossParams): Promise<Stre
       if (ev.delta) {
         if (!ttftMs) ttftMs = Number((performance.now() - t0).toFixed(1));
         fullText += ev.delta;
-        params.onToken(ev.delta, fullText);
+        if (!includeCue) params.onToken(ev.delta, fullText);
       }
     }
+    if (done) break;
   }
 
   const totalMs = Number((performance.now() - t0).toFixed(1));
+  const note = includeCue ? parseGlossWithCue(fullText, params.lang) : { text: fullText.trim() };
+  if (includeCue && !params.signal?.aborted) params.onToken(note.text, note.text);
   return {
-    text: fullText.trim(),
+    ...note,
     ttftMs: ttftMs || totalMs,
     totalMs,
     inputTokens: inputTokens || Math.ceil((params.context.length + params.phrase.length) / 3) + 140,
@@ -306,7 +304,7 @@ export async function streamSinglePassGemini(
       contents: [{ role: "user", parts: [{ text: userPrompt }] }],
       generationConfig: buildGeminiGenerationConfig(params.model, {
         temperature: 0.1,
-        maxOutputTokens: 480,
+        maxOutputTokens: 580,
       }),
     }),
   });
@@ -331,7 +329,9 @@ export async function streamSinglePassGemini(
   const handleObjects = (objs: Record<string, unknown>[]) => {
     const nowMs = Number((performance.now() - t0).toFixed(1));
     for (const obj of objs) {
-      const parsed = parseSinglePassObject(obj, params.utterance, occupied, params.lang);
+      const parsed = parseSinglePassObject(
+        obj, params.utterance, occupied, params.lang, !items.some((item) => item.cue),
+      );
       if (parsed.domain) {
         domain = parsed.domain;
         params.onDomain?.(domain);
@@ -348,8 +348,7 @@ export async function streamSinglePassGemini(
 
   while (true) {
     const { done, value } = await reader.read();
-    if (done) break;
-    sseBuf += dec.decode(value, { stream: true });
+    sseBuf += done ? "\n" : dec.decode(value, { stream: true });
     const lines = sseBuf.split("\n");
     sseBuf = lines.pop() ?? "";
     for (const line of lines) {
@@ -365,6 +364,7 @@ export async function streamSinglePassGemini(
         if (objects.length > 0) handleObjects(objects);
       }
     }
+    if (done) break;
   }
 
   if (textBuf.trim()) {

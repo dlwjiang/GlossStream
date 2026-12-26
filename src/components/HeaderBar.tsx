@@ -9,17 +9,18 @@ import {
   Trash2,
 } from "lucide-react";
 import {
-  CATCH_SENSITIVITY_PRESETS,
   getMetaPromptPreset,
   isSinglePassTrigger,
-  sensitivityFromThreshold,
+  type AudienceLevel,
+  type CueFrequency,
   type ApiKeys,
   type LangPref,
   type MetaPromptConfig,
   type ModelLoadProgress,
   type PipelineConfig,
 } from "../types";
-import { BrandLockup } from "./BrandMark";
+import { BrandLockup, BrandMark } from "./BrandMark";
+import { inputDestinations } from "../lib/listener";
 import {
   Button,
   HairlineDivider,
@@ -37,18 +38,35 @@ interface HeaderBarProps {
   onToggleMetaPrompt: () => void;
   pipelineOpen: boolean;
   onTogglePipeline: () => void;
-  threshold: number;
-  onThresholdChange: (next: number) => void;
+  frequency: CueFrequency;
+  onFrequencyChange: (next: CueFrequency) => void;
+  level: AudienceLevel;
+  onLevelChange: (next: AudienceLevel) => void;
+  onShowRoom: () => void;
   displayLang: LangPref;
   onDisplayLangChange: (next: LangPref) => void;
   isMicActive: boolean;
   micLevel: number;
+  micBlocked: boolean;
   hasContent: boolean;
   onToggleMic: () => void;
   onClear: () => void;
   onOpenKeys: () => void;
   onOpenHowItWorks: () => void;
 }
+
+const CUE_OPTIONS: readonly SegmentedOption<CueFrequency>[] = [
+  { value: "off", label: "Off", title: "No automatic cues. Notes are still generated." },
+  { value: "essential", label: "Essential", title: "Prioritize key connections, at most once every 20 seconds" },
+  { value: "balanced", label: "Balanced", title: "At most once every 12 seconds" },
+  { value: "frequent", label: "More", title: "Up to once every 5 seconds when useful" },
+];
+
+const LEVEL_OPTIONS: readonly SegmentedOption<AudienceLevel>[] = [
+  { value: "L1", label: "Plain" },
+  { value: "L2", label: "Practical" },
+  { value: "L3", label: "Expert" },
+];
 
 const DISPLAY_LANG_OPTIONS: readonly SegmentedOption<LangPref>[] = [
   { value: "AUTO", label: "Both", title: "Show English & 中文 definitions together" },
@@ -65,12 +83,16 @@ export function HeaderBar({
   onToggleMetaPrompt,
   pipelineOpen,
   onTogglePipeline,
-  threshold,
-  onThresholdChange,
+  frequency,
+  onFrequencyChange,
+  level,
+  onLevelChange,
+  onShowRoom,
   displayLang,
   onDisplayLangChange,
   isMicActive,
   micLevel,
+  micBlocked,
   hasContent,
   onToggleMic,
   onClear,
@@ -197,27 +219,35 @@ export function HeaderBar({
   const activeMode = getMetaPromptPreset(metaPrompt.modeId);
   const hasCustomPrompt = metaPrompt.customPrompt.trim().length > 0;
   const isCustomEmpty = metaPrompt.modeId === "custom" && !hasCustomPrompt;
-  const activeSensitivity = sensitivityFromThreshold(threshold);
-
-  const depthOptions: SegmentedOption<string>[] = CATCH_SENSITIVITY_PRESETS.map((preset) => ({
-    value: preset.id,
-    label: preset.id === "deep" ? "Rare" : preset.label,
-    title: preset.description,
-  }));
-
-  const handleDepthSelect = (presetId: string) => {
-    const found = CATCH_SENSITIVITY_PRESETS.find((p) => p.id === presetId);
-    if (found) onThresholdChange(found.threshold);
-  };
+  const frequencyControl = (
+    <SegmentedControl
+      ariaLabel="Automatic cue frequency"
+      options={CUE_OPTIONS}
+      value={frequency}
+      onChange={onFrequencyChange}
+      size="sm"
+    />
+  );
+  const languageControl = (
+    <SegmentedControl
+      ariaLabel="Explanation language"
+      options={DISPLAY_LANG_OPTIONS}
+      value={displayLang}
+      onChange={onDisplayLangChange}
+      size="sm"
+    />
+  );
 
   return (
     <header className="relative z-40 shrink-0 border-b border-[var(--gs-border-subtle)] bg-[var(--gs-surface)] px-4 sm:px-6">
-      <div className="grid h-[var(--gs-header-height)] grid-cols-[1fr_auto] items-center gap-3 md:grid-cols-[1fr_auto_1fr]">
+      <div className="grid h-[var(--gs-header-height)] grid-cols-[1fr_auto] items-center gap-3 lg:grid-cols-[1fr_auto_1fr]">
         {/* Left: Brand Identity + Restrained Listening Mode */}
         <div className="flex min-w-0 items-center gap-3">
-          <BrandLockup />
+          <div className="hidden min-[370px]:block"><BrandLockup /></div>
+          <div className="min-[370px]:hidden" aria-label="GlossStream"><BrandMark size={26} /></div>
 
-          <HairlineDivider className="hidden sm:inline-block" />
+          <div className="hidden items-center gap-2 sm:flex">
+          <HairlineDivider />
 
           <Button
             variant="ghost"
@@ -230,7 +260,7 @@ export function HeaderBar({
             }}
             aria-expanded={metaPromptOpen}
             title="Tune listening mode & explanation prompt"
-            className="hidden sm:inline-flex px-2.5 text-[var(--gs-ink-1)]"
+            className="px-2.5 text-[var(--gs-ink-1)]"
           >
             <span>{activeMode.shortLabel}</span>
             {isCustomEmpty && (
@@ -250,24 +280,13 @@ export function HeaderBar({
             )}
             <ChevronDown className="h-3.5 w-3.5 text-[var(--gs-ink-3)]" />
           </Button>
+          </div>
         </div>
 
-        {/* Center: Reading Preferences (Depth + Notes Language) */}
-        <div className="hidden items-center gap-2.5 md:flex">
-          <SegmentedControl
-            ariaLabel="Term depth filter"
-            options={depthOptions}
-            value={activeSensitivity}
-            onChange={handleDepthSelect}
-            size="sm"
-          />
-          <SegmentedControl
-            ariaLabel="Gloss display language"
-            options={DISPLAY_LANG_OPTIONS}
-            value={displayLang}
-            onChange={onDisplayLangChange}
-            size="sm"
-          />
+        <div className="hidden items-center gap-2.5 lg:flex">
+          <span className="text-[12px] text-[var(--gs-ink-muted)]">Cues</span>
+          {frequencyControl}
+          <div className="hidden xl:flex">{languageControl}</div>
         </div>
 
         {/* Right: How It Works + Unified Settings Menu + Single Primary Mic CTA */}
@@ -279,11 +298,12 @@ export function HeaderBar({
               setSettingsOpen(false);
               onOpenHowItWorks();
             }}
+            aria-label="How it works"
             title="See how GlossStream works"
-            className="px-2.5"
+            className="max-[440px]:!px-1 px-2.5"
           >
             <CircleHelp className="h-4 w-4 text-[var(--gs-ink-muted)]" />
-            <span className="hidden lg:inline">How it works</span>
+            <span className="hidden xl:inline">How it works</span>
           </Button>
 
           {/* Unified Settings & Session Popover */}
@@ -298,7 +318,7 @@ export function HeaderBar({
               aria-controls="gs-settings-menu"
               aria-label={`Settings (${statusLabel})`}
               title={`Settings · ${pipelineSummary} (${statusLabel})`}
-              className="px-2.5"
+              className="max-[440px]:!px-1 px-2.5"
             >
               <SlidersHorizontal className="h-4 w-4 text-[var(--gs-ink-2)]" />
               <StatusDot state={overallState} label={statusLabel} />
@@ -307,10 +327,9 @@ export function HeaderBar({
             {settingsOpen && (
               <div
                 id="gs-settings-menu"
-                className="absolute right-0 top-full z-50 mt-2 w-72 rounded-[var(--gs-radius-card)] border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2 shadow-[var(--gs-shadow-md)]"
+                className="fixed right-3 top-[var(--gs-header-height)] z-50 mt-1.5 max-h-[calc(100dvh-82px)] overflow-y-auto w-[min(340px,calc(100vw-24px))] sm:right-6 rounded-[var(--gs-radius-card)] border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2 shadow-[var(--gs-shadow-md)]"
               >
-                {/* Mobile-only Listening Mode + Reading Preferences (single visible instance on <md) */}
-                <div className="space-y-2.5 border-b border-[var(--gs-border-subtle)] px-2 pb-3 pt-1.5 md:hidden">
+                <div className="space-y-2.5 border-b border-[var(--gs-border-subtle)] px-2 pb-3 pt-1.5">
                   <div className="flex items-center justify-between gap-2 sm:hidden">
                     <span className="text-[12px] font-medium text-[var(--gs-ink-muted)]">Mode</span>
                     <button
@@ -325,31 +344,36 @@ export function HeaderBar({
                       <ChevronDown className="h-3 w-3 text-[var(--gs-ink-3)]" />
                     </button>
                   </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[12px] font-medium text-[var(--gs-ink-muted)]">
-                      Depth
-                    </span>
-                    <SegmentedControl
-                      size="xs"
-                      ariaLabel="Term depth filter"
-                      options={depthOptions}
-                      value={activeSensitivity}
-                      onChange={handleDepthSelect}
-                    />
+                  <div className="space-y-1 lg:hidden">
+                    <p className="text-[12px] font-medium">Automatic cues</p>
+                    {frequencyControl}
                   </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[12px] font-medium text-[var(--gs-ink-muted)]">
-                      Notes
-                    </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2 xl:hidden">
+                    <span className="text-[12px] font-medium">Language</span>
+                    {languageControl}
+                  </div>
+                  <div className="space-y-1">
+                    <p className="text-[12px] font-medium">Explanation style</p>
                     <SegmentedControl
-                      size="xs"
-                      ariaLabel="Gloss display language"
-                      options={DISPLAY_LANG_OPTIONS}
-                      value={displayLang}
-                      onChange={onDisplayLangChange}
+                      size="sm"
+                      ariaLabel="Explanation style"
+                      options={LEVEL_OPTIONS}
+                      value={level}
+                      onChange={onLevelChange}
                     />
+                    <p className="text-[12px] leading-relaxed text-[var(--gs-ink-muted)]">
+                      Applies to new AI notes. Live cues stay brief.
+                    </p>
                   </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => { setSettingsOpen(false); onShowRoom(); }}
+                  className="my-1 w-full cursor-pointer rounded-lg px-2 py-2 text-left text-[13px] hover:bg-[var(--gs-surface-subtle)]"
+                >
+                  <span className="block font-medium">Room display</span>
+                  <span className="text-[12px] text-[var(--gs-ink-muted)]">Large captions and cues. Hides personal controls.</span>
+                </button>
 
                 {/* Configuration Actions */}
                 <div className="space-y-0.5 py-0.5">
@@ -420,11 +444,13 @@ export function HeaderBar({
             variant={isMicActive ? "live" : "primary"}
             size="md"
             onClick={onToggleMic}
-            title={isMicActive ? "Stop live microphone" : "Start live bilingual microphone"}
-            className="h-[36px] px-3.5"
+            disabled={!isMicActive && micBlocked}
+            title={isMicActive ? "Stop live microphone" : micBlocked
+              ? "Stop the current input before using the microphone" : "Start microphone with " + inputDestinations(config).audio}
+            className="h-[36px] px-2.5 sm:px-3.5"
           >
             {isMicActive ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
-            <span>{isMicActive ? "Stop Mic" : "Start Mic"}</span>
+            <span>{isMicActive ? "Stop" : "Start"}<span className="hidden min-[480px]:inline"> Mic</span></span>
             {isMicActive && (
               <span
                 aria-hidden="true"

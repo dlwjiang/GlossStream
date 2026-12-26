@@ -1,8 +1,8 @@
 import {
   depthFromDifficulty,
-  levelFromThreshold,
   normalizePhraseKey,
   salienceScoreFromSalience,
+  type AudienceLevel,
   type Concept,
   type ConceptGloss,
   type ConceptMention,
@@ -185,6 +185,7 @@ export function reconcileSegmentRevision(
       withdrawnConceptIds.push(concept.id);
       return {
         ...concept,
+        cue: undefined,
         mentions: [],
         primaryMentionId: null,
         status: "withdrawn" as const,
@@ -201,6 +202,10 @@ export function reconcileSegmentRevision(
 
     return {
       ...concept,
+      // A changed repeat must not erase a confirmed cue anchored to another segment.
+      cue: concept.mentions.some((m) => m.id === concept.primaryMentionId && m.segmentId === segment.id)
+        ? undefined
+        : concept.cue,
       mentions: surviving,
       primaryMentionId: nextPrimary,
       // Keep provisional ("proposed") concepts retractable until the finalized discourse
@@ -244,6 +249,8 @@ export interface ApplyPlanOptions {
    * final discourse pass runs.
    */
   extractedSegmentStatuses?: ReadonlyMap<string, "interim" | "final">;
+  /** An anchor may still match after the surrounding sentence changes meaning. */
+  extractedSegmentRevisions?: ReadonlyMap<string, number>;
   knownKeys: Set<string>;
   triggerLatencyMs?: number;
   triggerProvider?: TriggerProvider;
@@ -277,7 +284,13 @@ export function applyDiscourseConceptPlan(
   const segById = new Map<string, TranscriptSegment>();
   for (const seg of doc.segments) segById.set(seg.id, seg);
 
-  const nextConcepts = state.concepts.map((c) => ({ ...c, mentions: [...c.mentions], aliases: [...c.aliases] }));
+  // A confirmed cue stays with its original evidence. Proposals need fresh support.
+  const nextConcepts: Concept[] = state.concepts.map((c) => ({
+    ...c,
+    cue: c.status === "confirmed" ? c.cue : undefined,
+    mentions: [...c.mentions],
+    aliases: [...c.aliases],
+  }));
   const nextByCanonicalKey = { ...state.byCanonicalKey };
   const nextByAliasKey = { ...state.byAliasKey };
   const nextColorIndexByKey = { ...state.colorIndexByKey };
@@ -322,6 +335,10 @@ export function applyDiscourseConceptPlan(
 
   const newlyAcceptedConceptIds: string[] = [];
   const touchedConceptIds = new Set<string>();
+  const matchesSnapshot = (seg: TranscriptSegment) =>
+    (!options.extractedSegmentStatuses || options.extractedSegmentStatuses.get(seg.id) === seg.status) &&
+    (!options.extractedSegmentRevisions || options.extractedSegmentRevisions.get(seg.id) === seg.revision);
+  let cueTaken = false;
 
   for (const cand of plan.concepts) {
     if (cand.salience === "incidental" && !allowIncidental) continue;
@@ -404,16 +421,31 @@ export function applyDiscourseConceptPlan(
       continue;
     }
 
-    const isSegmentExtractedAsFinal = (seg: TranscriptSegment): boolean => {
-      if (options.extractedSegmentStatuses) {
-        return options.extractedSegmentStatuses.get(seg.id) === "final";
-      }
-      return seg.status === "final";
-    };
-    const hasFinalEvidence = anchoredMentions.some((m) => isSegmentExtractedAsFinal(m.segment));
+    const hasFinalEvidence = anchoredMentions.some(
+      (m) => m.segment.status === "final" && matchesSnapshot(m.segment),
+    );
+
+    // A translation can support an archived note but cannot stand in for the
+    // primary quote. Only a new concept or its exact proposal may receive a cue.
+    const primary = anchoredMentions.find((m) => m.role === "primary");
+    const proposal = matched?.mentions.find((m) => m.id === matched.primaryMentionId);
+    const sameProposal = matched?.status === "proposed" && proposal && primary &&
+      proposal.segmentId === primary.segment.id &&
+      proposal.start === primary.start && proposal.end === primary.end;
+    const cue =
+      !cueTaken &&
+      cand.salience !== "incidental" &&
+      primary &&
+      matchesSnapshot(primary.segment) &&
+      (!hasFinalEvidence || primary.segment.status === "final") &&
+      (!matched || sameProposal)
+        ? cand.cue
+        : undefined;
+    if (cue) cueTaken = true;
 
     if (matched) {
       touchedConceptIds.add(matched.id);
+      if (cue) matched.cue = cue;
       if (!matched.canonicalEn && cand.canonicalEn) matched.canonicalEn = cand.canonicalEn;
       if (!matched.canonicalZh && cand.canonicalZh) matched.canonicalZh = cand.canonicalZh;
       matched.salience = higherSalience(matched.salience, cand.salience);
@@ -526,6 +558,7 @@ export function applyDiscourseConceptPlan(
     const primaryMention = pickPrimaryMention(mentions);
     const concept: Concept = {
       id: conceptId,
+      cue,
       canonicalKey,
       canonicalEn: cand.canonicalEn,
       canonicalZh: cand.canonicalZh,
@@ -592,11 +625,8 @@ export function applyDiscourseConceptPlan(
       c.mentions.length > 0 &&
       c.mentions.every((m) => {
         if (!options.revisableSegmentIds.has(m.segmentId)) return false;
-        if (options.extractedSegmentStatuses) {
-          return options.extractedSegmentStatuses.get(m.segmentId) === "final";
-        }
         const seg = segById.get(m.segmentId);
-        return seg?.status === "final";
+        return seg?.status === "final" && matchesSnapshot(seg);
       });
     if (allInRevisableFinal) {
       c.status = "withdrawn";
@@ -647,8 +677,10 @@ export function initConceptGloss(
   conceptId: string,
   provider: GlosserProvider,
   model: string,
+  level: AudienceLevel = "L1",
 ): ConceptRegistryState {
   return updateConceptGloss(state, conceptId, () => ({
+    level,
     en: "",
     zh: "",
     formatted: "",
@@ -684,11 +716,11 @@ export function projectRegistryToStageState(params: {
   doc: TranscriptDocumentState;
   registry: ConceptRegistryState;
   threshold: number;
+  level?: AudienceLevel;
   lang: LangPref;
   knownKeys: Set<string>;
 }): ProjectedStageState {
-  const { doc, registry, threshold, lang, knownKeys } = params;
-  const level = levelFromThreshold(threshold);
+  const { doc, registry, lang, knownKeys } = params;
   const segById = new Map<string, TranscriptSegment>();
   for (const s of doc.segments) segById.set(s.id, s);
 
@@ -751,6 +783,8 @@ export function projectRegistryToStageState(params: {
 
     glosses.push({
       id: `gloss_${concept.id}`,
+      cue: concept.cue,
+      provisional: concept.status === "proposed" || primarySeg.status === "interim",
       key: concept.canonicalKey,
       phrase: displayTitle,
       canonicalPhrase: showLegacyRepairHint,
@@ -763,7 +797,7 @@ export function projectRegistryToStageState(params: {
       utteranceId: primary.segmentId,
       domain: concept.domain,
       depth: concept.depth,
-      level,
+      level: g?.level ?? params.level ?? "L1",
       lang,
       gloss: g?.formatted ?? "",
       status: g?.status === "error" ? "error" : g?.status === "done" ? "done" : "streaming",

@@ -1,5 +1,12 @@
 export type Domain = "tech" | "finance" | "science" | "business" | "everyday";
 export type AudienceLevel = "L1" | "L2" | "L3";
+export type CueFrequency = "essential" | "balanced" | "frequent" | "off";
+
+export interface ListenerCue {
+  kind: "meaning" | "reference" | "reason" | "comparison" | "significance";
+  en: string;
+  zh: string;
+}
 export type LangPref = "AUTO" | "ZH" | "EN";
 
 export type GlossModeId =
@@ -294,6 +301,7 @@ export interface ConceptMention {
 }
 
 export interface ConceptGloss {
+  level?: AudienceLevel;
   en: string;
   zh: string;
   formatted: string;
@@ -309,6 +317,7 @@ export interface ConceptGloss {
 
 /** First-class semantic entity: one Concept = one canonical identity = one color = one card. */
 export interface Concept {
+  cue?: ListenerCue;
   id: string;
   canonicalKey: string;
   canonicalEn: string;
@@ -435,6 +444,8 @@ export interface ThrowAnimationEvent {
 }
 
 export interface GlossEntry {
+  cue?: ListenerCue;
+  provisional?: boolean;
   id: string;
   key: string;
   phrase: string;

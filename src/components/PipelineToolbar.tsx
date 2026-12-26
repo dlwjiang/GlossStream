@@ -8,7 +8,6 @@ import {
   TRIGGER_MODELS,
   type AsrProvider,
   type GlosserProvider,
-  type LangPref,
   type ModelLoadProgress,
   type PipelineConfig,
   type TriggerProvider,
@@ -19,18 +18,14 @@ import { Button } from "./ui/DesignPrimitives";
 interface PipelineToolbarProps {
   config: PipelineConfig;
   onConfigChange: (next: PipelineConfig) => void;
-  threshold: number;
-  onThresholdChange: (next: number) => void;
-  displayLang: LangPref;
-  onDisplayLangChange: (next: LangPref) => void;
   selectedTalkId: string;
   onSelectTalkId: (id: string) => void;
   isSimulating: boolean;
+  audioBusy: boolean;
   onToggleSimulate: () => void;
   onAudioFile: (file: File) => void;
   modelProgress: ModelLoadProgress;
   onLoadLocalModel: () => void;
-  refilterMs: number;
   onClose: () => void;
 }
 
@@ -43,6 +38,7 @@ export function PipelineToolbar({
   selectedTalkId,
   onSelectTalkId,
   isSimulating,
+  audioBusy,
   onToggleSimulate,
   onAudioFile,
   modelProgress,
@@ -130,7 +126,7 @@ export function PipelineToolbar({
   };
 
   return (
-    <section className="shrink-0 border-b border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-3 shadow-[var(--gs-shadow-sm)] sm:px-5">
+    <section className="max-h-[58dvh] overflow-y-auto shrink-0 border-b border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-3 shadow-[var(--gs-shadow-sm)] sm:px-5">
       {/* Row 1: One-Click Presets + Simulator + Audio Upload */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--gs-border-subtle)] pb-2.5">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -189,6 +185,8 @@ export function PipelineToolbar({
             <button
               type="button"
               onClick={onToggleSimulate}
+              disabled={audioBusy}
+              title={audioBusy ? "Stop audio before starting a simulation" : undefined}
               className={`inline-flex h-full cursor-pointer items-center gap-1 rounded-[4px] px-2 text-[11px] font-medium transition ${
                 isSimulating
                   ? "bg-[var(--gs-live)] text-white hover:bg-[var(--gs-live-hover)]"
@@ -200,7 +198,7 @@ export function PipelineToolbar({
             </button>
           </div>
 
-          <Button variant="secondary" size="xs" onClick={() => fileRef.current?.click()}>
+          <Button variant="secondary" size="xs" disabled={isSimulating || audioBusy} onClick={() => fileRef.current?.click()}>
             <Upload className="h-3 w-3" />
             <span>Drop Audio</span>
           </Button>

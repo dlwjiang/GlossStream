@@ -82,12 +82,18 @@ export class WebSpeechStreamer {
           rec.start();
         } catch {
           this.active = false;
+          options.onError("Could not restart speech recognition. Try starting the mic again.");
         }
       }
     };
 
     this.rec = rec;
-    rec.start();
+    try {
+      rec.start();
+    } catch {
+      this.stop();
+      options.onError("Could not start speech recognition. Check the microphone permission.");
+    }
   }
 
   stop(): void {

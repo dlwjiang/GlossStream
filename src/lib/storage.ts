@@ -6,6 +6,8 @@ import {
   META_PROMPT_PRESETS,
   TRIGGER_MODELS,
   type ApiKeys,
+  type AudienceLevel,
+  type CueFrequency,
   type GlossModeId,
   type LangPref,
   type MetaPromptConfig,
@@ -219,34 +221,40 @@ export function migrateStoredThreshold(threshold: unknown, prefsVersion?: number
   return threshold;
 }
 
-export function loadPrefs(): { threshold: number; lang: LangPref; liveFx: boolean } {
-  if (typeof window === "undefined") return { threshold: 0.34, lang: "AUTO", liveFx: true };
+interface ListeningPreferences {
+  frequency: CueFrequency;
+  level: AudienceLevel;
+  lang: LangPref;
+}
+
+export function parseListeningPreferences(raw: unknown, locale = "en"): ListeningPreferences {
+  const data = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
+  const { frequency, level, lang } = data;
+  const prior = migrateStoredThreshold(data.threshold, typeof data.v === "number" ? data.v : undefined);
+  return {
+    frequency: frequency === "off" || frequency === "frequent" || frequency === "essential" || frequency === "balanced"
+      ? frequency : prior >= 0.55 ? "essential" : "balanced",
+    level: level === "L2" || level === "L3" ? level : "L1",
+    lang: lang === "ZH" || lang === "EN" || lang === "AUTO" ? lang : /^zh/i.test(locale) ? "ZH" : "EN",
+  };
+}
+
+export function loadPrefs(): ListeningPreferences {
+  const locale = typeof window === "undefined" ? "en" : window.navigator.language;
   try {
     const raw = window.localStorage.getItem(PREFS_STORAGE);
-    if (!raw) return { threshold: 0.34, lang: "AUTO", liveFx: true };
-    const parsed = JSON.parse(raw) as {
-      v?: number;
-      threshold?: number;
-      lang?: LangPref;
-      liveFx?: boolean;
-    };
-    const storedThreshold = migrateStoredThreshold(parsed.threshold, parsed.v);
-    return {
-      threshold: storedThreshold,
-      lang: parsed.lang === "ZH" || parsed.lang === "EN" ? parsed.lang : "AUTO",
-      liveFx: typeof parsed.liveFx === "boolean" ? parsed.liveFx : true,
-    };
+    return parseListeningPreferences(raw ? JSON.parse(raw) : null, locale);
   } catch {
-    return { threshold: 0.34, lang: "AUTO", liveFx: true };
+    return parseListeningPreferences(null, locale);
   }
 }
 
-export function savePrefs(prefs: { threshold: number; lang: LangPref; liveFx: boolean }): void {
+export function savePrefs(prefs: ListeningPreferences): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(PREFS_STORAGE, JSON.stringify({ v: 2, ...prefs }));
+    window.localStorage.setItem(PREFS_STORAGE, JSON.stringify({ v: 3, ...prefs }));
   } catch {
-    // ignore
+    // Continue with in-memory preferences if storage is unavailable.
   }
 }
 

@@ -1,4 +1,4 @@
-import type { AudienceLevel, Domain, LangPref, MetaPromptConfig, TriggerResult } from "../../types";
+import type { AudienceLevel, Domain, LangPref, ListenerCue, MetaPromptConfig, TriggerResult } from "../../types";
 import {
   buildGlosserSystemPrompt,
   buildGlossUserPrompt,
@@ -7,11 +7,16 @@ import {
   buildTriggerSystemPrompt,
   consumeStreamingJsonObjects,
   parseCloudTriggerJson,
+  parseGlossWithCue,
   parseSinglePassObject,
   type SinglePassGlossItem,
 } from "./prompts";
 
 export interface StreamGlossParams {
+  /** Opt in to a single structured note + cue response for legacy phrase triggers. */
+  includeCue?: boolean;
+  preferredLang?: LangPref;
+  promptOverride?: { system: string; user: string };
   phrase: string;
   context: string;
   recentContext?: string[];
@@ -28,6 +33,7 @@ export interface StreamGlossParams {
 
 export interface StreamGlossResult {
   text: string;
+  cue?: ListenerCue;
   ttftMs: number;
   totalMs: number;
   inputTokens: number;
@@ -218,6 +224,7 @@ export async function extractTermsOpenAI(params: {
 
 export async function streamGlossOpenAI(params: StreamGlossParams): Promise<StreamGlossResult> {
   const t0 = performance.now();
+  const includeCue = Boolean(params.includeCue && !params.promptOverride);
   const base = normalizeBaseUrl(params.baseUrl);
   const headers = {
     ...buildAuthHeaders(params.apiKey, base),
@@ -227,20 +234,14 @@ export async function streamGlossOpenAI(params: StreamGlossParams): Promise<Stre
   const body = buildOpenAIChatBody({
     model: params.model,
     stream: true,
+    jsonObject: includeCue,
     maxOutputTokens: 220,
     temperature: 0.2,
     messages: [
-      { role: "system", content: buildGlosserSystemPrompt(params.metaPrompt) },
+      { role: "system", content: params.promptOverride?.system ?? buildGlosserSystemPrompt(params.metaPrompt) },
       {
         role: "user",
-        content: buildGlossUserPrompt({
-          phrase: params.phrase,
-          context: params.context,
-          recentContext: params.recentContext,
-          domain: params.domain,
-          level: params.level,
-          lang: params.lang,
-        }),
+        content: params.promptOverride?.user ?? buildGlossUserPrompt(params),
       },
     ],
   });
@@ -267,8 +268,7 @@ export async function streamGlossOpenAI(params: StreamGlossParams): Promise<Stre
 
   while (true) {
     const { done, value } = await reader.read();
-    if (done) break;
-    buffer += dec.decode(value, { stream: true });
+    buffer += done ? "\n" : dec.decode(value, { stream: true });
     const lines = buffer.split("\n");
     buffer = lines.pop() ?? "";
     for (const line of lines) {
@@ -278,15 +278,18 @@ export async function streamGlossOpenAI(params: StreamGlossParams): Promise<Stre
       if (ev.delta) {
         if (!ttftMs) ttftMs = Number((performance.now() - t0).toFixed(1));
         fullText += ev.delta;
-        params.onToken(ev.delta, fullText);
+        if (!includeCue) params.onToken(ev.delta, fullText);
       }
       if (ev.done) break;
     }
+    if (done) break;
   }
 
   const totalMs = Number((performance.now() - t0).toFixed(1));
+  const note = includeCue ? parseGlossWithCue(fullText, params.lang) : { text: fullText.trim() };
+  if (includeCue && !params.signal?.aborted) params.onToken(note.text, note.text);
   return {
-    text: fullText.trim(),
+    ...note,
     ttftMs: ttftMs || totalMs,
     totalMs,
     inputTokens: inputTokens || Math.ceil((params.context.length + params.phrase.length) / 3) + 140,
@@ -425,7 +428,7 @@ export async function streamSinglePassOpenAIResponses(
       model: params.model,
       instructions: buildSinglePassSystemPrompt(params.metaPrompt),
       input,
-      maxOutputTokens: 420,
+      maxOutputTokens: 520,
       previousResponseId: prevId,
     });
     return fetch(`${base}/responses`, {
@@ -463,7 +466,9 @@ export async function streamSinglePassOpenAIResponses(
   const handleObjects = (objs: Record<string, unknown>[]) => {
     const nowMs = Number((performance.now() - t0).toFixed(1));
     for (const obj of objs) {
-      const parsed = parseSinglePassObject(obj, params.utterance, occupied, params.lang);
+      const parsed = parseSinglePassObject(
+        obj, params.utterance, occupied, params.lang, !items.some((item) => item.cue),
+      );
       if (parsed.domain) {
         domain = parsed.domain;
         params.onDomain?.(domain);

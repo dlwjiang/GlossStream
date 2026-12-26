@@ -120,6 +120,7 @@ export function float32ToPcm16Base64(samples: Float32Array): string {
 }
 
 export class VadMicChunker {
+  private captureId = 0;
   private stream: MediaStream | null = null;
   private ctx: AudioContext | null = null;
   private processor: ScriptProcessorNode | null = null;
@@ -141,6 +142,7 @@ export class VadMicChunker {
     pauseMs?: number;
   }): Promise<void> {
     this.stop();
+    const captureId = this.captureId;
     const minSamples = (options.minChunkSec ?? 1.2) * 16000;
     const maxSamples = (options.maxChunkSec ?? 8.0) * 16000;
     const pauseLimit = options.pauseMs ?? 680;
@@ -154,6 +156,10 @@ export class VadMicChunker {
           autoGainControl: true,
         },
       });
+      if (captureId !== this.captureId) {
+        for (const track of stream.getTracks()) track.stop();
+        return;
+      }
       this.stream = stream;
       const ctx = new AudioContext();
       this.ctx = ctx;
@@ -233,12 +239,14 @@ export class VadMicChunker {
       processor.connect(zeroGain);
       zeroGain.connect(ctx.destination);
     } catch (err) {
+      if (captureId !== this.captureId) return;
       options.onError(err instanceof Error ? err.message : "Microphone permission denied.");
       this.stop();
     }
   }
 
   stop(): void {
+    this.captureId++;
     try {
       this.analyser?.disconnect();
     } catch {

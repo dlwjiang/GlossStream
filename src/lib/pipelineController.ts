@@ -1,8 +1,8 @@
 import {
   isDiscourseTrigger,
-  levelFromThreshold,
   type ApiKeys,
   type AsrProvider,
+  type AudienceLevel,
   type Concept,
   type GlossEntry,
   type LangPref,
@@ -59,6 +59,7 @@ export type ExtractConceptsFn = (params: {
   window: OverlappingWindow;
   existingConcepts: readonly Concept[];
   knownTerms: readonly string[];
+  level?: AudienceLevel;
   metaPrompt: MetaPromptConfig;
   config: PipelineConfig;
   apiKeys: ApiKeys;
@@ -71,6 +72,7 @@ export type StreamConceptGlossFn = (params: {
   config: PipelineConfig;
   apiKeys: ApiKeys;
   threshold: number;
+  level?: AudienceLevel;
   lang: LangPref;
   metaPrompt: MetaPromptConfig;
   signal: AbortSignal;
@@ -89,6 +91,8 @@ export interface PipelineControllerOptions {
   config: PipelineConfig;
   apiKeys: ApiKeys;
   threshold: number;
+  /** How to explain an idea, independent of the threshold for showing notes. */
+  level?: AudienceLevel;
   lang: LangPref;
   knownTerms: string[];
   metaPrompt: MetaPromptConfig;
@@ -117,20 +121,13 @@ export interface IngestSegmentInput {
   immediate?: boolean;
 }
 
-async function defaultExtractConcepts(params: {
-  window: OverlappingWindow;
-  existingConcepts: readonly Concept[];
-  knownTerms: readonly string[];
-  metaPrompt: MetaPromptConfig;
-  config: PipelineConfig;
-  apiKeys: ApiKeys;
-  signal: AbortSignal;
-}): Promise<DiscourseExtractionResult> {
+const defaultExtractConcepts: ExtractConceptsFn = async (params) => {
   if (params.config.triggerProvider === "gemini-discourse") {
     return extractDiscourseConceptsGemini({
       window: params.window,
       existingConcepts: params.existingConcepts,
       knownTerms: params.knownTerms,
+      level: params.level,
       metaPrompt: params.metaPrompt,
       model: params.config.triggerModel,
       apiKey: params.apiKeys.geminiApiKey,
@@ -142,35 +139,17 @@ async function defaultExtractConcepts(params: {
     window: params.window,
     existingConcepts: params.existingConcepts,
     knownTerms: params.knownTerms,
+    level: params.level,
     metaPrompt: params.metaPrompt,
     model: params.config.triggerModel,
     apiKey: params.apiKeys.openaiApiKey,
     baseUrl: params.apiKeys.openaiBaseUrl,
     signal: params.signal,
   });
-}
+};
 
-async function defaultStreamConceptGloss(params: {
-  concept: Concept;
-  context: string;
-  config: PipelineConfig;
-  apiKeys: ApiKeys;
-  threshold: number;
-  lang: LangPref;
-  metaPrompt: MetaPromptConfig;
-  signal: AbortSignal;
-  onDelta: (delta: string) => void;
-  onDone: (meta: {
-    text?: string;
-    ttftMs: number;
-    totalMs: number;
-    inputTokens?: number;
-    outputTokens?: number;
-  }) => void;
-  onError: (msg: string) => void;
-}): Promise<void> {
-  const { concept, context, config, apiKeys, threshold, metaPrompt, signal } = params;
-  const level = levelFromThreshold(threshold);
+const defaultStreamConceptGloss: StreamConceptGlossFn = async (params) => {
+  const { concept, context, config, apiKeys, level = "L1", metaPrompt, signal } = params;
   // Present the canonical bilingual concept cleanly so Stage 3 explains the true concept (never rationalizes a typo)
   const canonicalPhrase =
     concept.canonicalEn && concept.canonicalZh
@@ -196,6 +175,7 @@ async function defaultStreamConceptGloss(params: {
         domain: concept.domain,
         level,
         lang: bilingualLang,
+        preferredLang: params.lang,
         metaPrompt,
         model: config.glosserModel,
         apiKey: apiKeys.geminiApiKey,
@@ -210,6 +190,7 @@ async function defaultStreamConceptGloss(params: {
         domain: concept.domain,
         level,
         lang: bilingualLang,
+        preferredLang: params.lang,
         metaPrompt,
         model: config.glosserModel,
         apiKey: apiKeys.openaiApiKey,
@@ -224,6 +205,7 @@ async function defaultStreamConceptGloss(params: {
         domain: concept.domain,
         level,
         lang: bilingualLang,
+        preferredLang: params.lang,
         metaPrompt,
         model: config.glosserModel,
         apiKey: "",
@@ -244,7 +226,7 @@ async function defaultStreamConceptGloss(params: {
     if (signal.aborted) return;
     params.onError(err instanceof Error ? err.message : String(err));
   }
-}
+};
 
 /**
  * Authoritative semantic pipeline controller for Architecture E.
@@ -265,6 +247,7 @@ export class PipelineController {
   private config: PipelineConfig;
   private apiKeys: ApiKeys;
   private threshold: number;
+  private level: AudienceLevel;
   private lang: LangPref;
   private knownTerms: string[];
   private knownKeys: Set<string>;
@@ -295,6 +278,7 @@ export class PipelineController {
     this.config = options.config;
     this.apiKeys = options.apiKeys;
     this.threshold = options.threshold;
+    this.level = options.level ?? "L1";
     this.lang = options.lang;
     this.knownTerms = [...options.knownTerms];
     this.knownKeys = new Set(options.knownTerms.map(normalizeConceptKey).filter(Boolean));
@@ -392,6 +376,7 @@ export class PipelineController {
     config?: PipelineConfig;
     apiKeys?: ApiKeys;
     threshold?: number;
+    level?: AudienceLevel;
     lang?: LangPref;
     knownTerms?: string[];
     metaPrompt?: MetaPromptConfig;
@@ -414,6 +399,7 @@ export class PipelineController {
       this.config = patch.config;
     }
     if (patch.apiKeys) this.apiKeys = patch.apiKeys;
+    if (patch.level !== undefined) this.level = patch.level;
     if (patch.threshold !== undefined && patch.threshold !== this.threshold) {
       const lowered = patch.threshold < this.threshold;
       this.threshold = patch.threshold;
@@ -555,6 +541,7 @@ export class PipelineController {
           status: "confirmed",
           gloss: g
             ? {
+                level: g.level,
                 en: parsedGloss?.en ?? "",
                 zh: parsedGloss?.zh ?? "",
                 formatted: g.gloss,
@@ -596,6 +583,7 @@ export class PipelineController {
       doc: this.doc,
       registry: this.registry,
       threshold: this.threshold,
+      level: this.level,
       lang: this.lang,
       knownKeys: this.knownKeys,
     });
@@ -817,6 +805,7 @@ export class PipelineController {
         window,
         existingConcepts: this.registry.concepts,
         knownTerms: this.knownTerms,
+        level: this.level,
         metaPrompt: this.metaPrompt,
         config: runConfig,
         apiKeys: runApiKeys,
@@ -841,6 +830,7 @@ export class PipelineController {
       const applied = applyDiscourseConceptPlan(this.registry, this.doc, result.plan, {
         revisableSegmentIds: window.revisableSegmentIds,
         extractedSegmentStatuses,
+        extractedSegmentRevisions: window.snapshotRevisions,
         knownKeys: this.knownKeys,
         triggerLatencyMs: result.latencyMs,
         triggerProvider: result.provider,
@@ -917,6 +907,7 @@ export class PipelineController {
     const launchedConfig: PipelineConfig = { ...this.config };
     const launchedProvider = launchedConfig.glosserProvider;
     const launchedModel = launchedConfig.glosserModel;
+    const level = this.level;
 
     const ac = new AbortController();
     this.glossAborts.set(conceptId, ac);
@@ -925,6 +916,7 @@ export class PipelineController {
       conceptId,
       launchedProvider,
       launchedModel,
+      level,
     );
 
     const p = this.streamGlossFn({
@@ -933,6 +925,7 @@ export class PipelineController {
       config: launchedConfig,
       apiKeys: this.apiKeys,
       threshold: this.threshold,
+      level,
       lang: this.lang,
       metaPrompt: this.metaPrompt,
       signal: ac.signal,
@@ -942,6 +935,7 @@ export class PipelineController {
           const nextFormatted = (prev?.formatted ?? "") + delta;
           const parsed = parseBilingualGloss(nextFormatted);
           return {
+            level,
             en: parsed.en,
             zh: parsed.zh,
             formatted: nextFormatted,
@@ -959,6 +953,7 @@ export class PipelineController {
           const finalFormatted = prev?.formatted || meta.text || "";
           const parsed = parseBilingualGloss(finalFormatted);
           return {
+            level,
             en: parsed.en || prev?.en || "",
             zh: parsed.zh || prev?.zh || "",
             formatted: finalFormatted,
@@ -992,6 +987,7 @@ export class PipelineController {
         if (runEpoch !== this.epoch || ac.signal.aborted) return;
         this.glossAborts.delete(conceptId);
         this.registry = updateConceptGloss(this.registry, conceptId, (prev) => ({
+          level,
           en: prev?.en ?? "",
           zh: prev?.zh ?? "",
           formatted: prev?.formatted ?? "",

@@ -1,6 +1,7 @@
 import type { Domain, ScoredSpan, TriggerResult } from "../../types";
 import type { StreamGlossParams, StreamGlossResult } from "./openai";
 import { detectEffectiveLang } from "./prompts";
+import { offlineCue } from "../offlineCues";
 
 const DEMO_GLOSSES: Record<string, { zh: string; en: string }> = {
   "kv cache": {
@@ -163,21 +164,23 @@ export function extractTermsMock(text: string): TriggerResult {
   };
 }
 
+export function offlineDefinition(phrase: string) {
+  const key = phrase.trim().toLowerCase();
+  return Object.hasOwn(DEMO_GLOSSES, key) ? DEMO_GLOSSES[key] : offlineCue(phrase);
+}
+
 export async function streamGlossMock(params: StreamGlossParams): Promise<StreamGlossResult> {
   const t0 = performance.now();
-  const key = params.phrase.trim().toLowerCase();
-  const hit = DEMO_GLOSSES[key];
-  const zhText =
-    hit?.zh ??
-    `${params.phrase} 是 ${params.domain} 语境下的关键专业概念，用于刻画当前讨论的核心机制与性能权衡。`;
-  const enText =
-    hit?.en ??
-    `${params.phrase} is a specialized ${params.domain} concept describing the core mechanism and tradeoff discussed here.`;
+  const hit = offlineDefinition(params.phrase);
+  const zhText = hit?.zh ?? "暂无离线释义。可以查看原文了解语境。";
+  const enText = hit?.en ?? "No offline definition available. See the source transcript for context.";
 
   let finalStr: string;
   let step: number;
   if (params.lang === "AUTO") {
-    finalStr = `EN: ${enText}\nZH: ${zhText}`;
+    finalStr = params.preferredLang === "ZH"
+      ? `ZH: ${zhText}\nEN: ${enText}`
+      : `EN: ${enText}\nZH: ${zhText}`;
     step = 6;
   } else {
     const effLang = detectEffectiveLang(params.lang, params.context);

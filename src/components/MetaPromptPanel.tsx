@@ -58,7 +58,7 @@ export function MetaPromptPanel({
       ref={panelRef}
       role="dialog"
       aria-label="Glossing Meta-Prompt Tuning"
-      className="absolute left-3 right-3 top-[62px] z-40 mx-auto max-w-3xl rounded-[var(--gs-radius-modal)] border border-[var(--gs-border)] bg-[var(--gs-surface)] p-5 shadow-[var(--gs-shadow-lg)] sm:left-4 sm:right-auto sm:w-[660px]"
+      className="absolute left-3 right-3 top-[62px] z-40 mx-auto max-h-[calc(100dvh-76px)] overflow-y-auto max-w-3xl rounded-[var(--gs-radius-modal)] border border-[var(--gs-border)] bg-[var(--gs-surface)] p-5 shadow-[var(--gs-shadow-lg)] sm:left-4 sm:right-auto sm:w-[660px]"
     >
       <div className="flex items-start justify-between gap-3">
         <div>

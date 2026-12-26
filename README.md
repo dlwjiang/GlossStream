@@ -1,40 +1,52 @@
 # GlossStream 语注流
 
-Real-time bilingual (**English / Mandarin Chinese code-switching**) technical talk companion built on a **modular 3-stage hybrid pipeline** — pair a **$0 local browser ONNX phrase trigger (`GlossTrigger-v2`)** with toggleable **OpenAI (ChatGPT)** and **Google Gemini** streaming models.
+GlossStream follows English and Mandarin speech. It keeps the speaker’s words in view, offers a short explanation when a connection is easy to miss and collects details for later.
 
-## Architecture
-
-1. **Stage 1 — Speech / Input (ASR)**
-   - **OpenAI Live Transcribe (`gpt-live-transcribe`, `$0.017/min`)**: True real-time 24 kHz PCM16 WebSocket streaming over OpenAI Realtime (`wss://api.openai.com/v1/realtime?intent=transcription`, automatically proxied by `npm run dev` when using `.env`), plus **`gpt-transcribe`** (`$0.0045/min`) for REST chunks and uploaded audio files.
-   - **Browser Web Speech API** (`$0`, `zh-CN` / `en-US`, ~150 ms live interims)
-   - **Google Gemini Audio** (`gemini-3.5-flash-lite`, `gemini-3.6-flash`) via inline 16 kHz WAV chunks
-   - **Live Talk Simulator** (`$0`, built-in progressive EN/ZH talks including the café `"yield"` polysemy stress test)
-2. **Stage 2 — Context-Aware Phrase Trigger & Depth Scorer**
-   - **`GlossTrigger-v2` Local ONNX ([`dlwj/glosstrigger-v2`](https://huggingface.co/dlwj/glosstrigger-v2))**: `$0`, **`42.59 MB`** pure-op W8 INT8 single-file ONNX (`15L` `mmBERT-small`, `38,579`-token EN+ZH BPE vocab, `ir_version=9`, **`9.67 ms`** Apple Silicon / **`11.54 ms`** Linux CPU, `1.000000` JS↔Python parity), cached in 16 MB IndexedDB chunks, continuous difficulty depth `d ∈ [0, 1]` for `<1 ms` Audience Depth slider re-filtering, and hard same-sentence polysemy suppression (`5.0%` trap FP on `Hard-Mixed-Polysemy-40`, `92.53%` streaming prefix stability, catches `distributed lock` & `tail latency` while suppressing café `yield` at `d=0.0472`).
-   - **Cloud A/B Baseline**: Switch Stage 2 to **OpenAI** (`gpt-6-luna`, `gpt-5.4-nano`, `gpt-5.4-mini` with `reasoning_effort: "none"`) or **Gemini** (`gemini-3.5-flash-lite`, `gemini-3.6-flash`) to compare latency, tokens, and `$/hr` live.
-   - **Offline Heuristic Demo**: `$0` zero-key fallback.
-3. **Stage 3 — Streaming 1-Sentence Contextual Glosser (SSE)**
-   - **OpenAI Chat Completions SSE** (`gpt-6-luna` `$0.10/$0.50`, `gpt-5.4-nano` `$0.20/$1.25`, `gpt-5.4-mini` — all with `reasoning_effort: "none"` for minimal TTFT)
-   - **Google Gemini SSE** (`gemini-3.5-flash-lite` `<0.5s` TTFT with `thinkingLevel: "MINIMAL"`, `gemini-3.6-flash`, `gemini-3.8-flash`)
-   - **Offline Demo SSE** (`$0`)
-
-## Quick Start
+## Try it
 
 ```bash
-cp .env.example .env   # optional: add OPENAI_API_KEY and/or GEMINI_API_KEY
 npm install
 npm run dev
 ```
 
-- **One command (`npm run dev`):** Automatically proxies any `OPENAI_API_KEY` / `GEMINI_API_KEY` found in `.env` (or `.env.local`) without needing a second terminal or exposing keys in browser `localStorage`.
-- **Or paste in UI:** Leave `.env` blank and click **API Keys** in the header to save keys in `localStorage` (works on static deployments too).
-- **Or Zero-Key Demo:** Works immediately with no keys at all.
+**Try a conversation** plays a short checkout story in English or Mandarin. Choose **Long talk · 中英** for 25 code-switched passages with 97 notes. Both are scripted text replays that work without a microphone or API keys. Use **Settings → Pipeline & models → Simulate** to exercise the selected live pipeline with sample speech instead. Cloud stages can incur charges during simulation.
 
-## Verification & Tests
+For a real talk, check the selected providers, get permission to capture speech and choose **Start Mic**. You can also type a sentence. Starting live input from a scripted demo starts a fresh session.
+
+## Listen and review
+
+- **Cues** controls automatic interruptions. Off leaves notes available on request. Essential, Balanced and More leave at least 20, 12 and 5 seconds respectively between new cues. Balanced is the default.
+- **EN**, **中文** and **Both** control explanations. Spoken words stay in their original language. The first visit uses 中文 for Chinese browser locales and EN otherwise. Existing language choices are preserved.
+- **Settings → Explanation style** changes future AI notes. Plain, Practical and Expert are independent of cue frequency. Scripted and offline notes use fixed wording.
+- Tap a phrase or cue to hold a note. **Simpler** asks for a brief explanation. **Source transcript** shows what the answer was based on. **Catch me up** works even if no terms were detected. Scroll up or open Notes to pause automatic cues. **Back to live** returns to the latest speech without playing a backlog.
+- **Save** bookmarks a note for the session. **I know this** hides the concept until you restore it under **Known** or start a new session. **Notes** lets you filter or search a snapshot. **View map** shows the matching completed notes beside or below the transcript.
+- **Room display** enlarges the shared transcript and removes personal actions. It changes the view on this device only. Each independent listener needs their own input. There is no presenter-to-phone sync.
+- **Settings → Clear session** stops input and clears the transcript, notes, bookmarks, new Known choices and session statistics. Reloading also discards session notes.
+
+## Processing and privacy
+
+The initial preset uses a local phrase detector and offline definitions. The standalone demos do not require a model download. Live use of GlossTrigger-v2 downloads [the local ONNX model](https://huggingface.co/dlwj/glosstrigger-v2) and caches it in IndexedDB. The built-in phrase list runs while it loads or if loading fails. Mic input with the simulator preset uses the browser’s speech recognition, which may send audio to its own service.
+
+Cloud processing is optional. Set `OPENAI_API_KEY` or `GEMINI_API_KEY` in a local `.env` or `.env.local` using `.env.example` as a guide. The development proxy detects keys. Choose the desired preset in Settings. Configured keys alone do not switch providers. Keys entered under **API Keys** and your preferences are saved in browser local storage. Check any custom endpoints before use.
+
+The selected speech service receives microphone or uploaded audio. Cloud extractors and glossers can receive transcripts, context and custom guidance. The OpenAI and Gemini Discourse presets use overlapping transcript windows, exact evidence checks and a bilingual concept registry. A brief cue can accompany the extraction. A separate full note can finish later. Legacy single-pass and phrase glossing routes can also supply a short cue with their existing requests.
+
+**Catch me up** and **Simpler** stay out of the transcript. A cloud request sends up to 720 recent transcript characters to the selected glosser. Simpler can also send the phrase and up to 320 characters of its previous explanation. Provider charges and data policies apply. Local help uses scripted recaps, a matching short explanation or a labeled quote. Bookmarks and new Known choices stay in the current session. Previously saved known terms from older versions still affect the underlying pipeline until restored.
+
+## Timing and evaluation
+
+[The scheduler](src/lib/listener.ts) considers anchored offers from the latest two utterances, skips offers more than eight seconds old and allows up to nine seconds to read the current cue. It waits for confirmed evidence on the Discourse path. Very long partial transcripts or a slow provider can leave a useful explanation in Notes without a live cue.
+
+**Stats** counts selected and skipped cue offers. The delay starts when the local transcript contains the end of a phrase and stops at cue selection. It excludes earlier microphone and transcription delay. The scripted demos use simulated timings.
+
+Read the [design system](DESIGN_SYSTEM.md) and [listening study](LISTENING_STUDY.md) for the design assumptions, replay results and human checks.
+
+## Verification
 
 ```bash
 npx tsc --noEmit
 npm test
 npm run build
-npm run verify:model  # Downloads dlwj/glosstrigger-v2 and verifies Node ORT parity + cafe polysemy
 ```
+
+The tests use synthetic speech, scripted playback and mocked service responses. The optional `npm run verify:model` downloads GlossTrigger-v2 for model parity and polysemy checks.

@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronUp, RotateCcw } from "lucide-react";
+import type { CueStats } from "../lib/listener";
 import type { AggregatedTelemetry } from "../lib/pricing";
 import { StatusDot } from "./ui/DesignPrimitives";
 
 interface TelemetryBarProps {
   stats: AggregatedTelemetry;
+  cues: CueStats;
   knownTerms: string[];
   onRestoreKnown: (termKey: string) => void;
   isMicActive?: boolean;
@@ -13,6 +15,7 @@ interface TelemetryBarProps {
 
 export function TelemetryBar({
   stats,
+  cues,
   knownTerms,
   onRestoreKnown,
   isMicActive = false,
@@ -109,8 +112,15 @@ export function TelemetryBar({
           id="gs-stats-popover"
           role="region"
           aria-label="Session telemetry details"
-          className="absolute bottom-full right-4 z-40 mb-2 w-[520px] max-w-[calc(100vw-32px)] rounded-[var(--gs-radius-card)] border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 shadow-[var(--gs-shadow-md)] sm:right-6"
+          className="absolute bottom-full right-4 z-40 mb-2 w-[520px] max-h-[75dvh] overflow-y-auto max-w-[calc(100vw-32px)] rounded-[var(--gs-radius-card)] border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 shadow-[var(--gs-shadow-md)] sm:right-6"
         >
+          <div className="mb-4 border-b border-[var(--gs-border-subtle)] pb-3 text-[12px] text-[var(--gs-ink-muted)]">
+            <p className="font-medium text-[var(--gs-ink-1)]">Live cues</p>
+            <p className="mt-1">{cues.shown} shown · {cues.skipped} skipped</p>
+            {cues.medianMs !== null && (
+              <p>From phrase in transcript to cue selection · median {cues.medianMs} ms · p90 {cues.p90Ms} ms</p>
+            )}
+          </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
               <p className="text-[12px] font-medium text-[var(--gs-ink-1)]">Performance</p>
@@ -204,7 +214,7 @@ export function TelemetryBar({
         </div>
 
         <div className="flex shrink-0 items-center gap-4">
-          <span className="inline-flex items-center gap-1.5">
+          <span className="hidden items-center gap-1.5 sm:inline-flex">
             <span>Session</span>
             <span className="font-mono-tabular text-[11px] font-medium text-[var(--gs-ink-1)]">
               ${stats.totalCostUsd.toFixed(4)}
