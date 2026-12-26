@@ -115,7 +115,7 @@ export function TelemetryBar({
           className="absolute bottom-full right-4 z-40 mb-2 w-[520px] max-h-[75dvh] overflow-y-auto max-w-[calc(100vw-32px)] rounded-[var(--gs-radius-card)] border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 shadow-[var(--gs-shadow-md)] sm:right-6"
         >
           <div className="mb-4 border-b border-[var(--gs-border-subtle)] pb-3 text-[12px] text-[var(--gs-ink-muted)]">
-            <p className="font-medium text-[var(--gs-ink-1)]">Live cues</p>
+            <p className="font-medium text-[var(--gs-ink-1)]">Timed cues in Focus and Room display</p>
             <p className="mt-1">{cues.shown} shown · {cues.skipped} skipped</p>
             {cues.medianMs !== null && (
               <p>From phrase in transcript to cue selection · median {cues.medianMs} ms · p90 {cues.p90Ms} ms</p>

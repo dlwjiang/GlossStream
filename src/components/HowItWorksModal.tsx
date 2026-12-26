@@ -35,7 +35,7 @@ function Walkthrough({ onClose, language }: Omit<HowItWorksModalProps, "isOpen">
       onClose={onClose}
       titleId="how-it-works-title"
       title="How GlossStream works"
-      subtitle="Try the controls here. This example runs on your device."
+      subtitle="Try Focus here. This example runs on your device."
       bodyClassName="px-4 py-4 sm:px-7"
       footer={
         <>
@@ -46,6 +46,10 @@ function Walkthrough({ onClose, language }: Omit<HowItWorksModalProps, "isOpen">
         </>
       }
     >
+      <p className="mb-3 text-sm leading-relaxed">
+        By default, <strong>Cards</strong> links phrases to notes and <strong>Both</strong> shows English and Chinese together.
+        Choose <strong>Focus</strong> for one brief cue at a time.
+      </p>
       <nav className="grid grid-cols-2 gap-1 sm:grid-cols-4" aria-label="Walkthrough">
         {DEMO_STEPS.map((s, i) => (
           <Button key={s.id} onClick={() => dispatch({ type: "SELECT", step: s.id })}
@@ -83,9 +87,15 @@ function Walkthrough({ onClose, language }: Omit<HowItWorksModalProps, "isOpen">
         {step !== "recap" && <Button onClick={recap}><RotateCcw size={14} /> Catch me up</Button>}
       </div>
       <p role="status" className="text-[15px] leading-relaxed">{hint}</p>
+      {step === "listen" && (
+        <p className="mt-3 text-sm leading-relaxed">
+          <strong>Try a conversation</strong> plays the original 25-passage talk.
+          Choose <strong>Load full transcript instantly</strong> on the welcome screen or under <strong>Samples</strong> after input stops.
+        </p>
+      )}
       <p className="mt-3 text-[13px] leading-relaxed text-[var(--gs-ink-muted)]">
-        In a live session, cloud help sends an excerpt to the selected provider. For a shared screen,
-        choose Room display in Settings to hide personal controls and notes.
+        Adjust cue timing for Focus and Room display in Settings. Room display hides personal controls and notes.
+        In a live session, cloud help sends an excerpt to the selected provider.
       </p>
     </ModalShell>
   );

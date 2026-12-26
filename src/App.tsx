@@ -5,10 +5,11 @@ import { HowItWorksModal } from "./components/HowItWorksModal";
 import { MetaPromptPanel } from "./components/MetaPromptPanel";
 import { PipelineToolbar } from "./components/PipelineToolbar";
 import { ListeningStage } from "./components/ListeningStage";
-import { EMPTY_CUE_STATS } from "./lib/listener";
+import { Button, ModalShell } from "./components/ui/DesignPrimitives";
+import { EMPTY_CUE_STATS, speechLocale } from "./lib/listener";
 import { offlineCue } from "./lib/offlineCues";
 import { TelemetryBar } from "./components/TelemetryBar";
-import { type LiveAudioSignal } from "./components/LiveWaveformBar";
+import { LiveWaveformBar, type LiveAudioSignal } from "./components/LiveWaveformBar";
 import { normalizeConceptKey } from "./lib/conceptRegistry";
 import { buildDemo, DemoTalkStreamer, type DemoScript } from "./lib/demoFixtures";
 import { filterSpansForThreshold, sharedGlossTriggerEngine } from "./lib/glosstrigger";
@@ -28,7 +29,7 @@ import {
   transcribeGemini,
 } from "./lib/providers/gemini";
 import { GeminiLiveTranscriber } from "./lib/providers/geminiLive";
-import { extractTermsMock, offlineDefinition, streamGlossMock } from "./lib/providers/mock";
+import { extractTermsMock, mergeOfflineSpans, offlineDefinition, offlineLabels, streamGlossMock } from "./lib/providers/mock";
 import {
   extractTermsOpenAI,
   streamGlossOpenAI,
@@ -87,6 +88,7 @@ export function App() {
   const [knownTerms, setKnownTerms] = useState<string[]>(() => loadKnownTerms());
   const [metaPrompt, setMetaPrompt] = useState<MetaPromptConfig>(() => loadMetaPrompt());
   const initialPrefs = useMemo(() => loadPrefs(), []);
+  const [view, setView] = useState(initialPrefs.view);
   const [frequency, setFrequency] = useState<CueFrequency>(initialPrefs.frequency);
   const [level, setLevel] = useState<AudienceLevel>(initialPrefs.level);
   const [room, setRoom] = useState(false);
@@ -104,6 +106,7 @@ export function App() {
   const uploadRef = useRef<AbortController | null>(null);
   const [isSimulating, setIsSimulating] = useState(false);
   const [isDemoStreaming, setIsDemoStreaming] = useState(false);
+  const [pendingDemo, setPendingDemo] = useState<DemoScript | "full" | null>(null);
   const [displaySource, setDisplaySource] = useState<"live" | "demo">("live");
   const [isMicActive, setIsMicActive] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
@@ -317,8 +320,8 @@ export function App() {
   useEffect(() => {
     levelRef.current = level;
     languageRef.current = lang;
-    savePrefs({ frequency, level, lang });
-  }, [frequency, level, lang]);
+    savePrefs({ view, frequency, level, lang });
+  }, [view, frequency, level, lang]);
 
   const recordTelemetry = useCallback((ev: Omit<TelemetryEvent, "timestamp">) => {
     const stamped: TelemetryEvent = { ...ev, timestamp: Date.now() };
@@ -381,8 +384,12 @@ export function App() {
     setBannerError(null);
   }, [cancelSession]);
 
-  const beginLive = useCallback(() => {
-    if (displaySourceRef.current === "demo") resetSession("live");
+  const beginLive = useCallback((sample = false) => {
+    const previous = utterancesRef.current;
+    const justSamples = previous.length > 0 && previous.every(u => u.id.startsWith("sample_"));
+    if (displaySourceRef.current === "demo" || (!sample && justSamples)) {
+      resetSession("live");
+    }
     return sessionEpochRef.current;
   }, [resetSession]);
 
@@ -422,7 +429,9 @@ export function App() {
         }
         const res = await sharedGlossTriggerEngine.score(text, 0.0, 0.4);
         return {
-          spans: res.spans,
+          spans: cfg.glosserProvider === "mock"
+            ? mergeOfflineSpans(text, filterSpansForThreshold(res.spans, DETECTION_FLOOR))
+            : res.spans,
           domain: res.domain,
           latencyMs: res.latencyMs,
           provider: "glosstrigger-v2",
@@ -511,6 +520,7 @@ export function App() {
         id: entryId,
         key,
         phrase: span.phrase,
+        ...(cfg.glosserProvider === "mock" && offlineLabels(span.phrase)),
         cue: cfg.glosserProvider === "mock" ? offlineCue(span.phrase) : undefined,
         context,
         utteranceId,
@@ -620,7 +630,7 @@ export function App() {
     async (utteranceId: string, text: string, isPartial: boolean, asrLatencyMs?: number) => {
       const cleaned = text.trim();
       if (!cleaned) return;
-      const epoch = beginLive();
+      const epoch = beginLive(utteranceId.startsWith("sample_"));
       setBannerError(null);
 
       const triggerProvider = configRef.current.triggerProvider;
@@ -731,7 +741,8 @@ export function App() {
             if (!isPartial) {
               void triggerGlossForSpan(utteranceId, cleaned, trig.domain, sp, recentContextSnapshot);
             } else if (
-              trig.provider === "glosstrigger-v2" &&
+              (trig.provider === "glosstrigger-v2" ||
+                (trig.provider === "mock" && configRef.current.glosserProvider === "mock")) &&
               sp.end <= cleaned.length - 4 &&
               sp.conf >= 0.55
             ) {
@@ -1217,6 +1228,7 @@ export function App() {
       onLevel: (rms: number) => {
         if (!isCurrent()) return;
         audioSignalRef.current.rms = rms;
+        audioSignalRef.current.rmsAt = performance.now();
         setMicLevel(rms);
       },
       onError: (msg: string) => {
@@ -1240,7 +1252,7 @@ export function App() {
       waveformTapRef.current = new MicWaveformTap();
       let interimId = `ws_${Date.now()}`;
       webSpeechRef.current.start({
-        lang: cfg.asrProvider === "webspeech" ? cfg.asrModel : languageRef.current === "EN" ? "en-US" : "zh-CN",
+        lang: speechLocale(cfg, navigator.language),
         onInterim: (txt) => schedulePartial(interimId, txt, 80),
         onFinal: (txt) => {
           if (!isCurrent()) return;
@@ -1349,8 +1361,13 @@ export function App() {
 
   const handleClear = useCallback(() => resetSession("live"), [resetSession]);
 
-  const handleDemo = useCallback((script?: DemoScript) => {
-    if (isDemoStreaming) {
+  const handleDemo = useCallback((script?: DemoScript | "full", replace = false) => {
+    if (!replace && displaySourceRef.current === "live" &&
+        utterancesRef.current.some(u => !u.id.startsWith("sample_"))) {
+      setPendingDemo(script ?? "long");
+      return;
+    }
+    if (isDemoStreaming && !script) {
       demoStreamerRef.current?.stop();
       setIsDemoStreaming(false);
       setUtterances((prev) =>
@@ -1369,6 +1386,13 @@ export function App() {
 
     resetSession("demo");
     setPipelineOpen(false);
+    if (script === "full") {
+      if (!isDemoStreaming) demoScriptRef.current = "long";
+      const full = buildDemo(demoScriptRef.current);
+      setUtterances(full.utterances);
+      setGlosses(full.glosses);
+      return;
+    }
     if (script) demoScriptRef.current = script;
     if (!demoStreamerRef.current) {
       demoStreamerRef.current = new DemoTalkStreamer();
@@ -1485,6 +1509,8 @@ export function App() {
           setMetaPromptOpen(false);
         }}
         frequency={frequency}
+        view={view}
+        onViewChange={setView}
         onFrequencyChange={setFrequency}
         level={level}
         onLevelChange={setLevel}
@@ -1574,6 +1600,7 @@ export function App() {
         </div>
       )}
 
+      {isMicActive && <LiveWaveformBar isActive signalRef={audioSignalRef} room={room} />}
       <main className="flex min-h-0 flex-1 flex-col">
         <ListeningStage
           key={session + displaySource}
@@ -1583,6 +1610,7 @@ export function App() {
           phraseColorMap={phraseColorMap}
           metaPrompt={metaPrompt}
           frequency={frequency}
+          view={view}
           language={lang}
           room={room}
           obscured={pipelineOpen || metaPromptOpen || keysOpen || howItWorksOpen}
@@ -1596,9 +1624,11 @@ export function App() {
           isUploading={isUploading}
           isDemoStreaming={isDemoStreaming}
           isSimulating={isSimulating}
-          audioSignalRef={audioSignalRef}
           onToggleSimulate={handleToggleSimulate}
           onDemo={handleDemo}
+          onLoadFullTranscript={() => handleDemo("full")}
+          onOpenPipeline={() => { setPipelineOpen(true); setMetaPromptOpen(false); }}
+          onSample={txt => void processUtterance(`sample_${Date.now()}`, txt, false)}
           onSubmitText={(txt) => void processUtterance(`txt_${Date.now()}`, txt, false)}
         />
       </main>
@@ -1626,6 +1656,22 @@ export function App() {
       />
 
       <HowItWorksModal isOpen={howItWorksOpen} language={lang} onClose={() => setHowItWorksOpen(false)} />
+      <ModalShell
+        isOpen={pendingDemo !== null}
+        onClose={() => setPendingDemo(null)}
+        titleId="start-demo-title"
+        title="Start a new demo?"
+        maxWidthClass="max-w-md"
+        footer={<>
+          <Button variant="ghost" onClick={() => setPendingDemo(null)}>Keep session</Button>
+          <Button variant="primary" onClick={() => {
+            if (pendingDemo) handleDemo(pendingDemo, true);
+            setPendingDemo(null);
+          }}>Start demo</Button>
+        </>}
+      >
+        Starting the demo will clear your current transcript and saved notes.
+      </ModalShell>
     </div>
   );
 }

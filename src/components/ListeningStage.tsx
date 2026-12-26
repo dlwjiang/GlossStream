@@ -1,13 +1,13 @@
 import {
   Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
-  type MutableRefObject, type ReactNode,
+  type ReactNode,
 } from "react";
 import {
   ArrowDown, ArrowRight, Bookmark, BookOpen, Check, ChevronRight,
   CornerDownRight, Keyboard, Play, RotateCcw, Square, X,
 } from "lucide-react";
 import {
-  getMetaPromptPreset, normalizePhraseKey, type ApiKeys, type CueFrequency,
+  type ListeningView, normalizePhraseKey, type ApiKeys, type CueFrequency,
   type GlossEntry, type LangPref, type MetaPromptConfig, type PipelineConfig,
   type TelemetryEvent, type Utterance,
 } from "../types";
@@ -15,11 +15,12 @@ import { groupUtterancesIntoParagraphs } from "../lib/spatialCallouts";
 import type { DemoScript } from "../lib/demoFixtures";
 import { getGlossColor } from "../lib/glossColors";
 import {
-  CueScheduler, CUE_LIFETIME_MS, inputDestinations, noteTitle, readNote, supportedSpan,
+  anchoredNotes, CueScheduler, CUE_LIFETIME_MS, inputDestinations, translatedTitle, readNote, speechLocale,
   type CueStats, type PresentedCue,
 } from "../lib/listener";
 import { buildHelpContext, requestListenerHelp, shorterExplanation, type ListenerHelp } from "../lib/listenerHelp";
-import { LiveWaveformBar, type LiveAudioSignal } from "./LiveWaveformBar";
+import { SampleControls } from "./SampleControls";
+import { SpatialStage } from "./SpatialStage";
 import { Notebook } from "./Notebook";
 import { Button, IconButton } from "./ui/DesignPrimitives";
 
@@ -43,7 +44,10 @@ interface Props {
   isUploading: boolean;
   isDemoStreaming: boolean;
   isSimulating: boolean;
-  audioSignalRef: MutableRefObject<LiveAudioSignal>;
+  view: ListeningView;
+  onSample: (text: string) => void;
+  onLoadFullTranscript: () => void;
+  onOpenPipeline: () => void;
   onToggleSimulate: () => void;
   onDemo: (script?: DemoScript) => void;
   onSubmitText: (text: string) => void;
@@ -81,21 +85,21 @@ function EntryForm({ submit }: { submit: Props["onSubmitText"] }) {
   );
 }
 
-function Welcome({ onDemo, onSubmitText, metaPrompt, language, config }: Props) {
-  const mode = getMetaPromptPreset(metaPrompt.modeId);
+function Welcome({ onDemo, onSubmitText, onSample, metaPrompt, language, config, onLoadFullTranscript, onOpenPipeline }: Props) {
   const { audio, text } = inputDestinations(config);
+  const browserMic = config.asrProvider === "webspeech" || config.asrProvider === "simulator";
   const chinese = language === "ZH";
   const [expanded, setExpanded] = useState(false);
   return (
     <div className="editorial-scroll flex h-full flex-col items-center overflow-y-auto px-5">
-      <div className="my-auto flex w-full max-w-[590px] flex-col items-center py-9 text-center">
+      <div className="my-auto flex w-full max-w-[590px] flex-col items-center py-5 text-center sm:py-7">
         <h1 className="font-editorial text-[clamp(40px,5.2vw,64px)] leading-[1.06] tracking-[-0.025em]">
           Follow the conversation.
         </h1>
         <p className="mt-3 max-w-[410px] text-[16px] leading-relaxed text-[var(--gs-ink-muted)]">
-          Get a little context as you listen. Tap an underlined phrase for more.
+          See terms explained as you listen. Tap a highlighted phrase for more.
         </p>
-        <div className="my-8 w-full max-w-[492px] text-left">
+        <div className="my-4 w-full max-w-[492px] text-left sm:my-6">
           <p lang={chinese ? "zh" : "en"} className="text-[19px] leading-[1.65] sm:text-[21px]">
             {chinese ? "“我们的营收翻了一番，" : "“Our revenue doubled, but "}
             <button type="button" className="listen-term is-current" aria-expanded={expanded}
@@ -114,24 +118,15 @@ function Welcome({ onDemo, onSubmitText, metaPrompt, language, config }: Props) 
             {expanded ? <X size={16} /> : <ChevronRight size={17} />}
           </button>
         </div>
-        <div className="flex flex-wrap items-center justify-center gap-3">
-          <Button variant="secondary" size="md" onClick={() => onDemo(language === "ZH" ? "intro-zh" : "intro-en")}>
-            <Play size={14} /> Try a conversation
-          </Button>
-          <Button variant="ghost" size="md" onClick={() => onDemo("long")}>
-            Long talk · 中英
-          </Button>
-          <Button variant="ghost" size="md" onClick={() => onSubmitText(mode.sampleUtterance)}>
-            {mode.shortLabel} sample <ArrowRight size={14} />
-          </Button>
-        </div>
-        <div className="mt-7 w-full max-w-[460px]">
+        <SampleControls onDemo={onDemo} onSubmitText={onSample} language={language}
+          metaPrompt={metaPrompt} textDestination={text} onLoadFullTranscript={onLoadFullTranscript} />
+        <div className="mt-4 w-full max-w-[460px]">
           <EntryForm submit={onSubmitText} />
           <p className="mt-3 text-[13px] leading-relaxed text-[var(--gs-ink-muted)]">
-            The mic uses {audio}. {text
+            The mic uses {audio}{browserMic && ` (${speechLocale(config, globalThis.navigator?.language ?? "")})`}. {text
               ? "Live transcripts and typed text go to " + text + "."
-              : "Notes and cues run on this device."}{" "}
-            Change providers in Settings.
+              : "Notes use a limited on-device glossary."}{" "}
+            <button type="button" className="cursor-pointer underline underline-offset-2" onClick={onOpenPipeline}>Change providers</button>
           </p>
         </div>
       </div>
@@ -202,17 +197,17 @@ export function ListeningStage(props: Props) {
   const [background, setBackground] = useState(false);
   const populated = utterances.length > 0;
 
-  const notes = useMemo(() => {
-    const byId = new Map(utterances.map(u => [u.id, u]));
-    return glosses.filter(n => {
-      const source = byId.get(n.utteranceId);
-      return !n.provisional && !knownKeys.has(n.key) && source && supportedSpan(source, n);
-    });
-  }, [glosses, knownKeys, utterances]);
+  const cards = props.view === "cards" && !room;
+  const grounded = useMemo(() => anchoredNotes(utterances, glosses, knownKeys, demo),
+    [utterances, glosses, knownKeys, demo]);
+  const notes = useMemo(() => grounded.filter(n => !n.provisional), [grounded]);
+  const cardNotes = useMemo(() => cards
+    ? grounded.filter(n => !n.provisional || (n.canonicalEn && n.canonicalZh))
+    : notes, [cards, grounded, notes]);
   const byKey = useMemo(() => new Map(notes.map(n => [n.key, n])), [notes]);
-  const selected = notes.find(n => n.id === selectedId);
+  const selected = cardNotes.find(n => n.id === selectedId);
   const holding = !room && (!!selected || !!help);
-  const paused = holding || !following || background || review || composer || props.obscured;
+  const paused = cards || holding || !following || background || review || composer || props.obscured;
   const active = !paused && frequency !== "off" && cue ? byKey.get(cue.key) : undefined;
   const activeKey = room ? active?.key : selected?.key ?? active?.key;
   const blocks = useMemo(() => groupUtterancesIntoParagraphs(utterances), [utterances]);
@@ -240,7 +235,7 @@ export function ListeningStage(props: Props) {
     const el = transcript.current;
     if (!el || !following) return;
     el.scrollTop = el.scrollHeight;
-  }, [utterances, following, room, holding, composer]);
+  }, [utterances, following, room, holding, composer, cards]);
 
   useEffect(() => {
     const el = transcript.current;
@@ -249,7 +244,7 @@ export function ListeningStage(props: Props) {
     resize.observe(el);
     if (el.firstElementChild) resize.observe(el.firstElementChild);
     return () => resize.disconnect();
-  }, [following, populated]);
+  }, [following, populated, cards]);
 
   const closeHelp = useCallback(() => {
     request.current?.abort();
@@ -303,7 +298,15 @@ export function ListeningStage(props: Props) {
     setComposer(false);
     if (room) setFollowing(true);
     return () => request.current?.abort();
-  }, [language, room, config, demo]);
+  }, [room, config, demo, closeHelp]);
+
+  useEffect(() => {
+    // Re-render a held definition in place when the listener switches languages.
+    request.current?.abort();
+    setHelp(null);
+  }, [language]);
+
+  useLayoutEffect(() => setFollowing(true), [cards]);
 
   useEffect(() => {
     if (selectedId && !selected) closeHelp();
@@ -326,7 +329,7 @@ export function ListeningStage(props: Props) {
   }, [holding, review]);
 
   // Microphone level updates should not re-render the entire transcript.
-  const paragraphs = useMemo(() => blocks.map(group => (
+  const paragraphs = useMemo(() => cards ? null : blocks.map(group => (
     <p key={group[0].id}>
       {group.map((u, i) => (
         <Fragment key={u.id}>
@@ -337,14 +340,13 @@ export function ListeningStage(props: Props) {
         </Fragment>
       ))}
     </p>
-  )), [blocks, byKey, activeKey, room, select]);
+  )), [blocks, byKey, activeKey, room, select, cards]);
 
   if (!populated && !room && !isMicActive && !isDemoStreaming && !isSimulating && !isUploading) return <Welcome {...props} />;
   if (!populated) {
     return (
       <div className="m-auto w-full max-w-lg px-6 text-center">
         <h1 className="font-editorial text-4xl">{isMicActive ? "Listening…" : room ? "Ready to listen" : "Starting…"}</h1>
-        {!room && <LiveWaveformBar isActive={isMicActive} signalRef={props.audioSignalRef} className="mt-5 flex items-center gap-3" />}
       </div>
     );
   }
@@ -357,7 +359,12 @@ export function ListeningStage(props: Props) {
     ? "Uses a local explanation or the speaker’s words"
     : "Sends a short excerpt to " + providerLabel + ". Your request stays out of the transcript.";
   return (
-    <section className="gs-stage-paper listen-stage" data-room={room} data-holding={holding} data-frequency={frequency}>
+    <section className="gs-stage-paper listen-stage" data-room={room} data-holding={holding} data-frequency={cards ? "off" : frequency}>
+      {cards ? (
+        <SpatialStage utterances={utterances} glosses={cardNotes} phraseColorMap={phraseColorMap}
+          displayLang={language}
+          live={{ following, onFollowingChange: setFollowing, onOpen: select, activeKey, holding }} />
+      ) : (
       <div className="relative min-h-0">
         <div
           ref={transcript}
@@ -374,6 +381,7 @@ export function ListeningStage(props: Props) {
           <div className="listen-copy">{paragraphs}</div>
         </div>
       </div>
+      )}
 
       <div className="listen-slot editorial-scroll">
         <div className="listen-width">
@@ -381,9 +389,7 @@ export function ListeningStage(props: Props) {
             <div ref={details} tabIndex={-1} role="region" aria-label="Held explanation" className="listen-details editorial-scroll">
               <div className="listen-detail-header flex items-center justify-between gap-2">
                 <h2 className="min-w-0 break-words text-[17px] font-semibold">
-                  {selected ? noteTitle(selected, language) : "Catch me up"}
-                  {selected && language === "AUTO" && selected.canonicalZh && selected.canonicalZh !== selected.phrase &&
-                    <span lang="zh" className="ml-2 font-normal text-[var(--gs-ink-muted)]">{selected.canonicalZh}</span>}
+                  {selected ? translatedTitle(selected, language) : "Catch me up"}
                 </h2>
                 <Button size="sm" variant="secondary" onClick={live}>Back to live <ArrowDown size={13} /></Button>
               </div>
@@ -409,10 +415,13 @@ export function ListeningStage(props: Props) {
                       <p className="text-[13px] text-[var(--gs-ink-muted)]">Preparing full note…</p>}
                   </>
                 ) : (
-                  <p>{selected?.status === "streaming" ? "Preparing note…" : "No explanation available in this language."}</p>
+                  <p>{selected?.status === "streaming" ? "Preparing note…" :
+                    selected?.status === "error" ? "Couldn’t load the note. Check your provider settings." :
+                    "No explanation available in this language."}</p>
                 )}
               </div>
-              {selected && (
+              {selected?.provisional && <p className="text-sm text-[var(--gs-ink-muted)]">Checking speech…</p>}
+              {selected && !selected.provisional && (
                 <div className="flex flex-wrap items-center gap-1">
                   <Button size="sm" variant="secondary" title={helpHint}
                     onClick={() => {
@@ -446,7 +455,7 @@ export function ListeningStage(props: Props) {
           ) : active && cue ? (
             room ? (
               <div className="listen-cue">
-                <div><div className="listen-caption">{noteTitle(active, language)}</div>
+                <div><div className="listen-caption">{translatedTitle(active, language)}</div>
                   <Bilingual lang={language} text={cue.cue} />
                 </div>
               </div>
@@ -455,7 +464,7 @@ export function ListeningStage(props: Props) {
                 <span>
                   <span className="listen-caption">
                     <CornerDownRight size={15} style={{ color: getGlossColor(phraseColorMap.get(active.key) ?? 0).dot }} />
-                    {noteTitle(active, language)}
+                    {translatedTitle(active, language)}
                   </span>
                   <Bilingual lang={language} text={cue.cue} />
                 </span>
@@ -482,13 +491,19 @@ export function ListeningStage(props: Props) {
           </Button>
           <div className="ml-auto flex flex-wrap items-center gap-1">
             {isDemoStreaming ? (
-              <Button variant="danger-soft" onClick={() => props.onDemo()}><Square size={12} /> Stop demo</Button>
+              <>
+                <Button variant="ghost" onClick={props.onLoadFullTranscript}>Full transcript</Button>
+                <Button variant="danger-soft" onClick={() => props.onDemo()}><Square size={12} /> Stop demo</Button>
+              </>
             ) : isSimulating ? (
               <Button variant="danger-soft" onClick={props.onToggleSimulate}><Square size={12} /> Stop simulation</Button>
             ) : !isMicActive && !isUploading && (
               <>
                 <IconButton label="Add a sentence" active={composer}
                   onClick={() => { closeHelp(); setComposer(!composer); }}><Keyboard size={16} /></IconButton>
+                <SampleControls compact language={language} metaPrompt={props.metaPrompt}
+                  onDemo={props.onDemo} onLoadFullTranscript={props.onLoadFullTranscript}
+                  onSubmitText={props.onSample} textDestination={inputDestinations(config).text} />
                 {demo && <Button variant="ghost" title="Start a fresh sample session" onClick={() => props.onDemo()}>
                   <Play size={13} /> Replay
                 </Button>}
@@ -496,8 +511,11 @@ export function ListeningStage(props: Props) {
             )}
           </div>
           <p id="help-disclosure" className="w-full text-[12px] leading-snug text-[var(--gs-ink-muted)]">
-            {provider === "mock" ? "Catch me up and Simpler run on this device." :
+            {demo ? "Demo transcript and notes run on this device." :
+              provider === "mock" ? "Notes use a limited on-device glossary." :
               "Catch me up and Simpler send a short excerpt to " + providerLabel + "."}
+            {!demo && <>{" "}<button type="button" className="cursor-pointer underline underline-offset-2"
+              onClick={props.onOpenPipeline}>Change providers</button></>}
           </p>
           {composer && (
             <>

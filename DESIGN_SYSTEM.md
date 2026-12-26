@@ -2,15 +2,17 @@
 
 *Folio · Ink · Signal*
 
-The speaker leads. Keep the newest words and one short explanation together so listeners can look away and find their place again.
+The speaker leads. Keep each explanation connected to the words that prompted it so listeners can look away and find their place again.
 
 ## Live listening
 
-[ListeningStage](src/components/ListeningStage.tsx) reserves space for one cue directly below the newest speech. The transcript stays in place as cues appear and expire. Keep earlier paragraphs at full opacity.
+**Cards** is the default. [SpatialStage](src/components/SpatialStage.tsx) pairs marked phrases with numbered cards using 12 mineral colors and curved lines. Place cards in the margins when there is room and in a scrollable area below the transcript on narrow screens. Tapping either a phrase or its card opens the explanation.
 
-Show recognized text immediately. Never substitute or animate letters, numbers or Chinese characters. Underline phrases that have notes and preserve their font weight and spacing. Give the current phrase a warm wash and a cinnabar underline. Keep keyboard focus visible and respect reduced motion.
+In **Focus** and **Room display**, [ListeningStage](src/components/ListeningStage.tsx) reserves space for one timed cue directly below the newest speech. The transcript stays in place as cues appear and expire. Give the current phrase a warm wash and a cinnabar underline.
 
-### What earns a cue
+Show recognized text immediately. Keep earlier paragraphs at full opacity. Never substitute or animate letters, numbers or Chinese characters. Underline phrases that have notes and preserve their font weight and spacing. Keep keyboard focus visible and respect reduced motion.
+
+### Timed cues in Focus and Room display
 
 Answer one question that helps listeners follow the next thought. Clarify a reference, cause, comparison, meaning or consequence. Skip repetition, uncertain interpretations and explanations the speaker has already provided.
 
@@ -26,16 +28,16 @@ Answer one question that helps listeners follow the next thought. Clarify a refe
 
 | Automatic cues | Minimum gap between appearances |
 | --- | --- |
-| Off | Only on request |
+| Off | No timed cues |
 | Essential | 20 seconds |
 | Balanced, default | 12 seconds |
 | More | 5 seconds |
 
-Pause automatic cues while the listener reads a held note, scrolls back, reviews notes, types or leaves the tab. Discard skipped cues so returning to live speech starts fresh.
+Pause timed cues in Cards and while the listener reads a held note, scrolls back, reviews notes, types or leaves the tab. Discard skipped cues so returning to live speech starts fresh.
 
 ### Listener preferences
 
-- **Language** defaults to 中文 for Chinese browser locales and EN otherwise. **Both** stacks bilingual explanations. Preserve the spoken languages in the transcript.
+- **Both** stacks English and Chinese explanations by default. Offer **EN** and **中文** for readers who prefer one language. Preserve the spoken languages in the transcript.
 - **Explanation style** controls new AI notes independently of cue frequency. Offer Plain by default, plus Practical and Expert. Live cues stay short.
 - Move header preferences into Settings on smaller screens. Remember choices on this device.
 
@@ -45,7 +47,7 @@ Tap an underlined phrase or cue to hold its explanation while speech continues. 
 
 Keep help requests out of the transcript. Show whether help runs on device or sends an excerpt to OpenAI or Gemini. **Save** bookmarks a note for this session. **I know this** hides it for this session and **Known** restores it.
 
-[Notes](src/components/Notebook.tsx) freezes the list order for search and saved filters. **View map** opens a transcript snapshot with matching completed notes. [The map](src/components/SpatialStage.tsx) connects phrases to numbered notes using 12 mineral colors and curved lines. On narrow screens, tapping a phrase reveals its note below. **Back to live** returns to the newest speech.
+[Notes](src/components/Notebook.tsx) freezes the list order for search and saved filters. **View map** opens a snapshot in the Cards layout with matching completed notes. On narrow screens, tapping a phrase reveals its note below. **Back to live** returns to the newest speech.
 
 ## Room display
 
@@ -55,10 +57,11 @@ Keep help requests out of the transcript. Show whether help runs on device or se
 
 Use Instrument Serif for the wordmark and headings, Inter with PingFang SC, Hiragino Sans GB or Noto Sans SC for bilingual text, and JetBrains Mono for indices and measurements.
 
-| [Listening layout](src/listening.css) | Column width | Transcript | Cue |
+| [Listening layout](src/listening.css) | Column width | Transcript | Explanation |
 | --- | --- | --- | --- |
-| Personal | Up to 690px | 20–25px | 19px |
-| Phone | Available width with gutters | 19px | 17px |
+| Cards | Up to 620px | 19–20px | 15px |
+| Focus | Up to 690px | 20–25px | 19px |
+| Focus on phones | Available width with gutters | 19px | 17px |
 | Room | Up to 79vw or 1320px | 26–64px | 24–50px |
 
 Short windows use a more compact personal layout. Allow wrapping and scrolling for long phrases or bilingual text. Use 8px corners on controls, 14px on live explanations and 18px on dialogs. Keep shadows subtle.

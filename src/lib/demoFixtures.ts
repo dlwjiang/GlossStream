@@ -1,7 +1,11 @@
+import { offlineLabels } from "./termLabels";
 import { normalizePhraseKey, type Domain, type GlossEntry, type ListenerCue, type ScoredSpan, type Utterance } from "../types";
 
 interface DemoTermSeed {
   phrase: string;
+  // Script-specific meanings must stay separate from the general speech dictionary.
+  canonicalEn?: string;
+  canonicalZh?: string;
   depth: number;
   en: string;
   zh: string;
@@ -180,6 +184,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
       },
       {
         phrase: "FlashAttention",
+        canonicalZh: "分块注意力算法",
         depth: 0.76,
         en: "An IO-aware tiled attention kernel that keeps intermediate softmax blocks in fast on-chip SRAM instead of writing full attention matrices to HBM.",
         zh: "利用片上高速 SRAM 分块融合注意力计算、避免将庞大注意力矩阵写回显存的 IO 感知算子。",
@@ -253,8 +258,8 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
         phrase: "instrumental convergence",
         cue: { kind: "meaning", en: "Different goals can favor the same tactics.", zh: "目标不同，手段却可能相同。" },
         depth: 0.82,
-        en: "The tendency for goal-directed agents with very different final objectives to pursue similar intermediate subgoals like resource acquisition or self-preservation.",
-        zh: "工具性趋同，指不同终极目标的智能体往往会趋同追求获取资源或自我保护等中间子目标。",
+        en: "Two AIs with different goals might both seek more resources or try to stay running.",
+        zh: "哪怕两个 AI 的目标不同，它们也可能都想获得更多资源，或避免被关掉。",
       },
       {
         phrase: "reward hacking",
@@ -341,6 +346,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
     terms: [
       {
         phrase: "RoPE",
+        canonicalZh: "旋转位置编码",
         depth: 0.72,
         en: "Rotary Position Embedding: encodes token positions by rotating query and key vectors in 2D subspaces so attention naturally captures relative distance.",
         zh: "旋转位置编码，通过对查询与键向量施加复数旋转来在注意力点积中自然引入相对位置信息。",
@@ -373,6 +379,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
     terms: [
       {
         phrase: "NVLink",
+        canonicalZh: "英伟达高速互连",
         depth: 0.62,
         en: "NVIDIA's high-speed direct GPU-to-GPU interconnect offering vastly higher bandwidth and lower latency than PCIe.",
         zh: "英伟达高速 GPU 直连总线，带宽与延迟远优于传统 PCIe，用于机内多卡高速通信。",
@@ -386,6 +393,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
       },
       {
         phrase: "InfiniBand",
+        canonicalZh: "高速互连网络",
         depth: 0.66,
         en: "A low-latency, RDMA-capable datacenter networking standard built for tightly coupled HPC and AI training clusters.",
         zh: "无限带宽高速网络标准，支持原生 RDMA 与极低延迟，是大型 AI 训练集群跨节点互连的主力。",
@@ -411,6 +419,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
       },
       {
         phrase: "WAL",
+        canonicalZh: "预写式日志",
         cue: { kind: "reason", en: "Logging changes first enables recovery after crashes.", zh: "先记下改动，崩溃后能恢复。" },
         depth: 0.62,
         en: "Write-Ahead Log: an append-only durability log recording changes before data pages are updated so crashes can replay cleanly.",
@@ -437,12 +446,14 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
     terms: [
       {
         phrase: "Raft",
+        canonicalZh: "共识算法",
         depth: 0.64,
         en: "A leader-based distributed consensus algorithm designed for understandability, separating leader election from log replication.",
         zh: "一种以易理解著称的主从式分布式共识算法，将选主与日志复制解耦以保证集群一致。",
       },
       {
         phrase: "quorum",
+        canonicalZh: "法定人数",
         cue: { kind: "meaning", en: "In Raft, a majority must agree.", zh: "这里需要多数节点同意。" },
         depth: 0.62,
         en: "The minimum majority of nodes required to agree on a read or write so any two quorums intersect at least one up-to-date node.",
@@ -456,6 +467,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
       },
       {
         phrase: "split-brain",
+        canonicalZh: "脑裂",
         depth: 0.66,
         en: "A failure mode where a network partition causes two sub-clusters to each believe they are the sole active leader, risking data divergence.",
         zh: "脑裂现象，网络分区导致集群分裂为两个互不连通的子群并同时自认为主节点，极易破坏数据一致。",
@@ -469,6 +481,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
     terms: [
       {
         phrase: "QUIC",
+        canonicalZh: "快速传输协议",
         depth: 0.6,
         en: "A UDP-based encrypted transport protocol powering HTTP/3 with faster handshakes, connection migration, and independent stream multiplexing.",
         zh: "基于 UDP 的现代加密传输协议，支撑 HTTP/3，具备快速建连、连接迁移和独立多路复用特性。",
@@ -520,6 +533,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
       },
       {
         phrase: "lock-free",
+        canonicalZh: "无锁并发",
         depth: 0.7,
         en: "Concurrent data structures using atomic compare-and-swap primitives so at least one thread always makes progress without mutex blocking.",
         zh: "无锁并发，借助原子 CAS 指令而非互斥锁协调多线程，保证至少一个线程持续推进不陷入阻塞。",
@@ -533,6 +547,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
     terms: [
       {
         phrase: "elliptic curve",
+        canonicalZh: "椭圆曲线",
         depth: 0.68,
         en: "Algebraic curve mathematics enabling compact public-key cryptography with equivalent security to much larger RSA keys.",
         zh: "椭圆曲线密码学，利用曲线上离散对数难题，用更短密钥长度即可达到与大位数 RSA 同等的安全强度。",
@@ -610,6 +625,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
       },
       {
         phrase: "fat tail",
+        canonicalZh: "肥尾",
         depth: 0.64,
         en: "A probability distribution where extreme outlier events occur far more frequently than predicted by a standard normal bell curve.",
         zh: "肥尾分布，指极端暴涨暴跌事件发生的概率远高于经典正态分布所预估的统计特征。",
@@ -789,6 +805,7 @@ export const LONG_TECH_DEMO_PARAGRAPHS: DemoParagraphSeed[] = [
     terms: [
       {
         phrase: "circuit breaker",
+        canonicalZh: "熔断器模式",
         cue: { kind: "reason", en: "Pause requests so struggling services can recover.", zh: "暂停请求，给过载的服务恢复时间。" },
         depth: 0.6,
         en: "A resilience pattern that temporarily trips open and fails fast when a downstream dependency errors out, preventing cascading overload.",
@@ -946,6 +963,9 @@ function buildDemoFromSeeds(
         id: `demo_g_${pIdx + 1}_${tIdx + 1}_${baseTimeMs}`,
         key,
         phrase: term.phrase,
+        ...(term.canonicalZh
+          ? { canonicalEn: term.canonicalEn ?? term.phrase, canonicalZh: term.canonicalZh }
+          : offlineLabels(term.phrase)),
         depth: term.depth,
         level: term.depth >= 0.72 ? "L3" : term.depth >= 0.56 ? "L2" : "L1",
         domain: para.domain,
@@ -991,7 +1011,9 @@ export function buildDemo(script: DemoScript, baseTimeMs = Date.now()) {
   const seeds = INTRO_DEMO_PARAGRAPHS.map<DemoParagraphSeed>(({ sentences, terms }) => ({
     domain: "tech",
     text: sentences.map(s => s[lang]).join(lang === "en" ? " " : ""),
-    terms: terms.map(term => ({ ...term, phrase: term.phrase[lang] })),
+    terms: terms.map(term => ({
+      ...term, phrase: term.phrase[lang], canonicalEn: term.phrase.en, canonicalZh: term.phrase.zh,
+    })),
   }));
   return buildDemoFromSeeds(seeds, script, baseTimeMs);
 }

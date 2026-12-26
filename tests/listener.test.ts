@@ -125,16 +125,18 @@ describe("live listening", () => {
 
 describe("listener preferences", () => {
   it("keeps language and familiarity independent of frequency", () => {
-    expect(parseListeningPreferences({}, "zh-TW")).toEqual({ frequency: "balanced", lang: "ZH", level: "L1" });
-    expect(parseListeningPreferences(null, "fr")).toMatchObject({ lang: "EN" });
+    expect(parseListeningPreferences({})).toEqual({ view: "cards", frequency: "balanced", lang: "AUTO", level: "L1" });
+    expect(parseListeningPreferences(null)).toMatchObject({ lang: "AUTO", view: "cards" });
     expect(parseListeningPreferences({ threshold: 0.68 })).toMatchObject({ frequency: "balanced" });
     expect(parseListeningPreferences({ v: 2, threshold: 0.58 })).toMatchObject({ frequency: "essential" });
     expect(parseListeningPreferences({ threshold: 0.56, lang: "AUTO" })).toEqual({
-      frequency: "essential", lang: "AUTO", level: "L1",
+      frequency: "essential", lang: "AUTO", level: "L1", view: "cards",
     });
-    expect(parseListeningPreferences({ level: "L3", frequency: "off", lang: "EN" }, "zh")).toEqual({
-      frequency: "off", level: "L3", lang: "EN",
+    expect(parseListeningPreferences({ level: "L3", frequency: "off", lang: "EN" })).toEqual({
+      frequency: "off", level: "L3", lang: "EN", view: "focus",
     });
+    expect(parseListeningPreferences({ view: "cards", frequency: "off", lang: "ZH" }))
+      .toMatchObject({ view: "cards", lang: "ZH" });
   });
 
   it("never displays a half-written note or silently substitutes the wrong language", () => {

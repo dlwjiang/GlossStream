@@ -1,8 +1,27 @@
 import { normalizePhraseKey, type ListenerCue } from "../types";
+import { LONG_TECH_DEMO_PARAGRAPHS } from "./demoFixtures";
+import { offlineLabels } from "./termLabels";
+
+const demoByName = new Map(LONG_TECH_DEMO_PARAGRAPHS.flatMap(
+  ({ terms }) => terms.map(term => [term.phrase, term] as const),
+));
+
+export function offlineDemoTerm(phrase: string) {
+  const pair = offlineLabels(phrase);
+  return pair && demoByName.get(pair.canonicalEn);
+}
 
 // These lines explain an already detected term. They never trigger on substrings
 // of the transcript, where words such as "yield" or "cache" can change meaning.
 const cues: Record<string, ListenerCue> = {
+  "take this opportunity for granted": { kind: "meaning", en: "Assume this chance will always be there.", zh: "以为这样的机会总会有。" },
+  "cut corners": { kind: "meaning", en: "Skip important steps to save time.", zh: "为省事，跳过必要步骤。" },
+  "画蛇添足": { kind: "meaning", en: "Adding too much can spoil good work.", zh: "多此一举，反而把事弄糟。" },
+  "start from scratch": { kind: "meaning", en: "Begin again with nothing to build on.", zh: "没有现成基础，从头开始。" },
+  "confounding variable": { kind: "reason", en: "One factor can influence both things.", zh: "同一个因素可能同时影响两者。" },
+  "instrumental variable": { kind: "meaning", en: "An outside influence helps isolate a cause.", zh: "借助外部变化来判断因果。" },
+  "term sheet": { kind: "meaning", en: "The main points of a proposed deal.", zh: "双方正在商谈的交易要点。" },
+  "gross margin": { kind: "meaning", en: "Revenue share left after direct product costs.", zh: "扣除产品直接成本后的收入占比。" },
   "kv cache": { kind: "reason", en: "Reusing earlier work speeds up generation.", zh: "复用之前的计算，生成更快。" },
   "int4": { kind: "meaning", en: "Each integer takes just four bits.", zh: "每个整数只占四个比特。" },
   "int4 quantization": { kind: "reason", en: "Fewer bits save memory but reduce precision.", zh: "位数减少，节省内存但精度降低。" },
@@ -61,6 +80,9 @@ const cues: Record<string, ListenerCue> = {
 };
 
 export function offlineCue(phrase: string): ListenerCue | undefined {
-  const key = normalizePhraseKey(phrase);
-  return Object.hasOwn(cues, key) ? cues[key] : undefined;
+  const pair = offlineLabels(phrase);
+  const key = normalizePhraseKey(pair?.canonicalEn ?? phrase);
+  if (Object.hasOwn(cues, key)) return cues[key];
+  if (pair && Object.hasOwn(cues, pair.canonicalZh)) return cues[pair.canonicalZh];
+  return offlineDemoTerm(phrase)?.cue;
 }

@@ -15,6 +15,7 @@ import {
   type CueFrequency,
   type ApiKeys,
   type LangPref,
+  type ListeningView,
   type MetaPromptConfig,
   type ModelLoadProgress,
   type PipelineConfig,
@@ -39,6 +40,8 @@ interface HeaderBarProps {
   pipelineOpen: boolean;
   onTogglePipeline: () => void;
   frequency: CueFrequency;
+  view: ListeningView;
+  onViewChange: (view: ListeningView) => void;
   onFrequencyChange: (next: CueFrequency) => void;
   level: AudienceLevel;
   onLevelChange: (next: AudienceLevel) => void;
@@ -60,6 +63,11 @@ const CUE_OPTIONS: readonly SegmentedOption<CueFrequency>[] = [
   { value: "essential", label: "Essential", title: "Prioritize key connections, at most once every 20 seconds" },
   { value: "balanced", label: "Balanced", title: "At most once every 12 seconds" },
   { value: "frequent", label: "More", title: "Up to once every 5 seconds when useful" },
+];
+
+const VIEW_OPTIONS: readonly SegmentedOption<ListeningView>[] = [
+  { value: "cards", label: "Cards", title: "Keep translations beside the transcript" },
+  { value: "focus", label: "Focus", title: "Follow the transcript with one brief cue at a time" },
 ];
 
 const LEVEL_OPTIONS: readonly SegmentedOption<AudienceLevel>[] = [
@@ -84,6 +92,8 @@ export function HeaderBar({
   pipelineOpen,
   onTogglePipeline,
   frequency,
+  view,
+  onViewChange,
   onFrequencyChange,
   level,
   onLevelChange,
@@ -219,6 +229,10 @@ export function HeaderBar({
   const activeMode = getMetaPromptPreset(metaPrompt.modeId);
   const hasCustomPrompt = metaPrompt.customPrompt.trim().length > 0;
   const isCustomEmpty = metaPrompt.modeId === "custom" && !hasCustomPrompt;
+  const viewControl = (
+    <SegmentedControl ariaLabel="Listening view" options={VIEW_OPTIONS}
+      value={view} onChange={onViewChange} size="sm" />
+  );
   const frequencyControl = (
     <SegmentedControl
       ariaLabel="Automatic cue frequency"
@@ -284,9 +298,9 @@ export function HeaderBar({
         </div>
 
         <div className="hidden items-center gap-2.5 lg:flex">
-          <span className="text-[12px] text-[var(--gs-ink-muted)]">Cues</span>
-          {frequencyControl}
-          <div className="hidden xl:flex">{languageControl}</div>
+          {viewControl}
+          <HairlineDivider />
+          {languageControl}
         </div>
 
         {/* Right: How It Works + Unified Settings Menu + Single Primary Mic CTA */}
@@ -345,12 +359,16 @@ export function HeaderBar({
                     </button>
                   </div>
                   <div className="space-y-1 lg:hidden">
-                    <p className="text-[12px] font-medium">Automatic cues</p>
-                    {frequencyControl}
+                    <p className="text-[12px] font-medium">Listening view</p>
+                    {viewControl}
                   </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 xl:hidden">
-                    <span className="text-[12px] font-medium">Language</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2 lg:hidden">
+                    <span className="text-[12px] font-medium">Explanations</span>
                     {languageControl}
+                  </div>
+                  <div className="space-y-1">
+                    <p className="text-[12px] font-medium">Cues in Focus and Room display</p>
+                    {frequencyControl}
                   </div>
                   <div className="space-y-1">
                     <p className="text-[12px] font-medium">Explanation style</p>

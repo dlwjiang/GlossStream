@@ -1,24 +1,67 @@
-import type { Domain, ScoredSpan, TriggerResult } from "../../types";
+import { normalizePhraseKey, type Domain, type ScoredSpan, type TriggerResult } from "../../types";
 import type { StreamGlossParams, StreamGlossResult } from "./openai";
 import { detectEffectiveLang } from "./prompts";
-import { offlineCue } from "../offlineCues";
+import { offlineCue, offlineDemoTerm } from "../offlineCues";
+import { offlineLabels } from "../termLabels";
+
+export { offlineLabels };
 
 const DEMO_GLOSSES: Record<string, { zh: string; en: string }> = {
+  "take this opportunity for granted": {
+    en: "You assume the chance will always be there, so you may forget to value it.",
+    zh: "觉得这样的机会总会有，就可能忘了珍惜。",
+  },
+  "cut corners": {
+    en: "You save time or money by skipping a step that matters, like testing a product.",
+    zh: "为了省时省钱，把必要的步骤省掉了，比如产品没测试就交付。",
+  },
+  "spoil something by overdoing it": {
+    en: "画蛇添足 (huà shé tiān zú) literally means drawing legs on a snake. An extra step spoils the result.",
+    zh: "蛇本来没有脚，添了脚反而画错了。比喻多做一步，反倒坏了事。",
+  },
+  "start from scratch": {
+    en: "If the first draft is unusable, you open a blank page and begin again.",
+    zh: "比如初稿完全用不上，只好重新打开一张白纸，从头写起。",
+  },
+  "confounding variable": {
+    en: "Hot days can bring more swimmers and more ice cream sales. Leave out the weather and one may seem to cause the other.",
+    zh: "天热时，游泳的人和冰淇淋销量都会增加。忽略气温，就容易把两者误当成因果关系。",
+  },
+  "instrumental variable": {
+    en: "Researchers look for an outside factor that changes the suspected cause without affecting the result any other way.",
+    zh: "研究者借助一个外部因素，它能改变待研究的原因，却不会通过其他途径影响结果。",
+  },
+  "term sheet": {
+    en: "A short list of the terms both sides are discussing, such as the investment amount and who gets paid first.",
+    zh: "双方商谈时列出的交易要点，比如投资金额和分配资金时谁先拿到钱。",
+  },
+  "gross margin": {
+    en: "If a product sells for $10 and costs $6 to make, $4 remains. That is a gross margin of 40%.",
+    zh: "一件商品卖十元，生产成本六元，毛利四元，毛利率就是四成。",
+  },
+  "cac payback": {
+    en: "An 18-month payback means it takes a year and a half to earn back what it cost to win a customer.",
+    zh: "回收期十八个月，就是要用一年半才能赚回争取一位新客户花的钱。",
+  },
+  "interest rate swap": {
+    en: "Two parties trade interest payments. For example, one pays a fixed rate and the other pays a rate that changes.",
+    zh: "双方交换利息付款方式。比如一方按固定利率付息，另一方按浮动利率付息。",
+  },
   "kv cache": {
-    zh: "大语言模型推理时缓存历史词元的键值向量，避免每生成一个新词都重复计算全部上文。",
-    en: "Cached attention key/value tensors from prior tokens so autoregressive decoding skips recomputing the whole prompt.",
+    zh: "模型把前文的计算结果存起来，生成下一个词时就能直接用。",
+    en: "The model saves calculations from earlier words so it can reuse them when writing the next word.",
   },
   "int4 quantization": {
-    zh: "将模型权重压缩为 4 位整数表示，用极小精度损失换取显存减半与更高推理吞吐。",
-    en: "Compressing neural network weights to 4-bit integers to slash memory bandwidth and accelerate inference.",
+    zh: "用四位整数近似表示原来的数值，省下显存，但可能损失一些精度。",
+    en: "Storing numbers as four-bit integers saves memory but can lose some precision.",
   },
   "speculative decoding": {
-    zh: "先用极小草稿模型快速猜出多个后续词元，再由大模型单次并行验证，在不改输出分布下提速。",
-    en: "Drafting multiple tokens cheaply with a tiny model and verifying them in parallel with the target model for lossless speedup.",
+    zh: "先快速猜出接下来几个词，再由主模型一次检查，加快生成速度。",
+    en: "A fast draft guesses the next few words. The main model checks them together to save time.",
   },
   ttft: {
-    zh: "首字延迟（Time To First Token），指发出请求到屏幕吐出第一个生成词元的等待时间。",
-    en: "Time To First Token — the latency from sending a prompt until the first generated token streams back.",
+    zh: "从发出请求到看到回答开头，要等多久。",
+    en: "Time to first token measures how long you wait for the reply to begin.",
   },
   pagedattention: {
     zh: "借鉴操作系统虚拟内存分页机制管理 KV cache，消除显存碎片并大幅提升并发批处理能力。",
@@ -49,8 +92,8 @@ const DEMO_GLOSSES: Record<string, { zh: string; en: string }> = {
     en: "High Bandwidth Memory — 3D-stacked DRAM delivering extreme memory throughput for modern GPUs.",
   },
   "distributed lock": {
-    zh: "跨多台服务器协调共享资源互斥访问的同步机制，防止并发写入导致数据竞争与状态错乱。",
-    en: "A cross-node coordination primitive ensuring only one service instance mutates a shared resource at a time.",
+    zh: "几台服务器共用一把锁。拿到锁的那台才能修改数据，其他机器先等一等。",
+    en: "Several servers share a lock. Only the one holding it can change the data while the others wait.",
   },
   "tail latency": {
     zh: "最慢那极少数请求（如 p99）所经历的高延迟，在高并发扇出调用中往往决定整体体验。",
@@ -69,8 +112,8 @@ const DEMO_GLOSSES: Record<string, { zh: string; en: string }> = {
     en: "Sensitivity of a portfolio's delta to underlying price swings, which accelerates hedging needs in volatile markets.",
   },
   "net dollar retention": {
-    zh: "衡量老客户在扣除流失后通过增购与升级带来的年度净收入留存率，超过 100% 代表内生扩张。",
-    en: "The share of recurring revenue kept from existing customers after upgrades and churn; above 100% signals organic expansion.",
+    zh: "只看期初那批客户，把增购、降级和退订都算进去，看他们现在贡献的收入是原来的百分之几。",
+    en: "Compare revenue from the same group of customers over time, including upgrades, downgrades and cancellations.",
   },
   "basis risk": {
     zh: "用于对冲的衍生品价格与被对冲现货资产价格变动不完全同步所带来的残留风险。",
@@ -107,12 +150,17 @@ const DEMO_GLOSSES: Record<string, { zh: string; en: string }> = {
 };
 
 const DEMO_PATTERN_LIST: { re: RegExp; depth: number; domain: Domain }[] = [
-  { re: /\b(?:KV cache|INT4 quantization|speculative decoding|PagedAttention|continuous batching|distributed lock|tail latency|FlashAttention|backpressure|message queue|TTFT|HBM|OOM|prefill|WebGPU|zk-SNARK|INT4)\b/gi, depth: 0.78, domain: "tech" },
-  { re: /微服务架构|幂等性|零知识证明|算子融合/g, depth: 0.62, domain: "tech" },
-  { re: /\b(?:yield curve|delta-neutral|gamma exposure|basis risk|bid-ask spread|credit spread|convexity|leveraged buyout|EBITDA|dynamic hedging|covenants)\b/gi, depth: 0.76, domain: "finance" },
+  { re: /\b(?:take\s+this\s+opportunity\s+for\s+granted|cut\s+corners|start\s+from\s+scratch)\b|画蛇添足/gi, depth: 0.68, domain: "everyday" },
+  { re: /\b(?:confounding|instrumental)\s+variable\b|混杂变量|工具变量/gi, depth: 0.76, domain: "science" },
+  { re: /\b(?:term\s+sheet|gross\s+margin)\b|投资条款清单|毛利率/gi, depth: 0.68, domain: "business" },
+  { re: /\b(?:instrumental\s+convergence|reward\s+hacking|mechanistic\s+interpretability)\b/gi, depth: 0.82, domain: "science" },
+  { re: /工具性趋同|工具趋同|奖励劫持|机制可解释性/g, depth: 0.82, domain: "science" },
+  { re: /\b(?:KV\s+cache|INT4\s+quantization|speculative\s+decoding|PagedAttention|continuous\s+batching|distributed\s+lock|tail\s+latency|FlashAttention|backpressure|message\s+queue|TTFT|HBM|OOM|prefill|WebGPU|zk-SNARK|INT4)\b/gi, depth: 0.78, domain: "tech" },
+  { re: /微服务架构|幂等性|零知识证明|算子融合|键值缓存|四位整数量化|推测解码|首字延迟|分布式锁|长尾延迟|尾延迟/g, depth: 0.62, domain: "tech" },
+  { re: /\b(?:yield\s+curve|delta-neutral|gamma\s+exposure|basis\s+risk|bid-ask\s+spread|credit\s+spread|convexity|leveraged\s+buyout|EBITDA|dynamic\s+hedging|covenants)\b/gi, depth: 0.76, domain: "finance" },
   { re: /利率互换|久期错配|做市商|可转债/g, depth: 0.72, domain: "finance" },
-  { re: /\b(?:CRISPR-Cas9|scRNA-seq|allosteric site|pharmacokinetic|transduction efficiency|siRNA|mRNA|LNP|assay|CAR-T)\b/gi, depth: 0.8, domain: "science" },
-  { re: /\b(?:net dollar retention|B2B SaaS|unit economics|CAC payback|LTV\/CAC|ARR)\b/gi, depth: 0.68, domain: "business" },
+  { re: /\b(?:CRISPR-Cas9|scRNA-seq|allosteric\s+site|pharmacokinetic|transduction\s+efficiency|siRNA|mRNA|LNP|assay|CAR-T)\b/gi, depth: 0.8, domain: "science" },
+  { re: /\b(?:net\s+dollar\s+retention|B2B\s+SaaS|unit\s+economics|CAC\s+payback|LTV\/CAC|ARR)\b/gi, depth: 0.68, domain: "business" },
 ];
 
 export function extractTermsMock(text: string): TriggerResult {
@@ -164,45 +212,59 @@ export function extractTermsMock(text: string): TriggerResult {
   };
 }
 
+// The local model can return just "convergence", or a whole clause. In
+// offline mode the full glossary phrase is the part we can actually explain.
+// Keep the model's judgment for isolated words like "convexity" and "assay".
+const distinctiveTerms = new Set([
+  "int4", "ttft", "pagedattention", "flashattention", "webgpu", "zk-snark",
+  "ebitda", "ltv/cac", "crispr-cas9", "scrna-seq", "sirna", "mrna", "car-t",
+]);
+
+export function mergeOfflineSpans(text: string, spans: ScoredSpan[]): ScoredSpan[] {
+  const matches = extractTermsMock(text).spans.filter(({ phrase }) =>
+    /[\s\p{Script=Han}]/u.test(phrase) || distinctiveTerms.has(normalizePhraseKey(phrase)),
+  );
+  if (!matches.length) return spans;
+  const merged = spans.filter(span =>
+    !matches.some(match => match.start < span.end && span.start < match.end),
+  );
+  for (const match of matches) {
+    const exact = spans.find(span => span.start === match.start && span.end === match.end);
+    merged.push(exact ?? match);
+  }
+  return merged.sort((a, b) => a.start - b.start);
+}
+
 export function offlineDefinition(phrase: string) {
-  const key = phrase.trim().toLowerCase();
-  return Object.hasOwn(DEMO_GLOSSES, key) ? DEMO_GLOSSES[key] : offlineCue(phrase);
+  const key = normalizePhraseKey(offlineLabels(phrase)?.canonicalEn ?? phrase);
+  if (Object.hasOwn(DEMO_GLOSSES, key)) return DEMO_GLOSSES[key];
+  const term = offlineDemoTerm(phrase);
+  return term ? { en: term.en, zh: term.zh } : offlineCue(phrase);
 }
 
 export async function streamGlossMock(params: StreamGlossParams): Promise<StreamGlossResult> {
+  params.signal?.throwIfAborted();
   const t0 = performance.now();
   const hit = offlineDefinition(params.phrase);
   const zhText = hit?.zh ?? "暂无离线释义。可以查看原文了解语境。";
   const enText = hit?.en ?? "No offline definition available. See the source transcript for context.";
 
   let finalStr: string;
-  let step: number;
   if (params.lang === "AUTO") {
     finalStr = params.preferredLang === "ZH"
       ? `ZH: ${zhText}\nEN: ${enText}`
       : `EN: ${enText}\nZH: ${zhText}`;
-    step = 6;
   } else {
     const effLang = detectEffectiveLang(params.lang, params.context);
     finalStr = effLang === "ZH" ? zhText : enText;
-    step = effLang === "ZH" ? 3 : 6;
   }
 
-  // Stream in tiny chunks to exercise real SSE UI responsiveness
-  let built = "";
-  let ttftMs = 0;
-  for (let i = 0; i < finalStr.length; i += step) {
-    if (params.signal?.aborted) break;
-    await new Promise((r) => setTimeout(r, 12));
-    const delta = finalStr.slice(i, i + step);
-    if (!ttftMs) ttftMs = Number((performance.now() - t0).toFixed(1));
-    built += delta;
-    params.onToken(delta, built);
-  }
+  // Both languages are already available. Only scripted playback simulates latency.
+  params.onToken(finalStr, finalStr);
   const totalMs = Number((performance.now() - t0).toFixed(1));
   return {
-    text: built || finalStr,
-    ttftMs: ttftMs || totalMs,
+    text: finalStr,
+    ttftMs: totalMs,
     totalMs,
     inputTokens: 0,
     outputTokens: 0,

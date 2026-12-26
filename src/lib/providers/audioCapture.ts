@@ -311,9 +311,11 @@ export class MicWaveformTap {
       analyser.smoothingTimeConstant = 0.72;
       source.connect(analyser);
       this.analyser = analyser;
+      if (ctx.state === "suspended") void ctx.resume().catch(() => {});
       onAnalyser(analyser);
     } catch {
-      // Best-effort visualization only — never block Web Speech if mic tap fails
+      // Release any acquired stream if the meter fails. Recognition can continue.
+      this.stop();
     }
   }
 

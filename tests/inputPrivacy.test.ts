@@ -1,11 +1,28 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { VadMicChunker } from "../src/lib/providers/audioCapture";
+import { MicWaveformTap, VadMicChunker } from "../src/lib/providers/audioCapture";
 import { WebSpeechStreamer } from "../src/lib/providers/webspeech";
-import { inputDestinations } from "../src/lib/listener";
+import { inputDestinations, speechLocale } from "../src/lib/listener";
 import { DEFAULT_PIPELINE_CONFIG } from "../src/lib/storage";
 
 describe("audio boundaries", () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it("uses the browser's language for the simulator mic and honors explicit speech settings", () => {
+    expect(speechLocale(DEFAULT_PIPELINE_CONFIG, "en-GB")).toBe("en-US");
+    expect(speechLocale(DEFAULT_PIPELINE_CONFIG, "zh-Hans-CN")).toBe("zh-CN");
+    expect(speechLocale({ ...DEFAULT_PIPELINE_CONFIG, asrProvider: "webspeech", asrModel: "zh-CN" }, "en")).toBe("zh-CN");
+  });
+
+  it("releases the second audio stream if the waveform tap fails to open", async () => {
+    const stop = vi.fn();
+    const onAnalyser = vi.fn();
+    const getUserMedia = vi.fn().mockResolvedValue({ getTracks: () => [{ stop }] });
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+    vi.stubGlobal("AudioContext", class { constructor() { throw new Error("unavailable"); } });
+    await new MicWaveformTap().start(onAnalyser);
+    expect(stop).toHaveBeenCalledOnce();
+    expect(onAnalyser).not.toHaveBeenCalled();
+  });
 
   it("releases a mic granted after stop, before any processing or callbacks", async () => {
     const stop = vi.fn();

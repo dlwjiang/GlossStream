@@ -10,6 +10,7 @@ import {
   type CueFrequency,
   type GlossModeId,
   type LangPref,
+  type ListeningView,
   type MetaPromptConfig,
   type PipelineConfig,
 } from "../types";
@@ -222,37 +223,39 @@ export function migrateStoredThreshold(threshold: unknown, prefsVersion?: number
 }
 
 interface ListeningPreferences {
+  view: ListeningView;
   frequency: CueFrequency;
   level: AudienceLevel;
   lang: LangPref;
 }
 
-export function parseListeningPreferences(raw: unknown, locale = "en"): ListeningPreferences {
+export function parseListeningPreferences(raw: unknown): ListeningPreferences {
   const data = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
   const { frequency, level, lang } = data;
   const prior = migrateStoredThreshold(data.threshold, typeof data.v === "number" ? data.v : undefined);
   return {
+    // Keep an explicit opt-out quiet when upgrading from the cue-only view.
+    view: data.view === "focus" || (data.view !== "cards" && frequency === "off") ? "focus" : "cards",
     frequency: frequency === "off" || frequency === "frequent" || frequency === "essential" || frequency === "balanced"
       ? frequency : prior >= 0.55 ? "essential" : "balanced",
     level: level === "L2" || level === "L3" ? level : "L1",
-    lang: lang === "ZH" || lang === "EN" || lang === "AUTO" ? lang : /^zh/i.test(locale) ? "ZH" : "EN",
+    lang: lang === "ZH" || lang === "EN" ? lang : "AUTO",
   };
 }
 
 export function loadPrefs(): ListeningPreferences {
-  const locale = typeof window === "undefined" ? "en" : window.navigator.language;
   try {
     const raw = window.localStorage.getItem(PREFS_STORAGE);
-    return parseListeningPreferences(raw ? JSON.parse(raw) : null, locale);
+    return parseListeningPreferences(raw ? JSON.parse(raw) : null);
   } catch {
-    return parseListeningPreferences(null, locale);
+    return parseListeningPreferences(null);
   }
 }
 
 export function savePrefs(prefs: ListeningPreferences): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(PREFS_STORAGE, JSON.stringify({ v: 3, ...prefs }));
+    window.localStorage.setItem(PREFS_STORAGE, JSON.stringify({ v: 4, ...prefs }));
   } catch {
     // Continue with in-memory preferences if storage is unavailable.
   }

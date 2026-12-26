@@ -45,6 +45,25 @@
 .listen-copy p + p { margin-top: 1em; }
 .listen-copy p:last-child { color: var(--gs-ink-1); }
 
+/* Leave enough space on both sides of the latest words to attach language cards. */
+[data-live-cards="true"] [data-transcript-stage] { overflow-anchor: none; }
+.spatial-live-copy {
+  display: flex;
+  min-height: 100%;
+  flex-direction: column;
+  justify-content: center;
+  padding-block: 1.5rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.spatial-live-copy p { flex: none; }
+@media (min-width: 1000px) {
+  [data-live-cards="true"] [data-transcript-stage] {
+    max-width: min(620px, calc(100vw - 544px));
+  }
+  .spatial-live-copy { padding-bottom: min(18vh, 150px); }
+}
+
 .listen-term {
   display: inline;
   font: inherit;

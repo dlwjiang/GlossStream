@@ -1,29 +1,58 @@
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
-import { Square } from "lucide-react";
-import { Button, StatusDot } from "./ui/DesignPrimitives";
+import { Mic, Square } from "lucide-react";
+import { Button } from "./ui/DesignPrimitives";
 
 export interface LiveAudioSignal {
   analyser: AnalyserNode | null;
   rms: number;
+  /** Time of the last provider audio frame, on the performance.now() clock. */
+  rmsAt?: number;
   isSpeaking: boolean;
 }
 
-/**
- * Perceptual log-compressed meter mapping raw mic RMS [0, 1] -> [0, 1]
- * so ambient room hum stays at a quiet baseline while soft and loud speech
- * both read clearly without flat-topping.
- */
+/** Compress peaks while preserving differences between soft and loud speech. */
 export function normalizeAudioLevel(rms: number, noiseFloor = 0.003): number {
   if (!Number.isFinite(rms) || rms <= noiseFloor) return 0;
-  const adjusted = Math.max(0, rms - noiseFloor);
-  const compressed = Math.log1p(adjusted * 48) / Math.log1p(14);
-  return Math.max(0, Math.min(1, compressed));
+  return Math.min(1, Math.log1p((rms - noiseFloor) * 48) / Math.log1p(14));
 }
 
 /**
- * Samples a circular ring buffer at a fractional delay (in steps behind `headIdx`)
- * using linear interpolation so staggered timeline motion glides cleanly at 60/120fps.
+ * Browser speech recognition has no level callbacks. Read the Web Audio tap
+ * directly. For providers with audio frames, use a recent RMS as a fallback.
+ * null means there is no measurement. Zero means we measured silence.
  */
+export function createMicrophoneReader() {
+  let samples = new Float32Array(0);
+  let bytes = new Uint8Array(0);
+
+  return ({ analyser, rms, rmsAt }: LiveAudioSignal, now: number): number | null => {
+    if (analyser && analyser.context.state === "running") {
+      try {
+        const size = analyser.fftSize;
+        let sum = 0;
+        if (typeof analyser.getFloatTimeDomainData === "function") {
+          if (samples.length !== size) samples = new Float32Array(size);
+          analyser.getFloatTimeDomainData(samples);
+          for (const sample of samples) sum += sample * sample;
+        } else {
+          if (bytes.length !== size) bytes = new Uint8Array(size);
+          analyser.getByteTimeDomainData(bytes);
+          for (const byte of bytes) sum += ((byte - 128) / 128) ** 2;
+        }
+        const measured = Math.sqrt(sum / size);
+        if (Number.isFinite(measured)) return measured;
+      } catch {
+        // A stream can close between frames. Keep checking for a new source.
+      }
+    }
+    if (rmsAt !== undefined && now >= rmsAt && now - rmsAt <= 500 && Number.isFinite(rms) && rms >= 0) {
+      return rms;
+    }
+    return null;
+  };
+}
+
+/** Sample the same short audio history at any display width. */
 export function sampleRingInterpolated(
   ring: Float32Array,
   headIdx: number,
@@ -31,285 +60,135 @@ export function sampleRingInterpolated(
 ): number {
   const len = ring.length;
   if (len === 0) return 0;
-  const clampedDelay = Math.max(0, Math.min(len - 2, delaySteps));
-  const i0 = Math.floor(clampedDelay);
-  const frac = clampedDelay - i0;
-  const idx0 = (((headIdx - i0) % len) + len) % len;
-  const idx1 = (((headIdx - i0 - 1) % len) + len) % len;
-  return ring[idx0] * (1 - frac) + ring[idx1] * frac;
+  const delay = Math.max(0, Math.min(len - 1, delaySteps));
+  const steps = Math.floor(delay);
+  const frac = delay - steps;
+  const index = (headIdx - steps + len) % len;
+  return ring[index] * (1 - frac) + ring[(index + len - 1) % len] * frac;
 }
 
-/**
- * Computes the live vertical target height [0, 1] for a bar at `distFromHead`
- * by combining:
- *  1) A staggered-delay timeline envelope (your speech propagating right-to-left)
- *  2) Real-time multi-band vocal FFT / harmonic wave motion so bars actively animate up & down
- *  3) Subtle organic breathing motion while listening so the meter always feels alive
- */
+// The neutral guide is always the same thickness. Neither the speech flag
+// nor a timer can produce movement or color in the absence of audio.
+const GUIDE = 0.05;
 export function computeLiveBarTarget(params: {
   delayedAmp: number;
   liveAmp: number;
-  bandEnergy: number;
   distFromHead: number;
-  visibleBars: number;
-  phaseRad: number;
-  isVoiced: boolean;
+  visibleBars?: number;
+  bandEnergy?: number;
+  phaseRad?: number;
+  isVoiced?: boolean;
 }): number {
-  const { delayedAmp, liveAmp, bandEnergy, distFromHead, visibleBars, phaseRad, isVoiced } = params;
-  const normPos = visibleBars > 1 ? distFromHead / (visibleBars - 1) : 0;
-
-  // Traveling harmonic ripple gives bars organic up-and-down movement instead of frozen steps
-  const waveA = Math.sin(phaseRad * 1.35 - distFromHead * 0.42);
-  const waveB = Math.cos(phaseRad * 0.72 + distFromHead * 0.23);
-  const harmonic = 0.5 + 0.5 * (0.65 * waveA + 0.35 * waveB); // [0, 1]
-
-  // Leading bars respond immediately to live voice + FFT bands; trailing bars carry staggered timeline
-  const headWeight = Math.exp(-distFromHead / 8.5);
-  const staggeredCore = delayedAmp * (0.78 + 0.32 * harmonic);
-  const liveBurst = liveAmp * (0.55 + 0.65 * bandEnergy) * headWeight;
-  // Subtle real-time spectral dance across the whole bar when speaking
-  const globalLivePulse = liveAmp * bandEnergy * 0.22 * (1 - normPos * 0.55);
-
-  let target = Math.max(staggeredCore, liveBurst) + globalLivePulse;
-
-  // Soft idle breathing ripple when mic is listening quietly
-  const idleBreath = (0.045 + 0.045 * harmonic) * (isVoiced ? 0.4 : 1);
-  target = Math.max(target, idleBreath);
-
-  return Math.max(0, Math.min(1, target));
+  const amplitude = params.distFromHead === 0 ? params.liveAmp : params.delayedAmp;
+  return Math.min(1, Math.max(GUIDE, amplitude));
 }
 
 interface LiveWaveformBarProps {
   isActive: boolean;
   signalRef: MutableRefObject<LiveAudioSignal>;
+  room?: boolean;
   onStop?: () => void;
   className?: string;
 }
 
-const RING_SIZE = 320; // ~5.3s at 60Hz timeline clock
-const CLOCK_STEP_MS = 1000 / 60;
-const STAGGER_STEPS_PER_BAR = 1.85; // ~31ms staggered delay per bar -> fluid wave across width
-const BAR_WIDTH = 4;
-const BAR_GAP = 4;
-const BAR_STEP = BAR_WIDTH + BAR_GAP;
+type MeterState = "Starting mic…" | "Meter unavailable" | "Listening" | "Audio detected";
+const STEP_MS = 40;
+const HISTORY_SIZE = 64;
 
 export function LiveWaveformBar({
   isActive,
   signalRef,
+  room = false,
   onStop,
   className,
 }: LiveWaveformBarProps) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [speakingLabel, setSpeakingLabel] = useState(false);
+  const [status, setStatus] = useState<MeterState>("Starting mic…");
 
   useEffect(() => {
-    if (!isActive) {
-      setSpeakingLabel(false);
-      return;
-    }
-
+    if (!isActive) return;
     const canvas = canvasRef.current;
-    const container = containerRef.current;
-    if (!canvas || !container) return;
-
+    if (!canvas) return;
     const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    // 60Hz circular timeline buffers for sub-frame staggered delay interpolation
-    const ampRing = new Float32Array(RING_SIZE);
-    const voicedRing = new Float32Array(RING_SIZE);
-    let headIdx = 0;
-
-    // Per-bar smoothed visual heights for snappy spring-damped vertical animation
-    let barHeights = new Float32Array(128);
-    let timeData: Uint8Array<ArrayBuffer> | null = null;
-    let freqData: Uint8Array<ArrayBuffer> | null = null;
-
-    let smoothedLevel = 0;
-    let lastFrameTs = performance.now();
-    let clockAccumMs = 0;
-    let phaseRad = 0;
-    let lastSpeakingState = false;
-    let speakingHoldUntil = 0;
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    const read = createMicrophoneReader();
+    const history = new Float32Array(HISTORY_SIZE);
+    const startedAt = performance.now();
+    let head = 0;
+    let lastTick = startedAt - STEP_MS;
+    let lastSound = -Infinity;
+    let state: MeterState = "Starting mic…";
     let rafId = 0;
+    let width = 0;
+    let height = 0;
+    setStatus(state);
 
-    let cssWidth = Math.max(120, container.clientWidth);
-    let cssHeight = Math.max(56, container.clientHeight);
-
-    const syncCanvasSize = () => {
-      const rect = container.getBoundingClientRect();
-      cssWidth = Math.max(120, Math.floor(rect.width));
-      cssHeight = Math.max(56, Math.floor(rect.height));
+    const resize = () => {
       const dpr = Math.min(2, window.devicePixelRatio || 1);
-      canvas.width = Math.floor(cssWidth * dpr);
-      canvas.height = Math.floor(cssHeight * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      width = canvas.clientWidth;
+      height = canvas.clientHeight;
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+      ctx?.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    resize();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(resize);
+    observer?.observe(canvas);
+    if (!observer) window.addEventListener("resize", resize);
+
+    const draw = (level: number) => {
+      if (!ctx || !width || !height) return;
+      ctx.clearRect(0, 0, width, height);
+      const guide = height * GUIDE;
+      ctx.fillStyle = "#c5beb2";
+      ctx.fillRect(0, (height - guide) / 2, width, guide);
+      if (reduced?.matches) {
+        // Show the current level in place without scrolling the waveform.
+        ctx.fillStyle = "#c8372d";
+        ctx.fillRect(0, height / 2 - 2, width * level, 4);
+        return;
+      }
+
+      const bars = Math.max(2, Math.min(160, Math.floor(width / 5)));
+      const spacing = width / bars;
+      for (let i = 0; i < bars; i++) {
+        const delayedAmp = sampleRingInterpolated(history, head, i * (HISTORY_SIZE - 1) / (bars - 1));
+        const target = computeLiveBarTarget({ liveAmp: level, delayedAmp, distFromHead: i });
+        if (target === GUIDE) continue;
+        const h = Math.round(height * target);
+        ctx.fillStyle = i < 5 ? "#c8372d" : "#4a4640";
+        ctx.fillRect(width - (i + 0.8) * spacing, (height - h) / 2, spacing * 0.6, h);
+      }
     };
 
-    syncCanvasSize();
-    const ro = new ResizeObserver(syncCanvasSize);
-    ro.observe(container);
-
-    const drawFrame = (now: number) => {
-      const dtMs = Math.min(50, Math.max(1, now - lastFrameTs));
-      lastFrameTs = now;
-      phaseRad += dtMs * 0.0052; // ~0.83 Hz smooth wave phase
-
-      const sig = signalRef.current;
-      let rawRms = sig.rms;
-      let hasFreq = false;
-
-      // Read 60/120fps direct Web Audio time-domain & vocal frequency spectrum when available
-      if (sig.analyser) {
-        const timeLen = sig.analyser.fftSize;
-        if (!timeData || timeData.length !== timeLen) {
-          timeData = new Uint8Array(new ArrayBuffer(timeLen));
-        }
-        sig.analyser.getByteTimeDomainData(timeData);
-        let sq = 0;
-        for (let i = 0; i < timeLen; i++) {
-          const v = (timeData[i] - 128) / 128;
-          sq += v * v;
-        }
-        const analyserRms = Math.sqrt(sq / Math.max(1, timeLen));
-        rawRms = Math.max(analyserRms, sig.rms * 0.65);
-
-        const freqLen = sig.analyser.frequencyBinCount;
-        if (!freqData || freqData.length !== freqLen) {
-          freqData = new Uint8Array(new ArrayBuffer(freqLen));
-        }
-        sig.analyser.getByteFrequencyData(freqData);
-        hasFreq = freqLen > 8;
+    const frame = () => {
+      rafId = window.requestAnimationFrame(frame);
+      const now = performance.now();
+      const elapsed = now - lastTick;
+      if (elapsed < STEP_MS) return;
+      // Never replay the previous waveform after a background-tab pause.
+      if (elapsed > 250) history.fill(0);
+      lastTick = now - (elapsed % STEP_MS);
+      const rms = read(signalRef.current, now);
+      const level = normalizeAudioLevel(rms ?? 0);
+      if (level >= 0.12) lastSound = now;
+      const next: MeterState = rms === null
+        ? now - startedAt < 2000 ? "Starting mic…" : "Meter unavailable"
+        : now - lastSound < 400 ? "Audio detected" : "Listening";
+      if (next !== state) {
+        state = next;
+        setStatus(next);
       }
-
-      const targetLevel = normalizeAudioLevel(rawRms);
-      // Frame-rate-independent attack/release envelope
-      const rateScale = dtMs / CLOCK_STEP_MS;
-      const envAlpha = 1 - Math.pow(1 - (targetLevel > smoothedLevel ? 0.48 : 0.2), rateScale);
-      smoothedLevel = smoothedLevel + (targetLevel - smoothedLevel) * envAlpha;
-
-      const currentlyVoiced = sig.isSpeaking || targetLevel >= 0.13;
-      if (currentlyVoiced) {
-        speakingHoldUntil = now + 280;
-      }
-      const isVoiced = now <= speakingHoldUntil;
-      if (isVoiced !== lastSpeakingState) {
-        lastSpeakingState = isVoiced;
-        setSpeakingLabel(isVoiced);
-      }
-
-      // Advance fixed 60Hz timeline clock; keep fractional remainder for silky sub-frame stagger
-      clockAccumMs += dtMs;
-      if (clockAccumMs > CLOCK_STEP_MS * 10) {
-        clockAccumMs = CLOCK_STEP_MS;
-      }
-      while (clockAccumMs >= CLOCK_STEP_MS) {
-        clockAccumMs -= CLOCK_STEP_MS;
-        headIdx = (headIdx + 1) % RING_SIZE;
-        ampRing[headIdx] = smoothedLevel;
-        voicedRing[headIdx] = isVoiced ? 1 : 0;
-      }
-      const subFrac = clockAccumMs / CLOCK_STEP_MS;
-
-      // Render crisp centered mirrored live pill bars
-      ctx.clearRect(0, 0, cssWidth, cssHeight);
-      const midY = cssHeight / 2;
-      const maxBarH = Math.max(20, cssHeight - 8);
-
-      // Subtle hairline center guide (warm archival stone)
-      ctx.fillStyle = "rgba(166, 160, 150, 0.28)";
-      ctx.fillRect(0, Math.round(midY) - 0.5, cssWidth, 1);
-
-      const visibleBars = Math.max(12, Math.min(128, Math.floor((cssWidth - 4) / BAR_STEP)));
-      if (barHeights.length < visibleBars) {
-        barHeights = new Float32Array(visibleBars);
-      }
-      const rightEdgeX = cssWidth - 2;
-
-      // Frame-rate-independent per-bar vertical responsiveness (snappy attack, smooth decay)
-      const attackAlpha = 1 - Math.pow(1 - 0.42, rateScale);
-      const decayAlpha = 1 - Math.pow(1 - 0.19, rateScale);
-
-      for (let i = 0; i < visibleBars; i++) {
-        const distFromHead = visibleBars - 1 - i;
-        const delaySteps = distFromHead * STAGGER_STEPS_PER_BAR + subFrac;
-
-        const delayedAmp =
-          distFromHead === 0
-            ? smoothedLevel
-            : sampleRingInterpolated(ampRing, headIdx, delaySteps);
-        const delayedVoiced =
-          distFromHead === 0
-            ? isVoiced
-              ? 1
-              : 0
-            : sampleRingInterpolated(voicedRing, headIdx, delaySteps);
-
-        // Map bar index into folded vocal frequency range (~80Hz–4kHz, bins 1..40)
-        let bandEnergy = 0.5 + 0.5 * Math.sin(phaseRad * 1.7 + i * 0.55);
-        if (hasFreq && freqData) {
-          const maxVocalBin = Math.min(freqData.length - 1, 42);
-          const folded = Math.abs(((i * 3) % (maxVocalBin * 2)) - maxVocalBin);
-          const bin = Math.max(1, Math.min(maxVocalBin, folded));
-          const rawBin = (freqData[bin] + freqData[Math.max(1, bin - 1)] * 0.5) / (255 * 1.5);
-          bandEnergy = Math.min(1, Math.pow(rawBin, 0.78) * 1.35);
-        }
-
-        const barTarget = computeLiveBarTarget({
-          delayedAmp,
-          liveAmp: smoothedLevel,
-          bandEnergy,
-          distFromHead,
-          visibleBars,
-          phaseRad,
-          isVoiced,
-        });
-
-        const prevH = barHeights[i];
-        const nextH =
-          prevH + (barTarget - prevH) * (barTarget > prevH ? attackAlpha : decayAlpha);
-        barHeights[i] = nextH;
-
-        const barH = Math.max(4, Math.round(4 + nextH * (maxBarH - 4)));
-        const x = rightEdgeX - (visibleBars - i) * BAR_STEP;
-        const y = midY - barH / 2;
-        const r = Math.min(BAR_WIDTH / 2, barH / 2);
-
-        // Gentle left-edge fade so the staggered timeline dissolves cleanly into the paper
-        const edgeFade = i < 8 ? 0.22 + (i / 8) * 0.78 : 1;
-        const headGlow = Math.exp(-distFromHead / 7.5);
-        const energy = Math.max(delayedAmp, nextH * 0.7);
-
-        if (delayedVoiced < 0.15 && energy < 0.11 && (!isVoiced || headGlow < 0.25)) {
-          ctx.fillStyle = `rgba(166, 160, 150, ${((0.36 + nextH * 0.44) * edgeFade).toFixed(3)})`;
-        } else if (headGlow > 0.22 && (isVoiced || delayedVoiced > 0.35)) {
-          // Live leading wave in studio cinnabar-crimson (#C8372D) blending smoothly into sumi ink (#181715)
-          const redMix = Math.min(1, headGlow * 1.15);
-          const rCh = Math.round(24 + (200 - 24) * redMix);
-          const gCh = Math.round(23 + (55 - 23) * redMix);
-          const bCh = Math.round(21 + (45 - 21) * redMix);
-          const alphaVal = (0.66 + nextH * 0.32) * edgeFade;
-          ctx.fillStyle = `rgba(${rCh}, ${gCh}, ${bCh}, ${alphaVal.toFixed(3)})`;
-        } else {
-          // Staggered spoken wave in warm sumi charcoal ink
-          const alphaVal = (0.48 + nextH * 0.44) * edgeFade;
-          ctx.fillStyle = `rgba(24, 23, 21, ${alphaVal.toFixed(3)})`;
-        }
-
-        ctx.beginPath();
-        ctx.roundRect(x, y, BAR_WIDTH, barH, r);
-        ctx.fill();
-      }
-
-      rafId = window.requestAnimationFrame(drawFrame);
+      head = (head + 1) % HISTORY_SIZE;
+      history[head] = level;
+      draw(level);
     };
-
-    rafId = window.requestAnimationFrame(drawFrame);
+    frame();
 
     return () => {
       window.cancelAnimationFrame(rafId);
-      ro.disconnect();
+      observer?.disconnect();
+      if (!observer) window.removeEventListener("resize", resize);
     };
   }, [isActive, signalRef]);
 
@@ -317,35 +196,32 @@ export function LiveWaveformBar({
 
   return (
     <div
+      role="group"
       aria-label="Live microphone waveform"
-      className={
-        className ??
-        "flex shrink-0 items-center gap-3 border-t border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-4 py-2.5"
-      }
+      className={className ?? "shrink-0 border-b border-[var(--gs-border-subtle)] px-[clamp(18px,4.6vw,46px)] py-1"}
     >
-      <div className="flex shrink-0 items-center gap-2">
-        <StatusDot state={speakingLabel ? "live" : "ready"} className="h-2 w-2" />
-        <span className="w-[66px] font-mono-tabular text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--gs-ink-2)]">
-          {speakingLabel ? "Speaking" : "Listening"}
+      <div className={"mx-auto flex w-full items-center gap-3 " + (room
+        ? "max-w-[min(79vw,1320px)] text-base"
+        : "max-w-[690px] text-xs")}>
+        <span className="flex shrink-0 items-center gap-1.5 font-medium text-[var(--gs-ink-2)]">
+          <Mic className="size-[1.2em] text-[var(--gs-live)]" aria-hidden="true" />
+          <span className="grid">
+            <span aria-hidden="true" className="invisible col-start-1 row-start-1">Meter unavailable</span>
+            <span className="col-start-1 row-start-1">{status}</span>
+          </span>
         </span>
+        <canvas
+          ref={canvasRef}
+          aria-hidden="true"
+          className={"block min-w-0 flex-1 " + (room ? "h-8" : "h-6")}
+        />
+        {onStop && (
+          <Button variant="live" size="sm" onClick={onStop} aria-label="Stop microphone" title="Stop microphone">
+            <Square className="h-3 w-3 fill-current" />
+            Stop
+          </Button>
+        )}
       </div>
-
-      <div ref={containerRef} className="relative h-14 sm:h-16 min-w-0 flex-1 overflow-hidden">
-        <canvas ref={canvasRef} className="block h-full w-full" />
-      </div>
-
-      {onStop && (
-        <Button
-          variant="live"
-          size="sm"
-          onClick={onStop}
-          aria-label="Stop microphone"
-          title="Stop microphone"
-        >
-          <Square className="h-3 w-3 fill-current" />
-          <span>Stop</span>
-        </Button>
-      )}
     </div>
   );
 }

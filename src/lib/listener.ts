@@ -1,6 +1,7 @@
 import type { CueFrequency, GlossEntry, LangPref, ListenerCue, PipelineConfig, Utterance } from "../types";
 import { normalizePhraseKey } from "../types";
 import { parseBilingualGloss } from "./providers/prompts";
+import { offlineLabels } from "./termLabels";
 
 // Starting points for listening tests. These are ceilings, never production quotas.
 const MIN_INTERVAL_MS = { essential: 20_000, balanced: 12_000, frequent: 5_000 };
@@ -23,6 +24,12 @@ export interface CueStats {
 }
 
 export const EMPTY_CUE_STATS: CueStats = { shown: 0, skipped: 0, medianMs: null, p90Ms: null };
+
+/** Choosing how to read a definition should never retune the microphone. */
+export function speechLocale(config: PipelineConfig, browserLanguage: string) {
+  if (config.asrProvider === "webspeech") return config.asrModel;
+  return /^zh\b/i.test(browserLanguage) ? "zh-CN" : "en-US";
+}
 
 export function inputDestinations(config: PipelineConfig) {
   const audio = config.asrProvider === "openai" ? "OpenAI"
@@ -48,8 +55,12 @@ export function readNote(entry: GlossEntry, language: LangPref) {
   };
 }
 
-export function noteTitle(entry: GlossEntry, language: LangPref): string {
-  return (language === "ZH" && entry.canonicalZh) || entry.canonicalPhrase || entry.phrase;
+/** The term itself is bilingual even when only one definition language is requested. */
+export function translatedTitle(entry: GlossEntry, language: LangPref): string {
+  const en = entry.canonicalEn || entry.canonicalPhrase || entry.phrase;
+  const zh = entry.canonicalZh;
+  if (!zh || en === zh) return en;
+  return language === "ZH" ? zh + " · " + en : en + " · " + zh;
 }
 
 function explainedBySpeaker(text: string, end: number): boolean {
@@ -62,6 +73,23 @@ export function supportedSpan(utterance: Utterance, note: GlossEntry) {
     (s.conceptKey ?? normalizePhraseKey(s.phrase)) === note.key &&
     s.start >= 0 && s.end > s.start && s.end <= utterance.text.length &&
     utterance.text.slice(s.start, s.end) === s.phrase);
+}
+
+/** Speech may revise away the first mention and recognize it again in a later turn.
+ * Only fixed local definitions are safe to reuse with a different source sentence. */
+export function anchoredNotes(speech: Utterance[], glosses: GlossEntry[], knownKeys: Set<string>, scripted = false) {
+  const byId = new Map(speech.map(u => [u.id, u]));
+  return glosses.flatMap(note => {
+    if (knownKeys.has(note.key)) return [];
+    let source = byId.get(note.utteranceId);
+    if (!source || !supportedSpan(source, note)) {
+      if (note.provider !== "mock" || !offlineLabels(note.phrase)) return [];
+      source = speech.find(u => supportedSpan(u, note));
+      if (!source) return [];
+      note = { ...note, utteranceId: source.id, context: source.text };
+    }
+    return !scripted && source.isPartial && !note.provisional ? [{ ...note, provisional: true }] : [note];
+  });
 }
 
 // Store a timestamp per stable prefix boundary. Rapid interim updates must not

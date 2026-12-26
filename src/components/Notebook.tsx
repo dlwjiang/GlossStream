@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Bookmark, Map as MapIcon, Search } from "lucide-react";
-import { noteTitle, readNote } from "../lib/listener";
+import { translatedTitle, readNote } from "../lib/listener";
 import type { GlossEntry, LangPref, Utterance } from "../types";
 import { SpatialStage } from "./SpatialStage";
 import { Button, ModalShell } from "./ui/DesignPrimitives";
@@ -28,7 +28,7 @@ export function Notebook({ notes, utterances, phraseColorMap, saved, language, o
   const filtered = snapshot.ids.flatMap(id => {
     const note = byId.get(id);
     if (!note || (savedOnly && !saved.has(id))) return [];
-    const haystack = [note.phrase, note.canonicalEn, note.canonicalZh, note.gloss, ...(note.aliases ?? [])];
+    const haystack = [note.phrase, translatedTitle(note, language), note.gloss, ...(note.aliases ?? [])];
     return !query || haystack.some(s => s?.toLowerCase().includes(query)) ? [note] : [];
   });
   const complete = filtered.filter(n => n.status === "done");
@@ -89,9 +89,7 @@ export function Notebook({ notes, utterances, phraseColorMap, saved, language, o
               >
                 <span className="flex items-center gap-2 font-semibold">
                   {saved.has(note.id) && <Bookmark size={15} fill="currentColor" aria-label="Saved" />}
-                  {noteTitle(note, language)}
-                  {language === "AUTO" && note.canonicalZh && note.canonicalZh !== note.phrase &&
-                    <span lang="zh" className="font-normal">{note.canonicalZh}</span>}
+                  {translatedTitle(note, language)}
                 </span>
                 <span className="mt-1 block text-[15px] text-[var(--gs-ink-muted)]">
                   {text.en && <span lang="en" className="block">{text.en}</span>}

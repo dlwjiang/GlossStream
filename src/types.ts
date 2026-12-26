@@ -8,6 +8,7 @@ export interface ListenerCue {
   zh: string;
 }
 export type LangPref = "AUTO" | "ZH" | "EN";
+export type ListeningView = "cards" | "focus";
 
 export type GlossModeId =
   | "technical"

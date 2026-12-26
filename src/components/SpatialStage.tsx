@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { getGlossColor } from "../lib/glossColors";
-import { noteTitle, readNote } from "../lib/listener";
+import { translatedTitle, readNote } from "../lib/listener";
 import {
   computeSpatialCallouts,
   groupUtterancesIntoParagraphs,
@@ -22,6 +22,13 @@ interface SpatialStageProps {
   glosses: GlossEntry[];
   phraseColorMap: Map<string, number>;
   displayLang: LangPref;
+  live?: {
+    following: boolean;
+    onFollowingChange: (following: boolean) => void;
+    onOpen: (note: GlossEntry) => void;
+    activeKey?: string;
+    holding: boolean;
+  };
 }
 
 function joinSeparator(prevText: string, nextText: string): string {
@@ -49,12 +56,13 @@ function reveal(pane: HTMLElement, target: HTMLElement) {
   pane.scrollTop += rect.top - bounds.top - inset;
 }
 
-/** A frozen review copy. The reader owns the scroll position after opening. */
+/** Live and review views use the same measured anchors and collision handling. */
 export function SpatialStage({
   utterances,
   glosses,
   phraseColorMap,
   displayLang,
+  live,
 }: SpatialStageProps) {
   const id = useId();
   const stageRef = useRef<HTMLElement>(null);
@@ -65,7 +73,7 @@ export function SpatialStage({
   const sides = useRef(new Map<string, "left" | "right">());
   const [selected, setSelected] = useState<HTMLButtonElement | null>(null);
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
-  const selectedKey = selected?.dataset.phraseKey;
+  const selectedKey = live ? live.activeKey : selected?.dataset.phraseKey;
   const activeKey = hoveredKey ?? selectedKey;
   const [layout, setLayout] = useState<SpatialLayoutResult>({
     spatialMode: false, cardWidth: 0, placements: [], overflowKeys: [],
@@ -85,7 +93,7 @@ export function SpatialStage({
       const index = phraseColorMap.get(entry.key) ?? i;
       byKey.set(entry.key, {
         entry,
-        title: noteTitle(entry, displayLang),
+        title: translatedTitle(entry, displayLang),
         text: readNote(entry, displayLang),
         color: getGlossColor(index),
         index,
@@ -95,21 +103,34 @@ export function SpatialStage({
     return byKey;
   }, [displayLang, glosses, id, phraseColorMap]);
 
+  const following = live?.following;
   useLayoutEffect(() => {
     const transcript = transcriptRef.current;
-    if (!transcript) return;
+    if (!transcript || following === false) return;
     transcript.scrollTop = transcript.scrollHeight;
+    if (following) {
+      const observer = new ResizeObserver(() => { transcript.scrollTop = transcript.scrollHeight; });
+      observer.observe(transcript);
+      if (proseRef.current) observer.observe(proseRef.current);
+      return () => observer.disconnect();
+    }
     // Search and saved-only filters may put every matching term well above the end.
     const matches = transcript.querySelectorAll<HTMLButtonElement>("[data-phrase-key]");
     if (matches.length) reveal(transcript, matches[matches.length - 1]);
-  }, []);
+  }, [following]);
+
+  useLayoutEffect(() => {
+    const el = transcriptRef.current;
+    if (following && el) el.scrollTop = el.scrollHeight;
+  }, [following, paragraphs, layout.spatialMode, live?.holding]);
 
   useLayoutEffect(() => {
     const stage = stageRef.current;
     const transcript = transcriptRef.current;
     if (!stage || !transcript) return;
 
-    // The document is fixed, so index its anchors once per snapshot or selection.
+    // Regenerate the index on transcription and note revisions. Measure only the
+    // visible mentions for placement, and prefer the latest occurrence in live mode.
     const anchors = layout.spatialMode
       ? Array.from(transcript.querySelectorAll<HTMLButtonElement>("[data-phrase-key]"))
       : [];
@@ -118,18 +139,29 @@ export function SpatialStage({
       const viewport = transcript.getBoundingClientRect();
       if (!bounds.width || !bounds.height) return;
       const centerRect = relativeRect(viewport, bounds);
-      const visible = new Map<string, RectBox>();
+      const visible = new Map<string, RectBox | null>();
       for (const anchor of anchors) {
         const key = anchor.dataset.phraseKey!;
         const rect = anchor.getBoundingClientRect();
         const mid = (rect.top + rect.bottom) / 2;
         if (mid < viewport.top || mid > viewport.bottom) continue;
         // A repeated term connects to the occurrence the reader actually chose.
-        if (!visible.has(key) || anchor === selected) {
+        if (following !== undefined) {
+          visible.delete(key);
+          visible.set(key, relativeRect(rect, bounds));
+        } else if (!visible.has(key) || anchor === selected) {
           visible.set(key, relativeRect(rect, bounds));
         }
       }
 
+      // A long sentence can push its only technical phrase just above the viewport.
+      // Keep its translation while that turn is current, without a misleading line.
+      if (following && !visible.size && anchors.length) {
+        const last = anchors[anchors.length - 1];
+        if (last.closest("[data-utt-clause]")?.getAttribute("data-utt-clause") === utterances.at(-1)?.id) {
+          visible.set(last.dataset.phraseKey!, null);
+        }
+      }
       const items: CalloutAnchorInput[] = [];
       for (const [key, anchorRect] of visible) {
         const note = notes.get(key);
@@ -140,8 +172,8 @@ export function SpatialStage({
           id: note.entry.id,
           anchorRect,
           cardHeight: card.offsetHeight,
-          recencyIdx: items.length,
-          isPinned: key === selectedKey,
+          recencyIdx: visible.size - items.length - 1,
+          isPinned: key === activeKey,
           salienceScore: note.entry.salienceScore,
           previousSide: sides.current.get(key),
         });
@@ -153,7 +185,7 @@ export function SpatialStage({
         items,
         topInset: 16,
         bottomInset: 16,
-        maxPlacements: 6,
+        maxPlacements: following === undefined ? 6 : 4,
       });
       for (const item of next.placements) sides.current.set(item.key, item.side);
       setLayout(prev => !prev.spatialMode && !next.spatialMode ? prev : next);
@@ -172,10 +204,15 @@ export function SpatialStage({
       observer.disconnect();
       transcript.removeEventListener("scroll", measure);
     };
-  }, [notes, paragraphs, selected, selectedKey, layout.spatialMode, layout.cardWidth]);
+  }, [notes, utterances, paragraphs, selected, activeKey, following, layout.spatialMode, layout.cardWidth]);
 
   function selectPhrase(anchor: HTMLButtonElement) {
     const key = anchor.dataset.phraseKey!;
+    if (live) {
+      const note = notes.get(key);
+      if (note) live.onOpen(note.entry);
+      return;
+    }
     setSelected(anchor);
     if (transcriptRef.current) reveal(transcriptRef.current, anchor);
     const card = cards.current.get(key);
@@ -183,6 +220,11 @@ export function SpatialStage({
   }
 
   function selectNote(key: string) {
+    if (live) {
+      const note = notes.get(key);
+      if (note) live.onOpen(note.entry);
+      return;
+    }
     const pane = transcriptRef.current;
     if (!pane) return;
     const bounds = pane.getBoundingClientRect();
@@ -228,7 +270,7 @@ export function SpatialStage({
           onClick={(e) => selectPhrase(e.currentTarget)}
           onMouseEnter={() => setHoveredKey(key)}
           onMouseLeave={() => setHoveredKey(null)}
-          className="inline max-w-full cursor-pointer rounded-[3px] px-[2px] text-left font-semibold [overflow-wrap:anywhere]"
+          className="inline max-w-full cursor-pointer rounded-[3px] text-left [font:inherit] [letter-spacing:inherit] [overflow-wrap:anywhere]"
           style={{
             backgroundColor: active ? note.color.bgFocus : note.color.bg,
             boxShadow: "inset 0 -2px " + (active ? note.color.dot : note.color.border),
@@ -245,7 +287,7 @@ export function SpatialStage({
 
   const placements = new Map(layout.placements.map((item) => [item.key, item]));
   return (
-    <section ref={stageRef} className="gs-stage-paper relative flex min-h-0 w-full flex-1 flex-col overflow-hidden">
+    <section ref={stageRef} data-live-cards={!!live} className="gs-stage-paper relative flex min-h-0 w-full flex-1 flex-col overflow-hidden">
       {layout.spatialMode && (
         <svg aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full">
           {layout.placements.map(({ key, connector }) => {
@@ -268,10 +310,15 @@ export function SpatialStage({
         ref={transcriptRef}
         data-transcript-stage="true"
         aria-label="Transcript"
+        role="region"
+        onScroll={live ? e => {
+          const { scrollTop, clientHeight, scrollHeight } = e.currentTarget;
+          live.onFollowingChange(scrollHeight - clientHeight - scrollTop <= 10);
+        } : undefined}
         tabIndex={0}
         className="editorial-scroll relative mx-auto min-h-0 w-full max-w-[520px] flex-1 overflow-y-auto overscroll-contain px-5 sm:px-7 xl:max-w-[580px] 2xl:max-w-[620px]"
       >
-        <div ref={proseRef} className="space-y-5 py-8">
+        <div ref={proseRef} className={live ? "spatial-live-copy space-y-5" : "space-y-5 py-8"}>
           {paragraphs.map((group) => (
             <p key={group[0].id} className="text-[19px] leading-[1.92] tracking-[-0.008em] break-words text-[var(--gs-ink-1)] xl:text-[20px]">
               {group.map((utterance, i) => (
@@ -287,9 +334,11 @@ export function SpatialStage({
 
       {/* Keep unplaced cards measurable at their true column width, so clicking an
           overflow phrase can swap in its note without guessing the height. */}
-      {notes.size > 0 && (
+      {notes.size > 0 && (layout.spatialMode || !live?.holding) && (
         <div
           ref={shelfRef}
+          aria-label="Term translations"
+          role="region"
           className={layout.spatialMode ? "contents" :
             "editorial-scroll grid max-h-[36%] shrink-0 grid-cols-1 gap-2.5 overflow-y-auto overscroll-contain border-t border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3 sm:grid-cols-2"}
         >
@@ -327,23 +376,27 @@ export function SpatialStage({
                 <span className="flex items-start gap-2.5">
                   <span
                     aria-hidden="true"
-                    className="inline-flex h-5 min-w-5 items-center justify-center rounded-[5px] px-1 font-mono-tabular text-[12px] font-semibold"
+                    className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-[5px] px-1 font-mono-tabular text-[12px] font-semibold whitespace-nowrap"
                     style={{ backgroundColor: color.bg, color: color.dot }}
                   >
                     {String(index + 1).padStart(2, "0")}
                   </span>
-                  <span className="text-[15px] leading-snug font-semibold text-[var(--gs-ink-1)]">
+                  <span className="min-w-0 text-[15px] leading-snug font-semibold text-balance text-[var(--gs-ink-1)]">
                     {title}
-                    {displayLang === "AUTO" && entry.canonicalZh && entry.canonicalZh !== title && (
-                      <span lang="zh-Hans" className="ml-2 font-normal text-[var(--gs-ink-muted)]">{entry.canonicalZh}</span>
-                    )}
                   </span>
                 </span>
+                {entry.provisional && <span className="mt-1 block text-xs text-[var(--gs-ink-muted)]">Checking speech…</span>}
                 {text.en && <span lang="en" className="mt-2 block text-[15px] leading-relaxed">{text.en}</span>}
                 {text.zh && <span lang="zh-Hans" className="mt-2 block text-[15px] leading-relaxed">{text.zh}</span>}
                 {!text.en && !text.zh && (
                   <span className="mt-2 block text-sm text-[var(--gs-ink-muted)]">
-                    {displayLang === "ZH" ? "暂无中文释义。" : "No explanation available."}
+                    {entry.status === "error" ? "Couldn’t load this explanation. Check your provider settings." :
+                      entry.cue ? <>
+                        {displayLang !== "ZH" && <span lang="en" className="block">{entry.cue.en}</span>}
+                        {displayLang !== "EN" && <span lang="zh" className="block">{entry.cue.zh}</span>}
+                      </> :
+                      entry.status === "streaming" ? (displayLang === "ZH" ? "正在生成释义…" : "Preparing explanation…") :
+                      displayLang === "ZH" ? "暂无中文释义。" : "No explanation available."}
                   </span>
                 )}
               </button>
